@@ -2,6 +2,7 @@ import { buildRouteFromNodeIds, buildSmoothRoutePath, NODE_BY_ID } from './rockp
 import type {
   BlacklistRival,
   CarSpec,
+  CarTier,
   CarUpgrades,
   ChallengeMission,
   RaceEvent,
@@ -50,18 +51,71 @@ export const UPGRADE_META: Record<
 
 export const PAINT_SWATCHES = [
   { name: 'Silver Metallic', hex: '#cfd6df' },
-  { name: 'Rockport Amber', hex: '#d98a1b' },
-  { name: 'Crimson Red', hex: '#b8252a' },
-  { name: 'Cobalt Blue', hex: '#1d4ea8' },
-  { name: 'Obsidian Black', hex: '#191b1f' },
   { name: 'Pearl White', hex: '#eceae4' },
-  { name: 'Acid Lime', hex: '#7cb518' },
+  { name: 'Obsidian Black', hex: '#191b1f' },
   { name: 'Gunmetal Gray', hex: '#4a525e' },
-  { name: 'Sunset Orange', hex: '#e05a1e' },
-  { name: 'Emerald Racing', hex: '#147a55' },
-  { name: 'Imperial Gold', hex: '#c8a136' },
-  { name: 'Midnight Violet', hex: '#522c7a' },
+  { name: 'Crimson Red', hex: '#c81e2b' },
+  { name: 'Cobalt Blue', hex: '#1d4ea8' },
+  { name: 'Electric Cyan', hex: '#00e5ff' },
+  { name: 'Hyper Magenta', hex: '#ff007f' },
+  { name: 'Papaya Orange', hex: '#f95716' },
+  { name: 'Imperial Gold', hex: '#d4a62a' },
+  { name: 'Acid Lime', hex: '#94e619' },
+  { name: 'Midnight Violet', hex: '#6329a8' },
 ];
+
+export const RIM_SWATCHES = [
+  { name: 'Machined Silver', hex: '#d4dae2' },
+  { name: 'Satin Graphite', hex: '#383e48' },
+  { name: 'Obsidian Black', hex: '#17191f' },
+  { name: 'Forged Bronze', hex: '#b88a3e' },
+  { name: 'Championship Gold', hex: '#d8ad38' },
+  { name: 'Arctic White', hex: '#eef2f6' },
+  { name: 'Electric Cyan', hex: '#00e5ff' },
+  { name: 'Crimson Lip', hex: '#dc2626' },
+];
+
+export const CALIPER_SWATCHES = [
+  { name: 'Brembo Red', hex: '#dc2626' },
+  { name: 'Ceramic Gold', hex: '#eab308' },
+  { name: 'Electric Cyan', hex: '#00f0ff' },
+  { name: 'Acid Lime', hex: '#a3e635' },
+  { name: 'Hyper Magenta', hex: '#ff007f' },
+  { name: 'Carbon Stealth', hex: '#334155' },
+];
+
+export const UNDERGLOW_SWATCHES = [
+  { name: 'Off', hex: 'none' },
+  { name: 'Electric Cyan', hex: '#00f0ff' },
+  { name: 'Hyper Magenta', hex: '#ff007f' },
+  { name: 'Nitro Lime', hex: '#a3e635' },
+  { name: 'Solar Amber', hex: '#f59e0b' },
+  { name: 'Ultraviolet', hex: '#a855f7' },
+  { name: 'Ice White', hex: '#f8fafc' },
+];
+
+export const CAR_TIER_LABELS: Record<CarTier, string> = {
+  tuner: 'Street Tuner',
+  gt: 'Grand Tourer',
+  supercar: 'Track Supercar',
+  hypercar: 'Hypercar',
+};
+
+export function getCarTier(spec: CarSpec): CarTier {
+  if (spec.tier) return spec.tier;
+  if (spec.baseTopSpeed >= 224) return 'hypercar';
+  if (spec.baseTopSpeed >= 205 || spec.bodyStyle === 'gtr') return 'supercar';
+  if (spec.baseTopSpeed >= 182 || spec.bodyStyle === 'muscle' || spec.bodyStyle === 'exotic') {
+    return 'gt';
+  }
+  return 'tuner';
+}
+
+export function getCarUnlockBounty(spec: CarSpec): number {
+  if (typeof spec.unlockBounty === 'number') return spec.unlockBounty;
+  if (spec.unlockRank >= 16) return 0;
+  return Math.max(15000, (16 - spec.unlockRank) * 35000);
+}
 
 export const CAR_SPECS: CarSpec[] = [
   {
@@ -554,7 +608,107 @@ export const CAR_SPECS: CarSpec[] = [
       spoiler: 'gt',
       rims: 'mesh',
       rimColor: '#cfd6df',
+      frontSplitter: 'race',
+      hoodStyle: 'vented',
+      caliperColor: '#dc2626',
+      underglowColor: 'none',
       windowTint: 0.52,
+      roofScoop: false,
+    },
+  },
+  {
+    id: 'ferrari_488_pista',
+    name: '488 Pista',
+    brand: 'Ferrari',
+    bodyStyle: 'exotic',
+    tier: 'supercar',
+    price: 215000,
+    unlockRank: 4,
+    unlockBounty: 420000,
+    baseTopSpeed: 222,
+    baseAccel: 94,
+    baseHandling: 94,
+    length: 4.58,
+    width: 2.04,
+    height: 1.17,
+    defaultVisuals: {
+      paintColor: '#c81e2b',
+      secondaryColor: '#eceae4',
+      finish: 'metallic',
+      vinyl: 'stripes',
+      bodyKit: 'widebody',
+      frontSplitter: 'carbon',
+      hoodStyle: 'vented',
+      spoiler: 'lip',
+      rims: 'fiveSpoke',
+      rimColor: '#383e48',
+      caliperColor: '#eab308',
+      underglowColor: 'none',
+      windowTint: 0.65,
+      roofScoop: false,
+    },
+  },
+  {
+    id: 'mclaren_p1_gtr',
+    name: 'P1 GTR',
+    brand: 'McLaren',
+    bodyStyle: 'exotic',
+    tier: 'hypercar',
+    price: 320000,
+    unlockRank: 2,
+    unlockBounty: 680000,
+    baseTopSpeed: 238,
+    baseAccel: 98,
+    baseHandling: 97,
+    length: 4.62,
+    width: 2.08,
+    height: 1.14,
+    defaultVisuals: {
+      paintColor: '#f95716',
+      secondaryColor: '#191b1f',
+      finish: 'metallic',
+      vinyl: 'twotone',
+      bodyKit: 'widebody',
+      frontSplitter: 'race',
+      hoodStyle: 'carbon',
+      spoiler: 'gt',
+      rims: 'mesh',
+      rimColor: '#17191f',
+      caliperColor: '#00f0ff',
+      underglowColor: '#00f0ff',
+      windowTint: 0.72,
+      roofScoop: true,
+    },
+  },
+  {
+    id: 'bugatti_chiron_pur',
+    name: 'Chiron Pur Sport',
+    brand: 'Bugatti',
+    bodyStyle: 'exotic',
+    tier: 'hypercar',
+    price: 450000,
+    unlockRank: 1,
+    unlockBounty: 950000,
+    baseTopSpeed: 248,
+    baseAccel: 100,
+    baseHandling: 95,
+    length: 4.66,
+    width: 2.1,
+    height: 1.16,
+    defaultVisuals: {
+      paintColor: '#00e5ff',
+      secondaryColor: '#191b1f',
+      finish: 'neon',
+      vinyl: 'twotone',
+      bodyKit: 'widebody',
+      frontSplitter: 'race',
+      hoodStyle: 'carbon',
+      spoiler: 'gt',
+      rims: 'deepDish',
+      rimColor: '#d4dae2',
+      caliperColor: '#ff007f',
+      underglowColor: '#00f0ff',
+      windowTint: 0.78,
       roofScoop: false,
     },
   },

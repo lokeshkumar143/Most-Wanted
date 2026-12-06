@@ -8,6 +8,7 @@ import type {
   RewardMarkerOption,
   StoryBeat,
 } from '../game/types';
+import { BrandLogo } from './BrandLogo';
 
 export function StoryBeatModal({
   beat,
@@ -86,11 +87,18 @@ export function StarterCarPickerModal({
               className="p-4 rounded-2xl bg-[#0e131d] border border-white/12 flex flex-col justify-between"
             >
               <div>
-                <div className="text-[11px] font-mono-num text-slate-400 uppercase">
-                  {car.brand}
-                </div>
-                <div className="font-display italic font-extrabold text-2xl text-white uppercase mt-0.5">
-                  {car.name}
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#141b29] border border-white/12 flex items-center justify-center p-1.5 shrink-0">
+                    <BrandLogo brand={car.brand} size={28} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-mono-num text-slate-400 uppercase truncate">
+                      {car.brand}
+                    </div>
+                    <div className="font-display italic font-extrabold text-2xl text-white uppercase leading-none mt-0.5 truncate">
+                      {car.name}
+                    </div>
+                  </div>
                 </div>
                 <div className="mt-4 space-y-2 text-xs font-mono-num text-slate-300">
                   <div className="flex justify-between">

@@ -2,13 +2,36 @@ import { BLACKLIST_RIVALS, DEFAULT_UPGRADES, getCarSpec } from './data';
 import type {
   BlacklistRival,
   CareerState,
+  CarVisuals,
   OwnedCar,
   RewardMarkerOption,
 } from './types';
 
 const STORAGE_KEY = 'nfs_mw_rockport_career_v1';
 
-export function createOwnedCar(specId: string, customVisuals?: OwnedCar['visuals'], maxed = false): OwnedCar {
+export function normalizeCarVisuals(visuals: CarVisuals, specId: string): CarVisuals {
+  const spec = getCarSpec(specId);
+  return {
+    ...spec.defaultVisuals,
+    ...visuals,
+    frontSplitter:
+      visuals.frontSplitter ??
+      spec.defaultVisuals.frontSplitter ??
+      (visuals.bodyKit === 'widebody' ? 'carbon' : 'stock'),
+    hoodStyle:
+      visuals.hoodStyle ??
+      spec.defaultVisuals.hoodStyle ??
+      (spec.bodyStyle === 'exotic' || spec.bodyStyle === 'gtr' ? 'vented' : 'stock'),
+    caliperColor: visuals.caliperColor ?? spec.defaultVisuals.caliperColor ?? '#dc2626',
+    underglowColor: visuals.underglowColor ?? spec.defaultVisuals.underglowColor ?? 'none',
+  };
+}
+
+export function createOwnedCar(
+  specId: string,
+  customVisuals?: OwnedCar['visuals'],
+  maxed = false,
+): OwnedCar {
   const spec = getCarSpec(specId);
   return {
     instanceId: `${specId}_${Math.random().toString(36).slice(2, 8)}`,
@@ -24,7 +47,7 @@ export function createOwnedCar(specId: string, customVisuals?: OwnedCar['visuals
           nitrous: 4,
         }
       : { ...DEFAULT_UPGRADES },
-    visuals: customVisuals ? { ...customVisuals } : { ...spec.defaultVisuals },
+    visuals: normalizeCarVisuals(customVisuals ?? spec.defaultVisuals, specId),
     impoundStrikes: 0,
     heatLevel: 1,
   };
@@ -32,23 +55,25 @@ export function createOwnedCar(specId: string, customVisuals?: OwnedCar['visuals
 
 export function createInitialCareer(): CareerState {
   const m3 = createOwnedCar('bmw_m3_gtr', undefined, true);
+  const cayman = createOwnedCar('cayman_s', undefined, false);
+  const supra = createOwnedCar('toyota_supra', undefined, false);
   return {
     started: false,
     prologueDone: false,
     storyChapter: 'ch1_arrival',
-    cash: 25000,
+    cash: 65000,
     bounty: 0,
     currentTargetRank: 15,
     finalEscapeActive: false,
     finalEscapeDone: false,
-    ownedCars: [m3],
+    ownedCars: [m3, cayman, supra],
     activeCarId: m3.instanceId,
     completedEventIds: [],
     completedMilestoneIds: [],
     defeatedRanks: [],
     completedChallengeIds: [],
     getOutOfJailPasses: 1,
-    uniquePerfTokens: 0,
+    uniquePerfTokens: 1,
     rapSheet: {
       totalBounty: 0,
       highestSingleBounty: 0,
@@ -75,7 +100,13 @@ export function loadCareer(): CareerState {
     if (!parsed || !Array.isArray(parsed.ownedCars) || parsed.ownedCars.length === 0) {
       return createInitialCareer();
     }
-    return parsed;
+    return {
+      ...parsed,
+      ownedCars: parsed.ownedCars.map((c) => ({
+        ...c,
+        visuals: normalizeCarVisuals(c.visuals, c.specId),
+      })),
+    };
   } catch {
     return createInitialCareer();
   }

@@ -1,6 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { ArrowRight, Compass, Flag, Map as MapIcon, Upload, Volume2, VolumeX } from 'lucide-react';
+import { getActiveCar } from '../game/career';
+import { getCarSpec } from '../game/data';
 import type { CareerState } from '../game/types';
+import { BrandLogo } from './BrandLogo';
 
 interface TitleScreenProps {
   career: CareerState;
@@ -39,10 +42,11 @@ export function TitleScreen({
   }, [onStartCareer, modalOpen]);
 
   const hasProgress = career.started || career.defeatedRanks.length > 0 || career.prologueDone;
+  const activeSpec = getCarSpec(getActiveCar(career).specId);
 
   return (
     <div className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none">
-      {/* Cinema-wide bottom & subtle top edge gradient — keeps the orbiting 3D BMW M3 GTR 100% center-stage! */}
+      {/* Cinema-wide bottom & subtle top edge gradient — keeps the orbiting 3D showcase car 100% center-stage */}
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
@@ -56,16 +60,21 @@ export function TitleScreen({
         <div className="flex items-center gap-3 text-xs font-mono-num text-[#cbd5e1]">
           <span className="text-[#ff2e4c] font-bold">ROCKPORT COUNTY</span>
           <span className="text-white/25">·</span>
-          <span>10 × 10 KM OPEN WORLD</span>
-          <span className="hidden sm:inline text-white/25">·</span>
-          <span className="hidden sm:inline">15 BLACKLIST RIVALS</span>
+          <span className="inline-flex items-center gap-2 text-white font-semibold">
+            <BrandLogo brand={activeSpec.brand} size={20} />
+            <span>
+              {activeSpec.brand} {activeSpec.name}
+            </span>
+          </span>
+          <span className="hidden md:inline text-white/25">·</span>
+          <span className="hidden md:inline">15 BLACKLIST RIVALS</span>
         </div>
 
         <div className="pointer-events-auto flex items-center gap-2">
           <input
             ref={uploadInputRef}
             type="file"
-            accept="image/*"
+            accept="image/*,.json,.geojson,.gpx,.kml,.txt"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];

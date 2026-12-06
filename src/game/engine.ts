@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SoundEngine } from './audio';
-import { buildPoliceHelicopter, buildVehicleMesh, type BuiltCarRig } from './carBuilder';
+import {
+  buildPoliceHelicopter,
+  buildVehicleMesh,
+  disposeCarRig,
+  type BuiltCarRig,
+} from './carBuilder';
 import {
   BLACKLIST_RIVALS,
   BROKEN_BRIDGE_POS,
@@ -15,7 +20,13 @@ import {
 import type {
   ActivePursuitHud,
   ActiveRaceHud,
+  CameraMode,
+  CarSpec,
+  CarUpgrades,
+  CarVisuals,
   ChallengeMission,
+  GarageCameraAngle,
+  GarageFeedbackCue,
   HudSnapshot,
   MinimapEntity,
   OwnedCar,
@@ -41,6 +52,14 @@ import {
   type RoadEdgePolyline,
 } from './rockportGraph';
 import {
+  projectOntoCustomTrack,
+  type CustomMapTrack,
+} from './customMapParser';
+import {
+  getAsphaltTexture,
+  getCurbStripeTexture,
+} from './textures';
+import {
   buildRockportWorld,
   getDistrictAt,
   getRockportGroundHeight,
@@ -53,7 +72,7 @@ const _v3B = new THREE.Vector3();
 const _v3C = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
 const _colorTmp = new THREE.Color();
-const ROUTE_CHEVRON_COUNT = 32;
+const ROUTE_CHEVRON_COUNT = 52;
 
 interface InputState {
   forward: boolean;
@@ -189,9 +208,12 @@ export class MostWantedEngine {
   private hudThrottle = 0;
 
   private viewMode: EngineViewMode = 'title';
-  private cameraMode: 'chase' | 'hood' | 'far' = 'chase';
+  private cameraMode: CameraMode = 'chase';
   private camCornerYaw = 0;
   private camLateralLead = 0;
+  private camTrailHeading = getOutgoingHeadingFromNode('rw_safehouse');
+  private camRollRad = 0;
+  private camVibClock = 0;
   private titleOrbitAngle = 0.6;
   private garageOrbitAngle = 0.85;
 
@@ -230,9 +252,10 @@ export class MostWantedEngine {
   private bannerTone: HudSnapshot['bannerTone'] = 'amber';
   private bannerTimer = 0;
 
-  // Dynamic camera smoothing
-  private camPos = new THREE.Vector3(SAFEHOUSE_POS.x - 10, 6, SAFEHOUSE_POS.z - 10);
-  private camLook = new THREE.Vector3(SAFEHOUSE_POS.x, 1, SAFEHOUSE_POS.z);
+  // Dynamic spring-damped camera physics
+  private camPos = new THREE.Vector3(SAFEHOUSE_POS.x - 5.5, 2.2, SAFEHOUSE_POS.z - 5.5);
+  private camVel = new THREE.Vector3(0, 0, 0);
+  private camLook = new THREE.Vector3(SAFEHOUSE_POS.x, 1.5, SAFEHOUSE_POS.z);
   private currentFov = 62;
 
   // Input state
@@ -261,13 +284,34 @@ export class MostWantedEngine {
   private aiRacers: AiRacer[] = [];
   private checkpointGateMesh: THREE.Group;
   private nextChevronWallMesh: THREE.Group;
+  private secondChevronWallMesh: THREE.Group;
   private routeGuideMesh: THREE.InstancedMesh;
   private chevronTexture: THREE.CanvasTexture;
   private headlightGlowMesh: THREE.Mesh;
+  private garageTurntable: THREE.Group;
+  private garageRingMat!: THREE.MeshBasicMaterial;
+  private garageKeyLight!: THREE.PointLight;
+  private garageCameraAngle: GarageCameraAngle = 'orbit';
+  private garageAutoRotate = true;
+  private garageManualOrbit = false;
+  private garageTargetOrbitAngle = 0.85;
+  private garagePitchOffset = 0;
+  private garageBodyPulse = 0;
+  private garageAeroPulse = 0;
+  private garageWheelShowcase = 0;
+  private garagePerfRev = 0;
+  private garageUnderglowPulse = 0;
+  private garageCarDrop = 0;
+  private garageRingAccentColor = new THREE.Color(0x00f0ff);
+  private garageBaseRingColor = new THREE.Color(0x00f0ff);
+  private garageWheelAngle = 0;
+  private isPreviewingVehicle = false;
   private gpsTarget: { x: number; z: number; label: string } | null = null;
   private cachedRoutePoints: Array<{ x: number; z: number }> = [];
   private lastRouteX = Infinity;
   private lastRouteZ = Infinity;
+  private customTrack: CustomMapTrack | null = null;
+  private customTrackGroup: THREE.Group | null = null;
 
   // Police Pursuit state
   private pursuitStage: PursuitStage = 'none';
@@ -418,9 +462,12 @@ export class MostWantedEngine {
     // Build Street-Racing Scrolling Neon-Amber Chevron Texture
     this.chevronTexture = this.createChevronTexture();
 
-    // Build Player Vehicle + Forward Headlight Road Glow Cone
+    // Build Player Vehicle + Forward Headlight Road Glow Cone + Garage Turntable Stage
     this.headlightGlowMesh = this.createHeadlightGlowMesh();
     this.scene.add(this.headlightGlowMesh);
+    this.garageTurntable = this.createGarageTurntable();
+    this.garageTurntable.visible = false;
+    this.scene.add(this.garageTurntable);
     this.rebuildPlayerCar(initialCar);
 
     // Build Reusable Street-Racing Holographic Checkpoint Gate & Next-Corner Chevron Barrier
@@ -431,6 +478,10 @@ export class MostWantedEngine {
     this.nextChevronWallMesh = this.createTurnChevronWall();
     this.nextChevronWallMesh.visible = false;
     this.scene.add(this.nextChevronWallMesh);
+
+    this.secondChevronWallMesh = this.createTurnChevronWall();
+    this.secondChevronWallMesh.visible = false;
+    this.scene.add(this.secondChevronWallMesh);
 
     // Dynamic 3D On-Road Glowing Neon GPS / Racing Route Chevrons (1 draw call, zero GC)
     this.routeGuideMesh = this.createRouteGuideInstancedMesh();
@@ -671,6 +722,86 @@ export class MostWantedEngine {
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.y = 0.09;
     return mesh;
+  }
+
+  private createGarageTurntable(): THREE.Group {
+    const g = new THREE.Group();
+    const deckMat = new THREE.MeshPhysicalMaterial({
+      color: 0x090d16,
+      roughness: 0.18,
+      metalness: 0.82,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.65,
+    });
+    const baseDeck = new THREE.Mesh(new THREE.CylinderGeometry(3.45, 3.78, 0.08, 56), deckMat);
+    // Top surface sits at y = -0.004 so tires at y = 0 rest cleanly on top without Z-fighting
+    baseDeck.position.y = -0.044;
+    baseDeck.receiveShadow = true;
+    g.add(baseDeck);
+
+    // Subtle radial turntable degree ticks around perimeter
+    const tickMat = new THREE.MeshBasicMaterial({ color: 0x334155 });
+    const tickGeo = new THREE.BoxGeometry(0.035, 0.006, 0.22);
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      const tick = new THREE.Mesh(tickGeo, tickMat);
+      tick.position.set(Math.cos(ang) * 3.12, -0.002, Math.sin(ang) * 3.12);
+      tick.rotation.y = -ang + Math.PI / 2;
+      g.add(tick);
+    }
+
+    this.garageRingMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+    const outerGlowRing = new THREE.Mesh(
+      new THREE.TorusGeometry(3.52, 0.036, 12, 64),
+      this.garageRingMat,
+    );
+    outerGlowRing.rotation.x = Math.PI / 2;
+    outerGlowRing.position.y = -0.006;
+    g.add(outerGlowRing);
+
+    const innerTrimRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.72, 0.016, 8, 56),
+      new THREE.MeshStandardMaterial({
+        color: 0x94a3b8,
+        roughness: 0.2,
+        metalness: 0.92,
+      }),
+    );
+    innerTrimRing.rotation.x = Math.PI / 2;
+    innerTrimRing.position.y = -0.001;
+    g.add(innerTrimRing);
+
+    // Overhead Showroom Softbox Light Bar (visual studio canopy reflection + framing)
+    const softboxHousing = new THREE.Mesh(
+      new THREE.BoxGeometry(2.4, 0.07, 4.6),
+      new THREE.MeshStandardMaterial({ color: 0x11151f, roughness: 0.4, metalness: 0.8 }),
+    );
+    softboxHousing.position.set(0, 3.85, 0);
+    g.add(softboxHousing);
+
+    const softboxStrip = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.15, 4.35),
+      new THREE.MeshBasicMaterial({ color: 0xf4f9ff }),
+    );
+    softboxStrip.rotation.x = Math.PI / 2;
+    softboxStrip.position.set(0, 3.805, 0);
+    g.add(softboxStrip);
+
+    // Balanced 3-Point Studio Lighting Rig (zero extra shadow maps -> fast on all GPUs)
+    this.garageKeyLight = new THREE.PointLight(0xfff5e8, 22, 16, 1.6);
+    this.garageKeyLight.position.set(2.8, 3.4, 3.2);
+    g.add(this.garageKeyLight);
+
+    const studioRimLight = new THREE.PointLight(0x38bdf8, 15, 15, 1.7);
+    studioRimLight.position.set(-3.4, 2.3, -3.4);
+    g.add(studioRimLight);
+
+    const studioWheelFill = new THREE.PointLight(0xe2f1ff, 12, 13, 1.8);
+    studioWheelFill.position.set(3.6, 1.15, -0.4);
+    g.add(studioWheelFill);
+
+    return g;
   }
 
   private createCheckpointGate(): THREE.Group {
@@ -948,6 +1079,7 @@ export class MostWantedEngine {
         { ...wreckSpecA.defaultVisuals, paintColor: i % 2 === 0 ? '#dc2626' : '#eab308', vinyl: 'none', spoiler: 'none' },
         { maxAniso: this.maxAniso },
       );
+      wreckA.headlightBeams.visible = false;
       wreckA.group.position.set(0.4, 0, 1.5);
       wreckA.group.rotation.set(0.06, 0.65, -0.09);
       group.add(wreckA.group);
@@ -958,6 +1090,7 @@ export class MostWantedEngine {
         { ...wreckSpecB.defaultVisuals, paintColor: i % 2 === 0 ? '#cbd5e1' : '#2563eb', vinyl: 'none', spoiler: 'none' },
         { maxAniso: this.maxAniso },
       );
+      wreckB.headlightBeams.visible = false;
       wreckB.group.position.set(-1.3, 0, -2.2);
       wreckB.group.rotation.set(-0.08, -0.45, 0.06);
       group.add(wreckB.group);
@@ -1015,6 +1148,7 @@ export class MostWantedEngine {
     this.activeCar = car;
     if (this.playerRig) {
       this.scene.remove(this.playerRig.group);
+      disposeCarRig(this.playerRig);
     }
     const spec = getCarSpec(car.specId);
     const stats = getComputedCarStats(spec, car.upgrades);
@@ -1027,16 +1161,143 @@ export class MostWantedEngine {
     this.pShiftTimer = 0;
     this.pShiftCooldown = 0;
 
-    this.playerRig = buildVehicleMesh(spec, car.visuals, { maxAniso: this.maxAniso });
+    this.playerRig = buildVehicleMesh(spec, car.visuals, {
+      maxAniso: this.maxAniso,
+      upgrades: car.upgrades,
+    });
+    this.isPreviewingVehicle = false;
     this.playerRig.group.position.set(this.px, this.py, this.pz);
     this.playerRig.group.rotation.y = this.pHeading;
     this.scene.add(this.playerRig.group);
+
+    // Sync ground headlight glow pool immediately (for driving, garage & title showcase)
+    const headFwdX = Math.sin(this.pHeading);
+    const headFwdZ = Math.cos(this.pHeading);
+    this.headlightGlowMesh.position.set(
+      this.px + headFwdX * 9.2,
+      this.py + 0.09,
+      this.pz + headFwdZ * 9.2,
+    );
+    this.headlightGlowMesh.rotation.z = -this.pHeading;
+  }
+
+  /**
+   * Previews any car (unlocked OR locked) live on the 3D Garage turntable
+   * without changing the player's actual equipped vehicle.
+   */
+  public previewVehicle(
+    spec: CarSpec,
+    visuals: CarVisuals,
+    upgrades?: CarUpgrades,
+    cue?: GarageFeedbackCue,
+  ) {
+    if (this.playerRig) {
+      this.scene.remove(this.playerRig.group);
+      disposeCarRig(this.playerRig);
+    }
+    this.playerRig = buildVehicleMesh(spec, visuals, {
+      maxAniso: this.maxAniso,
+      upgrades,
+    });
+    this.isPreviewingVehicle = true;
+    this.playerRig.group.position.set(this.px, this.py, this.pz);
+    this.playerRig.group.rotation.y = this.pHeading;
+    this.scene.add(this.playerRig.group);
+
+    // Match turntable ring to underglow when equipped, else studio cyan
+    if (visuals.underglowColor && visuals.underglowColor !== 'none') {
+      this.garageBaseRingColor.set(visuals.underglowColor);
+    } else {
+      this.garageBaseRingColor.setHex(0x00f0ff);
+    }
+    if (cue) {
+      this.triggerGarageFeedback(cue, visuals.underglowColor || visuals.paintColor);
+    }
+  }
+
+  public triggerGarageFeedback(cue: GarageFeedbackCue, accentHex?: string) {
+    if (accentHex && accentHex !== 'none') {
+      try {
+        this.garageRingAccentColor.set(accentHex);
+      } catch {
+        this.garageRingAccentColor.setHex(0x00f0ff);
+      }
+    } else {
+      this.garageRingAccentColor.setHex(0x00f0ff);
+    }
+
+    switch (cue) {
+      case 'paint':
+        this.garageBodyPulse = 1.0;
+        break;
+      case 'wheels':
+        this.garageWheelShowcase = 1.0;
+        break;
+      case 'frontAero':
+      case 'hood':
+        this.garageAeroPulse = 1.0;
+        this.garageManualOrbit = false;
+        this.garageCameraAngle = 'front';
+        break;
+      case 'rearAero':
+        this.garageAeroPulse = 1.0;
+        this.garageManualOrbit = false;
+        this.garageCameraAngle = 'rear';
+        break;
+      case 'bodyKit':
+        this.garageAeroPulse = 1.0;
+        this.garageBodyPulse = 0.65;
+        this.garageCarDrop = 0.65;
+        break;
+      case 'underglow':
+        this.garageUnderglowPulse = 1.0;
+        break;
+      case 'performance':
+        this.garagePerfRev = 1.0;
+        this.garageAeroPulse = 0.5;
+        this.garageRingAccentColor.setHex(0xc8ff00);
+        break;
+      case 'carSwitch':
+        this.garageCarDrop = 1.0;
+        this.garageBodyPulse = 0.45;
+        break;
+    }
+  }
+
+  public setGarageCameraAngle(angle: GarageCameraAngle) {
+    this.garageCameraAngle = angle;
+    this.garageManualOrbit = false;
+    this.garagePitchOffset = 0;
+  }
+
+  public setGarageAutoRotate(enabled: boolean) {
+    this.garageAutoRotate = enabled;
+    if (enabled && this.garageCameraAngle === 'orbit') {
+      this.garageManualOrbit = false;
+    }
+  }
+
+  public orbitGarageBy(deltaYaw: number, deltaPitch = 0) {
+    if (!this.garageManualOrbit) {
+      this.garageManualOrbit = true;
+      this.garageTargetOrbitAngle = this.garageOrbitAngle;
+    }
+    this.garageTargetOrbitAngle += deltaYaw;
+    this.garagePitchOffset = THREE.MathUtils.clamp(
+      this.garagePitchOffset + deltaPitch,
+      -0.25,
+      0.72,
+    );
   }
 
   public setViewMode(mode: EngineViewMode) {
     this.viewMode = mode;
+    this.garageTurntable.visible = mode === 'garage';
     if (mode !== 'playing') {
       this.clearKeys();
+    }
+    if (mode === 'playing' && this.isPreviewingVehicle) {
+      this.rebuildPlayerCar(this.activeCar);
     }
   }
 
@@ -1079,10 +1340,342 @@ export class MostWantedEngine {
       this.lastRouteZ = this.pz;
       return;
     }
+    if (this.customTrack && this.customTrack.points.length >= 2) {
+      this.cachedRoutePoints = this.customTrack.points;
+      return;
+    }
     this.cachedRoutePoints = [];
   }
 
+  /**
+   * Builds and activates a real drivable 3D racing circuit/sprint matching an uploaded
+   * custom map image or route file 1-to-1, or restores the default Rockport world when null.
+   */
+  public loadCustomTrack(track: CustomMapTrack | null) {
+    // Clean up any existing custom 3D track meshes
+    if (this.customTrackGroup) {
+      this.customTrackGroup.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          if (Array.isArray(obj.material)) {
+            obj.material.forEach((m) => m.dispose());
+          } else {
+            obj.material.dispose();
+          }
+        }
+      });
+      this.scene.remove(this.customTrackGroup);
+      this.customTrackGroup = null;
+    }
+
+    this.clearActiveRace();
+    this.endPursuitSilently();
+
+    if (!track || track.points.length < 2) {
+      this.customTrack = null;
+      this.world.root.visible = true;
+      for (const t of this.traffic) t.rig.group.visible = true;
+      for (const pc of this.patrolCops) pc.rig.group.visible = true;
+      for (const acc of this.accidents) acc.group.visible = true;
+      this.teleportTo(
+        SAFEHOUSE_POS.x,
+        SAFEHOUSE_POS.z,
+        getOutgoingHeadingFromNode('rw_safehouse'),
+      );
+      this.recomputeDynamicRoute();
+      return;
+    }
+
+    this.customTrack = track;
+    this.world.root.visible = false;
+    for (const t of this.traffic) t.rig.group.visible = false;
+    for (const pc of this.patrolCops) pc.rig.group.visible = false;
+    for (const acc of this.accidents) acc.group.visible = false;
+
+    const group = new THREE.Group();
+    const pts = track.points;
+
+    // 1. Sleek Dark-Slate Tactical Night Circuit Ground Slab
+    const groundMat = new THREE.MeshStandardMaterial({
+      color: 0x0b101b,
+      roughness: 0.92,
+      metalness: 0.08,
+    });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.18;
+    ground.receiveShadow = true;
+    group.add(ground);
+
+    // Helper: extruded flat ribbon along the exact custom track points
+    const buildFlatRibbon = (
+      halfWidth: number,
+      yOffset: number,
+      uvRepeatPerMeter: number,
+    ): THREE.BufferGeometry => {
+      const n = pts.length;
+      const positions = new Float32Array(n * 2 * 3);
+      const normals = new Float32Array(n * 2 * 3);
+      const uvs = new Float32Array(n * 2 * 2);
+      const indices: number[] = [];
+      let acc = 0;
+
+      for (let i = 0; i < n; i++) {
+        const p = pts[i];
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(n - 1, i + 1)];
+        if (i > 0) acc += Math.hypot(p.x - prev.x, p.z - prev.z);
+
+        let tx = next.x - prev.x;
+        let tz = next.z - prev.z;
+        const tLen = Math.hypot(tx, tz) || 1;
+        tx /= tLen;
+        tz /= tLen;
+        const rx = -tz;
+        const rz = tx;
+
+        const vi = i * 2;
+        positions[vi * 3 + 0] = p.x - rx * halfWidth;
+        positions[vi * 3 + 1] = yOffset;
+        positions[vi * 3 + 2] = p.z - rz * halfWidth;
+        positions[(vi + 1) * 3 + 0] = p.x + rx * halfWidth;
+        positions[(vi + 1) * 3 + 1] = yOffset;
+        positions[(vi + 1) * 3 + 2] = p.z + rz * halfWidth;
+
+        normals[vi * 3 + 1] = 1;
+        normals[(vi + 1) * 3 + 1] = 1;
+
+        const vCoord = acc * uvRepeatPerMeter;
+        uvs[vi * 2 + 0] = 0;
+        uvs[vi * 2 + 1] = vCoord;
+        uvs[(vi + 1) * 2 + 0] = 1;
+        uvs[(vi + 1) * 2 + 1] = vCoord;
+
+        if (i < n - 1) {
+          indices.push(vi, vi + 2, vi + 1, vi + 1, vi + 2, vi + 3);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    const buildSideWall = (
+      latOffset: number,
+      yBottom: number,
+      yTop: number,
+    ): THREE.BufferGeometry => {
+      const n = pts.length;
+      const positions = new Float32Array(n * 2 * 3);
+      const uvs = new Float32Array(n * 2 * 2);
+      const indices: number[] = [];
+      let acc = 0;
+      for (let i = 0; i < n; i++) {
+        const p = pts[i];
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(n - 1, i + 1)];
+        if (i > 0) acc += Math.hypot(p.x - prev.x, p.z - prev.z);
+        let tx = next.x - prev.x;
+        let tz = next.z - prev.z;
+        const tl = Math.hypot(tx, tz) || 1;
+        tx /= tl;
+        tz /= tl;
+        const rx = -tz;
+        const rz = tx;
+        const gx = p.x + rx * latOffset;
+        const gz = p.z + rz * latOffset;
+
+        const vi = i * 2;
+        positions[vi * 3 + 0] = gx;
+        positions[vi * 3 + 1] = yBottom;
+        positions[vi * 3 + 2] = gz;
+        positions[(vi + 1) * 3 + 0] = gx;
+        positions[(vi + 1) * 3 + 1] = yTop;
+        positions[(vi + 1) * 3 + 2] = gz;
+
+        uvs[vi * 2 + 0] = acc * 0.08;
+        uvs[vi * 2 + 1] = 0;
+        uvs[(vi + 1) * 2 + 0] = acc * 0.08;
+        uvs[(vi + 1) * 2 + 1] = 1;
+
+        if (i < n - 1) {
+          indices.push(vi, vi + 2, vi + 1, vi + 1, vi + 2, vi + 3, vi, vi + 1, vi + 2, vi + 1, vi + 3, vi + 2);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    // 2. Drivable Asphalt Road Deck + Concrete Shoulders + Curbs & Neon Guardrails
+    const asphaltTex = getAsphaltTexture(this.maxAniso).clone();
+    asphaltTex.needsUpdate = true;
+    asphaltTex.wrapS = THREE.RepeatWrapping;
+    asphaltTex.wrapT = THREE.RepeatWrapping;
+
+    const roadMat = new THREE.MeshStandardMaterial({
+      map: asphaltTex,
+      roughness: 0.3,
+      metalness: 0.25,
+    });
+    const roadMesh = new THREE.Mesh(buildFlatRibbon(ROAD_HALF_WIDTH, 0.04, 0.042), roadMat);
+    roadMesh.receiveShadow = true;
+    group.add(roadMesh);
+
+    const shoulderMat = new THREE.MeshStandardMaterial({
+      color: 0x1a2234,
+      roughness: 0.78,
+      metalness: 0.14,
+    });
+    const shoulderMesh = new THREE.Mesh(buildFlatRibbon(ROAD_HALF_WIDTH + 5.2, -0.02, 0.05), shoulderMat);
+    shoulderMesh.receiveShadow = true;
+    group.add(shoulderMesh);
+
+    const curbMat = new THREE.MeshStandardMaterial({
+      map: getCurbStripeTexture(this.maxAniso),
+      roughness: 0.35,
+      emissive: 0x5c0a2c,
+      emissiveIntensity: 0.45,
+      side: THREE.DoubleSide,
+    });
+    const railMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      roughness: 0.28,
+      metalness: 0.8,
+      side: THREE.DoubleSide,
+    });
+    const cyanNeonMat = new THREE.MeshStandardMaterial({
+      color: 0x00f0ff,
+      emissive: 0x00f0ff,
+      emissiveIntensity: 1.8,
+      side: THREE.DoubleSide,
+    });
+    const magentaNeonMat = new THREE.MeshStandardMaterial({
+      color: 0xff007f,
+      emissive: 0xff007f,
+      emissiveIntensity: 1.7,
+      side: THREE.DoubleSide,
+    });
+
+    for (const side of [-1, 1]) {
+      group.add(new THREE.Mesh(buildSideWall(side * (ROAD_HALF_WIDTH + 0.1), 0.02, 0.42), curbMat));
+      group.add(new THREE.Mesh(buildSideWall(side * (ROAD_HALF_WIDTH + 0.48), 0.42, 1.18), railMat));
+      group.add(
+        new THREE.Mesh(
+          buildSideWall(side * (ROAD_HALF_WIDTH + 0.2), 0.76, 0.96),
+          side === -1 ? cyanNeonMat : magentaNeonMat,
+        ),
+      );
+    }
+
+    // 3. Start/Finish Gantry & Glowing Trackside Light Pylons along the Custom Track
+    const p0 = pts[0];
+    const p1 = pts[Math.min(pts.length - 1, 2)];
+    const startAngle = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+
+    const gantry = new THREE.Group();
+    gantry.position.set(p0.x, 0, p0.z);
+    gantry.rotation.y = startAngle;
+    for (const side of [-1, 1]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(1.1, 12.8, 1.1), cyanNeonMat);
+      col.position.set(side * (ROAD_HALF_WIDTH + 0.9), 6.4, 0);
+      gantry.add(col);
+    }
+    const crossBar = new THREE.Mesh(
+      new THREE.BoxGeometry(ROAD_HALF_WIDTH * 2 + 3.2, 1.4, 1.2),
+      magentaNeonMat,
+    );
+    crossBar.position.set(0, 12.2, 0);
+    gantry.add(crossBar);
+    group.add(gantry);
+
+    // Place clean instanced trackside neon light poles every ~110 m
+    const polePositions: Array<{ x: number; z: number }> = [];
+    let poleAcc = 45;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const seg = Math.hypot(b.x - a.x, b.z - a.z);
+      poleAcc += seg;
+      if (poleAcc >= 110 && seg > 1) {
+        poleAcc = 0;
+        const rx = -(b.z - a.z) / seg;
+        const rz = (b.x - a.x) / seg;
+        polePositions.push({ x: b.x + rx * (ROAD_HALF_WIDTH + 2.2), z: b.z + rz * (ROAD_HALF_WIDTH + 2.2) });
+        polePositions.push({ x: b.x - rx * (ROAD_HALF_WIDTH + 2.2), z: b.z - rz * (ROAD_HALF_WIDTH + 2.2) });
+      }
+    }
+    if (polePositions.length > 0) {
+      const poleGeo = new THREE.CylinderGeometry(0.18, 0.24, 9.5, 6);
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 });
+      const lampGeo = new THREE.BoxGeometry(0.9, 0.32, 0.9);
+      const lampMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
+      const poles = new THREE.InstancedMesh(poleGeo, poleMat, polePositions.length);
+      const lamps = new THREE.InstancedMesh(lampGeo, lampMat, polePositions.length);
+      poles.frustumCulled = false;
+      lamps.frustumCulled = false;
+      for (let i = 0; i < polePositions.length; i++) {
+        _dummy.position.set(polePositions[i].x, 4.75, polePositions[i].z);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        poles.setMatrixAt(i, _dummy.matrix);
+        _dummy.position.set(polePositions[i].x, 9.6, polePositions[i].z);
+        _dummy.updateMatrix();
+        lamps.setMatrixAt(i, _dummy.matrix);
+      }
+      poles.instanceMatrix.needsUpdate = true;
+      lamps.instanceMatrix.needsUpdate = true;
+      group.add(poles, lamps);
+    }
+
+    this.customTrackGroup = group;
+    this.scene.add(group);
+
+    // Teleport player cleanly onto custom track start facing the exact initial tangent
+    this.px = p0.x;
+    this.pz = p0.z;
+    this.py = 0;
+    this.pVy = 0;
+    this.pHeading = startAngle;
+    this.pSpeed = 0;
+    this.pDriftSlip = 0;
+    this.pGear = 1;
+    this.pPrevGear = 1;
+    this.pRpm = 1150;
+    this.playerRig.group.position.set(this.px, this.py, this.pz);
+    this.playerRig.group.rotation.set(0, this.pHeading, 0);
+    this.cachedRoutePoints = pts;
+    this.showBanner(`CUSTOM TRACK LOADED: ${track.name.toUpperCase()}`, 'cyan', 2.8);
+  }
+
   public teleportTo(x: number, z: number, heading?: number) {
+    if (this.customTrack && this.customTrack.points.length >= 2) {
+      const proj = projectOntoCustomTrack(this.customTrack.points, x, z);
+      this.px = proj.closestX;
+      this.pz = proj.closestZ;
+      this.py = 0;
+      this.pVy = 0;
+      this.pHeading = heading !== undefined ? heading : Math.atan2(proj.dirX, proj.dirZ);
+      this.pSpeed = 0;
+      this.pDriftSlip = 0;
+      this.pGear = 1;
+      this.pPrevGear = 1;
+      this.pRpm = 1150;
+      this.playerRig.group.position.set(this.px, this.py, this.pz);
+      this.playerRig.group.rotation.set(0, this.pHeading, 0);
+      this.snapCameraBehindPlayer();
+      this.recomputeDynamicRoute();
+      return;
+    }
     const proj = projectOntoRoadNetwork(x, z, this.world.isBridgeOpen());
     const useX = proj.dist > ROAD_HALF_WIDTH ? proj.closestX : x;
     const useZ = proj.dist > ROAD_HALF_WIDTH ? proj.closestZ : z;
@@ -1103,12 +1696,42 @@ export class MostWantedEngine {
     this.pAeroForceKn = 0;
     this.playerRig.group.position.set(this.px, this.py, this.pz);
     this.playerRig.group.rotation.set(0, this.pHeading, 0);
+    this.snapCameraBehindPlayer();
     if (this.gpsTarget && Math.hypot(this.px - this.gpsTarget.x, this.pz - this.gpsTarget.z) < 40) {
       this.gpsTarget = null;
     }
     this.lastRouteX = Infinity;
     this.lastRouteZ = Infinity;
     this.recomputeDynamicRoute();
+  }
+
+  private snapCameraBehindPlayer() {
+    const fwdX = Math.sin(this.pHeading);
+    const fwdZ = Math.cos(this.pHeading);
+    const back = this.cameraMode === 'far' ? 8.2 : this.cameraMode === 'hood' ? -0.45 : 5.5;
+    const h = this.cameraMode === 'far' ? 2.95 : this.cameraMode === 'hood' ? 1.34 : 2.1;
+    this.camPos.set(this.px - fwdX * back, this.py + h, this.pz - fwdZ * back);
+    this.camLook.set(this.px + fwdX * 48, this.py + 1.55, this.pz + fwdZ * 48);
+    this.camVel.set(0, 0, 0);
+    this.camTrailHeading = this.pHeading;
+    this.camCornerYaw = 0;
+    this.camLateralLead = 0;
+    this.camRollRad = 0;
+  }
+
+  public cycleCameraMode(): CameraMode {
+    const order: CameraMode[] = ['chase', 'far', 'hood', 'drift'];
+    const idx = order.indexOf(this.cameraMode);
+    this.cameraMode = order[(idx + 1) % order.length];
+    const labels: Record<CameraMode, string> = {
+      chase: 'CAMERA: CLOSE CHASE',
+      far: 'CAMERA: FAR CHASE',
+      hood: 'CAMERA: HOOD / BUMPER',
+      drift: 'CAMERA: ACTION DRIFT',
+    };
+    this.showBanner(labels[this.cameraMode], 'cyan', 1.45);
+    this.emitHudSnapshot();
+    return this.cameraMode;
   }
 
   public showBanner(text: string, tone: HudSnapshot['bannerTone'] = 'amber', duration = 2.6) {
@@ -1392,8 +2015,7 @@ export class MostWantedEngine {
     if (e.repeat) return;
 
     if (code === 'KeyC') {
-      this.cameraMode =
-        this.cameraMode === 'chase' ? 'hood' : this.cameraMode === 'hood' ? 'far' : 'chase';
+      this.cycleCameraMode();
     }
     if (code === 'KeyR') {
       // Quick unstuck reset onto nearest real Rockport road intersection
@@ -1588,6 +2210,23 @@ export class MostWantedEngine {
       if (br.onBridge && br.progress > 0.88) {
         return { x, z, hit: false, dirX: -0.84, dirZ: 0.54 };
       }
+    }
+
+    // When a custom uploaded map track is active, lock road corridor physics 1-to-1 to the custom track
+    if (this.customTrack && this.customTrack.points.length >= 2) {
+      const cproj = projectOntoCustomTrack(this.customTrack.points, x, z);
+      const maxOffset = ROAD_HALF_WIDTH - 1.85;
+      if (cproj.dist <= maxOffset) {
+        return { x, z, hit: false, dirX: cproj.dirX, dirZ: cproj.dirZ };
+      }
+      const scale = maxOffset / Math.max(0.001, cproj.dist);
+      return {
+        x: cproj.closestX + (x - cproj.closestX) * scale,
+        z: cproj.closestZ + (z - cproj.closestZ) * scale,
+        hit: true,
+        dirX: cproj.dirX,
+        dirZ: cproj.dirZ,
+      };
     }
 
     const proj = projectOntoRoadNetwork(x, z, allowBridgeJump);
@@ -1927,22 +2566,33 @@ export class MostWantedEngine {
 
     const headFwdX = Math.sin(this.pHeading);
     const headFwdZ = Math.cos(this.pHeading);
-    this.headlightGlowMesh.position.set(this.px + headFwdX * 9.5, this.py + 0.11, this.pz + headFwdZ * 9.5);
+    this.headlightGlowMesh.position.set(
+      this.px + headFwdX * 9.2,
+      this.py + 0.09,
+      this.pz + headFwdZ * 9.2,
+    );
     this.headlightGlowMesh.rotation.z = -this.pHeading;
-    this.headlightGlowMesh.visible = this.viewMode === 'playing';
+    this.headlightGlowMesh.visible = true;
+    this.playerRig.headlightBeams.visible = true;
+    this.playerRig.headlightBeams.scale.set(1, 1, 1);
 
-    // Wheel spin & steering angles
-    const wheelDelta = (this.pSpeed * simDt) / 0.36;
+    // Real-time wheel spin (angularVelocity = speed / wheelRadius) & front wheel steering
+    const angularVelocity = this.pSpeed / Math.max(0.2, this.playerRig.wheelRadius);
+    const wheelDelta = angularVelocity * simDt;
     for (const w of this.playerRig.wheels) {
       w.rotation.x += wheelDelta;
     }
-    for (const fp of this.playerRig.frontWheelPivots) {
-      fp.rotation.y = this.pSteerVisual;
-    }
+    this.playerRig.frontLeftWheel.rotation.y = this.pSteerVisual;
+    this.playerRig.frontRightWheel.rotation.y = this.pSteerVisual;
 
-    // Brake lights & nitrous flames
-    this.playerRig.brakeLights.emissiveIntensity =
-      this.keys.backward || this.keys.handbrake ? 3.2 : 0.65;
+    // Authentic LED brake lights (brighten strongly when braking OR reversing) & reverse lamps
+    const isReversing = this.pSpeed < -0.25 || this.pGear === 0;
+    const isBraking =
+      (this.keys.backward && this.pSpeed > 0.35) || this.keys.handbrake || isReversing;
+    this.playerRig.brakeLights.emissiveIntensity = isBraking ? 4.2 : 1.05;
+    this.playerRig.reverseLights.emissiveIntensity = isReversing ? 3.4 : 0.06;
+
+    // Nitrous exhaust flames
     for (const fl of this.playerRig.nitroFlames) {
       fl.visible = nitrousOn;
       if (nitrousOn) {
@@ -2475,16 +3125,16 @@ export class MostWantedEngine {
     if (this.viewMode !== 'playing' || pts.length < 2) {
       this.routeGuideMesh.visible = false;
       this.nextChevronWallMesh.visible = false;
+      this.secondChevronWallMesh.visible = false;
       return;
     }
 
     const isLoop =
-      this.currentRace !== null &&
-      (this.currentRace.type === 'circuit' || this.currentRace.type === 'knockout');
+      (this.customTrack !== null && !this.currentRace && this.customTrack.isLoop) ||
+      (this.currentRace !== null &&
+        (this.currentRace.type === 'circuit' || this.currentRace.type === 'knockout'));
 
     // Find closest projection of player onto the active route polyline
-    let bestSeg = 0;
-    let bestT = 0;
     let bestDistSq = Infinity;
     let bestAlong = 0;
     let totalLen = 0;
@@ -2505,8 +3155,6 @@ export class MostWantedEngine {
       const dSq = (this.px - px) * (this.px - px) + (this.pz - pz) * (this.pz - pz);
       if (dSq < bestDistSq) {
         bestDistSq = dSq;
-        bestSeg = i - 1;
-        bestT = t;
         bestAlong = totalLen + len * t;
       }
       totalLen += len;
@@ -2515,10 +3163,11 @@ export class MostWantedEngine {
     if (totalLen < 12) {
       this.routeGuideMesh.visible = false;
       this.nextChevronWallMesh.visible = false;
+      this.secondChevronWallMesh.visible = false;
       return;
     }
 
-    // Helper: walk forward from (bestSeg, bestT) by `advanceM` meters along route
+    // Helper: walk forward from player's route distance by `advanceM` meters
     const sampleAtOffset = (
       advanceM: number,
       outPos: { x: number; z: number; tx: number; tz: number; valid: boolean },
@@ -2552,29 +3201,27 @@ export class MostWantedEngine {
       outPos.valid = false;
     };
 
-    // Place 32 glowing on-road directional chevrons every 11.5 m from 11 m to ~370 m ahead
-    const spacingM = 11.5;
+    // Stream 52 glowing on-road directional chevrons every 12.0 m from 10 m out to ~622 m ahead!
+    const spacingM = 12.0;
     const sampleCurr = { x: 0, z: 0, tx: 0, tz: 1, valid: false };
     const samplePrev = { x: 0, z: 0, tx: 0, tz: 1, valid: false };
     const sampleNext = { x: 0, z: 0, tx: 0, tz: 1, valid: false };
 
-    let foundSharpTurn = false;
-    let bestTurnX = 0;
-    let bestTurnZ = 0;
-    let bestTurnU1x = 0;
-    let bestTurnU1z = 1;
-    let bestTurnU2x = 0;
-    let bestTurnU2z = 1;
-    let bestTurnSign = 1;
-
-    // Suppress unused local warnings cleanly
-    void bestSeg;
-    void bestT;
+    const detectedTurns: Array<{
+      aheadDist: number;
+      x: number;
+      z: number;
+      u1x: number;
+      u1z: number;
+      u2x: number;
+      u2z: number;
+      sign: number;
+    }> = [];
 
     _dummy.rotation.order = 'YXZ';
 
     for (let i = 0; i < ROUTE_CHEVRON_COUNT; i++) {
-      const aheadDist = 11 + i * spacingM;
+      const aheadDist = 10 + i * spacingM;
       sampleAtOffset(aheadDist, sampleCurr);
       if (!sampleCurr.valid) {
         _dummy.scale.set(0, 0, 0);
@@ -2583,7 +3230,7 @@ export class MostWantedEngine {
         continue;
       }
 
-      // Compute local turn curvature over +/- 45 m window to color braking/corner chevrons Neon Magenta
+      // Compute local turn curvature over +/- 45 m window to light braking/corner chevrons Neon Magenta
       sampleAtOffset(aheadDist - 42, samplePrev);
       sampleAtOffset(aheadDist + 48, sampleNext);
 
@@ -2605,10 +3252,18 @@ export class MostWantedEngine {
         // Cross product > 0 => RIGHT turn in screen/map & driver POV; < 0 => LEFT turn
         turnCross = u1x * u2z - u1z * u2x;
 
-        // Capture the FIRST sharp upcoming turn (between 18 m and 275 m ahead) for the 3D Corner Chevron Wall!
-        if (!foundSharpTurn && aheadDist >= 18 && aheadDist <= 275 && localBendRad >= 0.54) {
-          // Refine slightly forward along the bend to sit right on the sharpest corner vertex
+        // Detect up to 2 upcoming sharp corners from 16 m to 460 m ahead (separated by >= 85 m for chicanes!)
+        const lastTurnDist =
+          detectedTurns.length > 0 ? detectedTurns[detectedTurns.length - 1].aheadDist : -999;
+        if (
+          detectedTurns.length < 2 &&
+          aheadDist >= 16 &&
+          aheadDist <= 460 &&
+          aheadDist - lastTurnDist >= 85 &&
+          localBendRad >= 0.38
+        ) {
           let peakBend = localBendRad;
+          let peakDist = aheadDist;
           let peakX = sampleCurr.x;
           let peakZ = sampleCurr.z;
           let peakU1x = u1x;
@@ -2617,7 +3272,7 @@ export class MostWantedEngine {
           let peakU2z = u2z;
           let peakCross = turnCross;
 
-          for (let probe = 1; probe <= 4; probe++) {
+          for (let probe = 1; probe <= 5; probe++) {
             const pD = aheadDist + probe * 10;
             sampleAtOffset(pD, sampleCurr);
             sampleAtOffset(pD - 36, samplePrev);
@@ -2636,6 +3291,7 @@ export class MostWantedEngine {
             const pb = Math.acos(Math.max(-1, Math.min(1, pu1x * pu2x + pu1z * pu2z)));
             if (pb > peakBend) {
               peakBend = pb;
+              peakDist = pD;
               peakX = sampleCurr.x;
               peakZ = sampleCurr.z;
               peakU1x = pu1x;
@@ -2647,40 +3303,39 @@ export class MostWantedEngine {
           }
           // Restore sampleCurr for chevron placement
           sampleAtOffset(aheadDist, sampleCurr);
-          foundSharpTurn = true;
-          bestTurnX = peakX;
-          bestTurnZ = peakZ;
-          bestTurnU1x = peakU1x;
-          bestTurnU1z = peakU1z;
-          bestTurnU2x = peakU2x;
-          bestTurnU2z = peakU2z;
-          bestTurnSign = peakCross >= 0 ? 1 : -1;
+          detectedTurns.push({
+            aheadDist: peakDist,
+            x: peakX,
+            z: peakZ,
+            u1x: peakU1x,
+            u1z: peakU1z,
+            u2x: peakU2x,
+            u2z: peakU2z,
+            sign: peakCross >= 0 ? 1 : -1,
+          });
         }
       }
 
-      // Compute exact terrain height & road pitch so every chevron sits flush on hills & bridges
-      const yCenter = getRockportGroundHeight(sampleCurr.x, sampleCurr.z);
-      const yBack = getRockportGroundHeight(
-        sampleCurr.x - sampleCurr.tx * 2.2,
-        sampleCurr.z - sampleCurr.tz * 2.2,
-      );
-      const yFwd = getRockportGroundHeight(
-        sampleCurr.x + sampleCurr.tx * 2.2,
-        sampleCurr.z + sampleCurr.tz * 2.2,
-      );
+      const yCenter = this.customTrack ? 0 : getRockportGroundHeight(sampleCurr.x, sampleCurr.z);
+      const yBack = this.customTrack
+        ? 0
+        : getRockportGroundHeight(sampleCurr.x - sampleCurr.tx * 2.2, sampleCurr.z - sampleCurr.tz * 2.2);
+      const yFwd = this.customTrack
+        ? 0
+        : getRockportGroundHeight(sampleCurr.x + sampleCurr.tx * 2.2, sampleCurr.z + sampleCurr.tz * 2.2);
       const pitch = -Math.atan2(yFwd - yBack, 4.4);
       const yaw = Math.atan2(sampleCurr.tx, sampleCurr.tz);
 
-      // Gentle distance scale fade so far chevrons stay sleek without clutter
-      const distFactor = 1.0 - (i / ROUTE_CHEVRON_COUNT) * 0.25;
-      _dummy.position.set(sampleCurr.x, yCenter + 0.16, sampleCurr.z);
+      // Keep distant chevrons bold and legible so curves 400-600 m ahead are unmistakable
+      const distFactor = 1.0 - (i / ROUTE_CHEVRON_COUNT) * 0.22;
+      _dummy.position.set(sampleCurr.x, yCenter + 0.18, sampleCurr.z);
       _dummy.rotation.set(pitch, yaw, 0);
       _dummy.scale.set(distFactor, 1, distFactor);
       _dummy.updateMatrix();
       this.routeGuideMesh.setMatrixAt(i, _dummy.matrix);
 
       // Neon Magenta in braking zones / sharp turns, Electric Cyan on straights
-      const isCornerChevron = localBendRad >= 0.42 || this.isFinalEscape;
+      const isCornerChevron = localBendRad >= 0.36 || this.isFinalEscape;
       _colorTmp.setHex(isCornerChevron ? 0xff007f : 0x00f0ff);
       this.routeGuideMesh.setColorAt(i, _colorTmp);
     }
@@ -2691,21 +3346,24 @@ export class MostWantedEngine {
     }
     this.routeGuideMesh.visible = true;
 
-    // Position the glowing 3D Turn Chevron Wall squarely on the OUTSIDE edge of the next sharp corner!
-    if (foundSharpTurn) {
-      const outX = bestTurnX + bestTurnU1x * (ROAD_HALF_WIDTH + 3.0) - bestTurnU2x * 3.0;
-      const outZ = bestTurnZ + bestTurnU1z * (ROAD_HALF_WIDTH + 3.0) - bestTurnU2z * 3.0;
-      const outY = getRockportGroundHeight(outX, outZ);
-      // Face back toward incoming driver, angled gently into the turn exit so it guides the eye smoothly!
-      const faceX = -bestTurnU1x * 0.82 - bestTurnU2x * 0.42;
-      const faceZ = -bestTurnU1z * 0.82 - bestTurnU2z * 0.42;
-      this.nextChevronWallMesh.position.set(outX, outY, outZ);
-      this.nextChevronWallMesh.rotation.y = Math.atan2(faceX, faceZ);
-      // Mirror horizontally for LEFT turns so chevrons & scroll ALWAYS flow in the exact turn direction!
-      this.nextChevronWallMesh.scale.set(bestTurnSign, 1, 1);
-      this.nextChevronWallMesh.visible = true;
-    } else {
-      this.nextChevronWallMesh.visible = false;
+    // Place up to 2 glowing 3D Outer Corner Barrier Chevron Walls well ahead along upcoming bends
+    const wallMeshes = [this.nextChevronWallMesh, this.secondChevronWallMesh];
+    for (let wi = 0; wi < wallMeshes.length; wi++) {
+      const wall = wallMeshes[wi];
+      const turn = detectedTurns[wi];
+      if (!turn) {
+        wall.visible = false;
+        continue;
+      }
+      const outX = turn.x + turn.u1x * (ROAD_HALF_WIDTH + 2.8) - turn.u2x * 2.8;
+      const outZ = turn.z + turn.u1z * (ROAD_HALF_WIDTH + 2.8) - turn.u2z * 2.8;
+      const outY = this.customTrack ? 0 : getRockportGroundHeight(outX, outZ);
+      const faceX = -turn.u1x * 0.82 - turn.u2x * 0.42;
+      const faceZ = -turn.u1z * 0.82 - turn.u2z * 0.42;
+      wall.position.set(outX, outY, outZ);
+      wall.rotation.y = Math.atan2(faceX, faceZ);
+      wall.scale.set(turn.sign, 1, 1);
+      wall.visible = true;
     }
   }
 
@@ -3393,47 +4051,239 @@ export class MostWantedEngine {
 
   private updateCamera(dt: number) {
     if (this.viewMode === 'title') {
-      this.titleOrbitAngle += dt * 0.22;
-      const dist = 9.2;
+      this.titleOrbitAngle += dt * 0.24;
+      const dist = 7.8;
       const tx = this.px + Math.cos(this.titleOrbitAngle) * dist;
       const tz = this.pz + Math.sin(this.titleOrbitAngle) * dist;
-      this.camera.position.set(tx, this.py + 2.8, tz);
-      this.camera.lookAt(this.px, this.py + 0.9, this.pz);
+      this.playerRig.group.position.set(this.px, this.py, this.pz);
+      this.playerRig.group.rotation.set(0, this.pHeading, 0);
+      this.playerRig.frontLeftWheel.rotation.y = 0.22;
+      this.playerRig.frontRightWheel.rotation.y = 0.22;
+      this.playerRig.brakeLights.emissiveIntensity = 1.45;
+      this.playerRig.reverseLights.emissiveIntensity = 0.06;
+      this.playerRig.headlightBeams.visible = true;
+      this.playerRig.headlightBeams.scale.set(0.85, 0.85, 0.72);
+      this.headlightGlowMesh.visible = true;
+      this.camera.position.set(tx, this.py + 2.0, tz);
+      this.camera.lookAt(this.px, this.py + 0.72, this.pz);
       return;
     }
 
     if (this.viewMode === 'garage') {
-      this.garageOrbitAngle += dt * 0.42;
-      const dist = 7.4;
-      const tx = this.px + Math.cos(this.garageOrbitAngle) * dist;
-      const tz = this.pz + Math.sin(this.garageOrbitAngle) * dist;
-      this.camera.position.set(tx, this.py + 2.1, tz);
-      this.camera.lookAt(this.px, this.py + 0.75, this.pz);
+      const clampedDt = Math.min(0.05, dt);
+
+      // Decay active live customization feedback timers smoothly
+      if (this.garageBodyPulse > 0) this.garageBodyPulse = Math.max(0, this.garageBodyPulse - clampedDt * 1.35);
+      if (this.garageAeroPulse > 0) this.garageAeroPulse = Math.max(0, this.garageAeroPulse - clampedDt * 1.2);
+      if (this.garageWheelShowcase > 0) this.garageWheelShowcase = Math.max(0, this.garageWheelShowcase - clampedDt * 0.82);
+      if (this.garagePerfRev > 0) this.garagePerfRev = Math.max(0, this.garagePerfRev - clampedDt * 0.88);
+      if (this.garageUnderglowPulse > 0) this.garageUnderglowPulse = Math.max(0, this.garageUnderglowPulse - clampedDt * 1.15);
+      if (this.garageCarDrop > 0) this.garageCarDrop = Math.max(0, this.garageCarDrop - clampedDt * 2.4);
+
+      if (this.garageManualOrbit) {
+        this.garageOrbitAngle = THREE.MathUtils.damp(
+          this.garageOrbitAngle,
+          this.garageTargetOrbitAngle,
+          10,
+          clampedDt,
+        );
+      } else if (this.garageCameraAngle === 'orbit') {
+        if (this.garageAutoRotate) {
+          this.garageOrbitAngle += clampedDt * 0.38;
+        }
+        this.garagePitchOffset = THREE.MathUtils.damp(this.garagePitchOffset, 0, 6, clampedDt);
+      } else {
+        // Compute desired showroom angle relative to the car's heading
+        const presetOffset =
+          this.garageCameraAngle === 'front'
+            ? 0.44
+            : this.garageCameraAngle === 'side'
+              ? Math.PI * 0.5
+              : Math.PI - 0.38;
+        const targetAngle = Math.PI * 0.5 - this.pHeading - presetOffset;
+        let diff = targetAngle - this.garageOrbitAngle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.garageOrbitAngle += diff * (1 - Math.exp(-7.8 * clampedDt));
+        this.garagePitchOffset = THREE.MathUtils.damp(this.garagePitchOffset, 0, 6, clampedDt);
+      }
+
+      const isNarrowViewport = window.innerWidth < 768;
+      const distExtra = isNarrowViewport ? 1.15 : 0;
+      const targetDist =
+        (this.garageCameraAngle === 'side'
+          ? 5.35
+          : this.garageCameraAngle === 'front' || this.garageCameraAngle === 'rear'
+            ? 4.75
+            : 5.05) + distExtra;
+      const baseCamY =
+        this.garageCameraAngle === 'side'
+          ? 1.18
+          : this.garageCameraAngle === 'rear'
+            ? 1.38
+            : 1.46;
+      const camY = THREE.MathUtils.clamp(baseCamY + this.garagePitchOffset, 0.85, 2.45);
+      const tx = this.px + Math.cos(this.garageOrbitAngle) * targetDist;
+      const tz = this.pz + Math.sin(this.garageOrbitAngle) * targetDist;
+
+      // Seat turntable & studio rig flush under previewed car
+      this.garageTurntable.visible = true;
+      this.garageTurntable.position.set(this.px, this.py, this.pz);
+      this.garageTurntable.rotation.y = this.pHeading;
+
+      // Animate turntable ring color & studio key-light sweep during active cues
+      const pulsePeak = Math.max(
+        this.garageBodyPulse,
+        this.garageAeroPulse,
+        this.garageUnderglowPulse,
+        this.garagePerfRev,
+      );
+      if (pulsePeak > 0.01) {
+        const wave = Math.sin(pulsePeak * Math.PI);
+        _colorTmp.copy(this.garageBaseRingColor).lerp(this.garageRingAccentColor, wave);
+        this.garageRingMat.color.copy(_colorTmp);
+        this.garageKeyLight.intensity = 24 + wave * 16;
+      } else {
+        this.garageRingMat.color.copy(this.garageBaseRingColor);
+        this.garageKeyLight.intensity = 24;
+      }
+
+      // 1. Body Highlight Pulse (Paint & Finish changes)
+      const bodyWave = this.garageBodyPulse > 0 ? Math.sin(this.garageBodyPulse * Math.PI) : 0;
+      for (const mat of this.playerRig.bodyMaterials) {
+        if (bodyWave > 0.005) {
+          _colorTmp.setRGB(
+            THREE.MathUtils.lerp(this.playerRig.baseBodyEmissive.r, 0.72, bodyWave * 0.55),
+            THREE.MathUtils.lerp(this.playerRig.baseBodyEmissive.g, 0.92, bodyWave * 0.55),
+            THREE.MathUtils.lerp(this.playerRig.baseBodyEmissive.b, 1.0, bodyWave * 0.55),
+          );
+          mat.emissive.copy(_colorTmp);
+          mat.emissiveIntensity = this.playerRig.baseBodyEmissiveIntensity + bodyWave * 0.42;
+        } else {
+          mat.emissive.copy(this.playerRig.baseBodyEmissive);
+          mat.emissiveIntensity = this.playerRig.baseBodyEmissiveIntensity;
+        }
+      }
+
+      // 2. Aero Part Highlight Cue (Front Splitter, Wing, Hood, Widebody)
+      const aeroWave = this.garageAeroPulse > 0 ? Math.sin(this.garageAeroPulse * Math.PI) : 0;
+      if (aeroWave > 0.005) {
+        this.playerRig.aeroMat.emissive.setHex(0x00e5ff);
+        this.playerRig.aeroMat.emissiveIntensity = aeroWave * 0.65;
+      } else {
+        this.playerRig.aeroMat.emissive.setHex(0x000000);
+        this.playerRig.aeroMat.emissiveIntensity = 0;
+      }
+
+      // 3. Wheel Spin & Front Steer Articulation Cue (Rims & Brake Calipers)
+      let steerAngle = 0.28;
+      if (this.garageWheelShowcase > 0.005) {
+        const wEase = this.garageWheelShowcase;
+        this.garageWheelAngle += clampedDt * (3.2 + wEase * 12.5);
+        steerAngle = 0.28 + Math.sin(wEase * Math.PI * 2) * 0.34;
+        const rimWave = Math.sin(wEase * Math.PI);
+        this.playerRig.rimMat.emissive.setHex(0x38bdf8);
+        this.playerRig.rimMat.emissiveIntensity = rimWave * 0.38;
+        this.playerRig.caliperMat.emissive.copy(this.playerRig.caliperMat.color);
+        this.playerRig.caliperMat.emissiveIntensity = rimWave * 0.55;
+      } else {
+        this.playerRig.rimMat.emissive.setHex(0x000000);
+        this.playerRig.rimMat.emissiveIntensity = 0;
+        this.playerRig.caliperMat.emissive.setHex(0x000000);
+        this.playerRig.caliperMat.emissiveIntensity = 0;
+      }
+      for (const wObj of this.playerRig.wheels) {
+        wObj.rotation.x = this.garageWheelAngle;
+      }
+      this.playerRig.frontLeftWheel.rotation.y = steerAngle;
+      this.playerRig.frontRightWheel.rotation.y = steerAngle;
+
+      // 4. Underglow Flare Cue
+      if (this.playerRig.underglowMat) {
+        const ugWave =
+          this.garageUnderglowPulse > 0 ? Math.sin(this.garageUnderglowPulse * Math.PI) : 0;
+        this.playerRig.underglowMat.opacity = 0.74 + ugWave * 0.26;
+      }
+
+      // 5. Performance Upgrade Exhaust Flame & Engine Rev Rock Cue
+      const revActive = this.garagePerfRev > 0.01;
+      const revWave = revActive ? Math.sin(this.garagePerfRev * Math.PI) : 0;
+      const revRockZ = revActive
+        ? Math.sin(this.garagePerfRev * Math.PI * 5) * 0.022 * revWave
+        : 0;
+      const dropY =
+        this.garageCarDrop > 0 ? Math.sin(this.garageCarDrop * Math.PI) * 0.045 : 0;
+
+      for (const flame of this.playerRig.nitroFlames) {
+        flame.visible = revActive && this.garagePerfRev > 0.14;
+        if (flame.visible) {
+          const flicker = 0.85 + Math.sin(performance.now() * 0.045) * 0.22;
+          flame.scale.set(
+            0.85 + revWave * 0.45,
+            0.7 + revWave * 0.95 * flicker,
+            0.85 + revWave * 0.45,
+          );
+        }
+      }
+      if (this.playerRig.exhaustGlowMat) {
+        this.playerRig.exhaustGlowMat.emissiveIntensity = 1.25 + revWave * 2.4;
+      }
+
+      // Clean showroom stance with suspension settle + rev rock
+      this.playerRig.group.position.set(this.px, this.py + dropY, this.pz);
+      this.playerRig.group.rotation.set(0, this.pHeading, revRockZ);
+      this.playerRig.brakeLights.emissiveIntensity = 1.65 + revWave * 1.9;
+      this.playerRig.reverseLights.emissiveIntensity = 0.06;
+      this.playerRig.headlightBeams.visible = true;
+      this.playerRig.headlightBeams.scale.set(0.72, 0.72, 0.52);
+      this.headlightGlowMesh.visible = false;
+
+      // Closer luxury-showroom FOV (42°) so the sports car is large and razor-sharp
+      const targetGarageFov = 42;
+      if (Math.abs(this.camera.fov - targetGarageFov) > 0.2) {
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetGarageFov, 6, clampedDt);
+        this.camera.updateProjectionMatrix();
+      }
+
+      // Horizontally dead-center; look slightly below chassis center so the car floats
+      // prominently centered inside the open upper ~54% showcase stage above the bottom details panel
+      const lookYOffset = isNarrowViewport ? -0.14 : -0.12;
+      this.camera.position.set(tx, this.py + camY, tz);
+      this.camera.lookAt(this.px, this.py + lookYOffset, this.pz);
       return;
     }
 
-    // Dynamic tactical street-racing chase camera with elevated corner visibility & look-into-turn lead
-    const speedRatio = Math.min(1, Math.abs(this.pSpeed) / 72);
-    const nitrousBoost = this.keys.nitrous && this.pNitrous > 0.04 ? 10.5 : 0;
-    const shiftFovKick = this.pShiftCamKick * 2.6;
-    const targetFov =
-      (this.cameraMode === 'hood' ? 76 : 66) + speedRatio * 15 + nitrousBoost + shiftFovKick;
-    this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 6.2, dt);
-    if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
+    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+    this.camVibClock += safeDt;
+
+    const isHood = this.cameraMode === 'hood';
+    const isFar = this.cameraMode === 'far';
+    const isDrift = this.cameraMode === 'drift';
+
+    // 1. Dynamic Speed & Nitrous FOV (62° at rest -> up to 82° at top speed + N2O)
+    const speedRatio = Math.min(1, Math.abs(this.pSpeed) / Math.max(58, this.pMaxSpeedMs));
+    const nitrousActive = this.keys.nitrous && this.pNitrous > 0.04;
+    const nitrousFovBoost = nitrousActive ? 6.5 : 0;
+    const shiftFovKick = this.pShiftCamKick * 2.2;
+    const baseFov = isHood ? 68 : isFar ? 64 : isDrift ? 64 : 62;
+    const maxFov = isHood ? 86 : isDrift ? 84 : 82;
+    const targetFov = Math.min(maxFov, baseFov + speedRatio * 14 + nitrousFovBoost + shiftFovKick);
+    this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 6.8, safeDt);
+    if (Math.abs(this.camera.fov - this.currentFov) > 0.04) {
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
     }
 
-    const baseBackDist = this.cameraMode === 'hood' ? -0.4 : this.cameraMode === 'far' ? 10.2 : 7.15;
-    const backDist =
-      this.cameraMode === 'hood'
-        ? baseBackDist
-        : baseBackDist + this.pShiftCamKick * 0.45 + this.pAirflowIntensity * 0.3;
-    const height = this.cameraMode === 'hood' ? 1.52 : this.cameraMode === 'far' ? 4.25 : 3.15;
+    // 2. Smooth Drift Heading Lag (camera trails heading gently in turns/drifts to swing to the outside!)
+    let headingDiff = this.pHeading - this.camTrailHeading;
+    while (headingDiff > Math.PI) headingDiff -= Math.PI * 2;
+    while (headingDiff < -Math.PI) headingDiff += Math.PI * 2;
+    const trailRate = isHood ? 28 : isDrift ? 4.4 : isFar ? 7.8 : 6.6;
+    this.camTrailHeading += headingDiff * (1 - Math.exp(-trailRate * safeDt));
 
-    // Smooth corner look-into-turn anticipation: combines steering input & upcoming route bend
+    // 3. Cornering Anticipation: blend steering, live drift slip, and upcoming 40–85m road curve
     let routeTurnBias = 0;
-    if (this.cachedRoutePoints.length >= 3 && Math.abs(this.pSpeed) > 6) {
+    if (this.cachedRoutePoints.length >= 3 && Math.abs(this.pSpeed) > 5) {
       const pts = this.cachedRoutePoints;
       let nearestIdx = 0;
       let nearestDSq = Infinity;
@@ -3446,11 +4296,11 @@ export class MostWantedEngine {
           nearestIdx = i;
         }
       }
-      if (nearestDSq < 65 * 65) {
-        // Look ~45–65 m forward along route to anticipate sharp bends before reaching the apex
+      if (nearestDSq < 72 * 72) {
+        const lookAheadM = 45 + speedRatio * 42;
         let accum = 0;
         let lookIdx = nearestIdx;
-        while (lookIdx + 1 < pts.length && accum < 58) {
+        while (lookIdx + 1 < pts.length && accum < lookAheadM) {
           accum += Math.hypot(
             pts[lookIdx + 1].x - pts[lookIdx].x,
             pts[lookIdx + 1].z - pts[lookIdx].z,
@@ -3462,72 +4312,119 @@ export class MostWantedEngine {
         let rel = toTargetAngle - this.pHeading;
         while (rel > Math.PI) rel -= Math.PI * 2;
         while (rel < -Math.PI) rel += Math.PI * 2;
-        // rel > 0 => route bends LEFT; rel < 0 => route bends RIGHT
-        if (Math.abs(rel) < 1.35) {
-          routeTurnBias = Math.max(-1, Math.min(1, rel * 1.15));
+        if (Math.abs(rel) < 1.45) {
+          routeTurnBias = Math.max(-1, Math.min(1, rel * 1.25));
         }
       }
     }
 
-    const steerBias = Math.max(-1, Math.min(1, this.pSteerVisual * 1.8));
-    const combinedTurnBias = Math.max(-1, Math.min(1, steerBias * 0.55 + routeTurnBias * 0.65));
-    const targetCornerYaw = this.cameraMode === 'hood' ? 0 : combinedTurnBias * 0.14;
-    const targetLateralLead = this.cameraMode === 'hood' ? 0 : combinedTurnBias * 4.8;
-    this.camCornerYaw = THREE.MathUtils.damp(this.camCornerYaw, targetCornerYaw, 4.5, dt);
-    this.camLateralLead = THREE.MathUtils.damp(this.camLateralLead, targetLateralLead, 4.8, dt);
+    const steerBias = Math.max(-1, Math.min(1, this.pSteerVisual * 1.75));
+    const driftBias = Math.max(-1, Math.min(1, this.pDriftSlip * 2.1));
+    const combinedTurnBias = Math.max(
+      -1,
+      Math.min(1, steerBias * 0.5 + driftBias * 0.45 + routeTurnBias * 0.55),
+    );
 
-    const camHeading = this.pHeading + this.camCornerYaw;
+    const swingScale = isHood ? 0 : isDrift ? 1.72 : isFar ? 0.92 : 1.15;
+    const targetCornerYaw = combinedTurnBias * 0.165 * swingScale;
+    const targetLateralLead = combinedTurnBias * 5.8 * swingScale;
+    this.camCornerYaw = THREE.MathUtils.damp(this.camCornerYaw, targetCornerYaw, 5.2, safeDt);
+    this.camLateralLead = THREE.MathUtils.damp(this.camLateralLead, targetLateralLead, 5.4, safeDt);
+
+    // 4. Subtle Horizon Roll / Bank (2°–4°) scaling with cornering force & speed
+    const maxRollDeg = isDrift ? 4.0 : isHood ? 2.1 : isFar ? 2.6 : 3.2;
+    const speedRollGate = 0.25 + speedRatio * 0.75;
+    const targetRollRad =
+      -combinedTurnBias * THREE.MathUtils.degToRad(maxRollDeg) * speedRollGate;
+    this.camRollRad = THREE.MathUtils.damp(this.camRollRad, targetRollRad, 6.0, safeDt);
+
+    // 5. Mode-specific Need for Speed Anchor Offsets (Close Chase = 5.5m back, 2.1m up looking down road!)
+    const baseBackDist = isHood ? -0.45 : isFar ? 8.2 : isDrift ? 5.8 : 5.5;
+    const speedStretch = isHood
+      ? 0
+      : speedRatio * 0.55 + (nitrousActive ? 0.85 : 0) + this.pShiftCamKick * 0.35;
+    const backDist = baseBackDist + speedStretch;
+    const height = isHood ? 1.34 : isFar ? 2.95 : isDrift ? 1.88 : 2.1;
+    const lookDist = isHood ? 62 : isFar ? 56 : isDrift ? 46 : 48;
+    const lookHeight = isHood ? 1.18 : isFar ? 1.75 : isDrift ? 1.48 : 1.56;
+
     const fwdX = Math.sin(this.pHeading);
     const fwdZ = Math.cos(this.pHeading);
-    // Left vector in Three.js XZ when forward = (sin(h), cos(h)) is (cos(h), -sin(h))
     const leftX = Math.cos(this.pHeading);
     const leftZ = -Math.sin(this.pHeading);
 
-    const camBackX = Math.sin(camHeading);
-    const camBackZ = Math.cos(camHeading);
-    const lookDist = this.cameraMode === 'hood' ? 24 : this.cameraMode === 'far' ? 32 : 26;
+    // Blend car heading with spring-lagged trail heading + outside-corner swing yaw
+    const orbitHeading = this.camTrailHeading + this.camCornerYaw;
+    const camBackX = Math.sin(orbitHeading);
+    const camBackZ = Math.cos(orbitHeading);
 
     const desiredCamX = this.px - camBackX * backDist;
     const desiredCamZ = this.pz - camBackZ * backDist;
-    const camGroundClearance = getRockportGroundHeight(desiredCamX, desiredCamZ) + 1.25;
-    const desiredCamY = Math.max(this.py + height, camGroundClearance);
+    const groundY = this.customTrack ? 0 : getRockportGroundHeight(desiredCamX, desiredCamZ);
+    const desiredCamY = isHood ? this.py + height : Math.max(this.py + height, groundY + 1.05);
 
     _v3A.set(desiredCamX, desiredCamY, desiredCamZ);
     _v3B.set(
       this.px + fwdX * lookDist + leftX * this.camLateralLead,
-      this.py + (this.cameraMode === 'hood' ? 1.3 : 1.48),
+      this.py + lookHeight,
       this.pz + fwdZ * lookDist + leftZ * this.camLateralLead,
     );
 
-    if (this.cameraMode === 'hood') {
+    // 6. Real-Time Spring-Damper Camera Integration (responsive, zero stiff snapping)
+    if (isHood) {
       this.camPos.copy(_v3A);
+      this.camVel.set(0, 0, 0);
       this.camLook.copy(_v3B);
     } else {
-      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _v3A.x, 8.8, dt);
-      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _v3A.y, 8.8, dt);
-      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _v3A.z, 8.8, dt);
-      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _v3B.x, 11.5, dt);
-      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _v3B.y, 11.5, dt);
-      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _v3B.z, 11.5, dt);
+      const stiffness = isDrift ? 46 : isFar ? 58 : 66;
+      const damping = 2 * Math.sqrt(stiffness) * 0.94;
+      const ax = (_v3A.x - this.camPos.x) * stiffness - this.camVel.x * damping;
+      const ay = (_v3A.y - this.camPos.y) * stiffness - this.camVel.y * damping;
+      const az = (_v3A.z - this.camPos.z) * stiffness - this.camVel.z * damping;
+      this.camVel.x += ax * safeDt;
+      this.camVel.y += ay * safeDt;
+      this.camVel.z += az * safeDt;
+      this.camPos.x += this.camVel.x * safeDt;
+      this.camPos.y += this.camVel.y * safeDt;
+      this.camPos.z += this.camVel.z * safeDt;
+
+      // Guard against extreme teleport gaps
+      if (this.camPos.distanceToSquared(_v3A) > 45 * 45) {
+        this.camPos.copy(_v3A);
+        this.camVel.set(0, 0, 0);
+      }
+
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _v3B.x, 12.5, safeDt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _v3B.y, 12.5, safeDt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _v3B.z, 12.5, safeDt);
     }
 
-    // Decaying impact camera shake + subtle high-speed aerodynamic wind buffet
-    const aeroBuffet = this.pAirflowIntensity > 0.35 ? (this.pAirflowIntensity - 0.35) * 0.055 : 0;
-    if (this.shakeIntensity > 0.01 || aeroBuffet > 0.002) {
-      if (this.shakeIntensity > 0.01) {
-        this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.4);
-      }
-      const totalShake = this.shakeIntensity + aeroBuffet;
+    // 7. Tactile High-Speed Road Micro-Vibration + Impact Shake
+    const roadVibAmp =
+      (speedRatio > 0.25 ? (speedRatio - 0.25) * 0.028 : 0) + (nitrousActive ? 0.028 : 0);
+    const roadVibX = Math.sin(this.camVibClock * 41.0) * roadVibAmp * 0.7;
+    const roadVibY = Math.cos(this.camVibClock * 63.0) * roadVibAmp;
+
+    if (this.shakeIntensity > 0.01) {
+      this.shakeIntensity = Math.max(0, this.shakeIntensity - safeDt * 2.4);
+    }
+    const impactShake = this.shakeIntensity;
+    if (impactShake > 0.01 || roadVibAmp > 0.002) {
       _v3C.set(
-        (Math.random() - 0.5) * totalShake,
-        (Math.random() - 0.5) * totalShake * 0.65,
-        (Math.random() - 0.5) * totalShake,
+        roadVibX + (Math.random() - 0.5) * impactShake,
+        roadVibY + (Math.random() - 0.5) * impactShake * 0.65,
+        (Math.random() - 0.5) * impactShake,
       );
       this.camera.position.copy(this.camPos).add(_v3C);
     } else {
       this.camera.position.copy(this.camPos);
     }
+
+    this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.camLook);
+    if (Math.abs(this.camRollRad) > 0.0004) {
+      this.camera.rotateZ(this.camRollRad);
+    }
 
     // Keep tight directional shadow frustum centered around player
     this.sunLight.position.set(this.px + 65, 110, this.pz + 55);
@@ -3708,16 +4605,18 @@ export class MostWantedEngine {
       speedbreakerActive: this.keys.speedbreaker && this.pSpeedbreaker > 0.04 && Math.abs(this.pSpeed) > 6,
       drifting: this.keys.handbrake && Math.abs(this.pSpeed) > 12,
       district: getDistrictAt(this.px, this.pz),
-      districtName: getBiomeDisplayName(liveBiome),
-      areaName: nearestNode.areaName,
-      streetName: liveStreetName,
-      inTunnel: this.inTunnel,
-      nearbySignal: this.nearbySignal,
+      districtName: this.customTrack ? 'Custom Track' : getBiomeDisplayName(liveBiome),
+      areaName: this.customTrack ? this.customTrack.sourceSummary : nearestNode.areaName,
+      streetName: this.customTrack ? this.customTrack.name : liveStreetName,
+      inTunnel: this.customTrack ? false : this.inTunnel,
+      nearbySignal: this.customTrack ? null : this.nearbySignal,
       cameraMode: this.cameraMode,
-      nearbyPrompt: this.findNearbyPrompt(),
+      nearbyPrompt: this.customTrack ? null : this.findNearbyPrompt(),
       pursuit: pursuitHud,
       race: raceHud,
-      minimap,
+      minimap: this.customTrack
+        ? minimap.filter((m) => m.kind === 'racer' || m.kind === 'checkpoint' || m.kind === 'gps')
+        : minimap,
       playerX: this.px,
       playerZ: this.pz,
       playerHeading: this.pHeading,
@@ -3764,11 +4663,13 @@ export class MostWantedEngine {
           this.keys.speedbreaker && this.pSpeedbreaker > 0.04 && Math.abs(this.pSpeed) > 6;
         const simDt = speedbreakerOn ? rawDt * 0.42 : rawDt;
         this.updatePlayerPhysics(rawDt, simDt);
-        this.updateTrafficSignals(simDt);
-        this.updateAccidents(simDt);
-        this.updateChaosProps(simDt);
-        this.updateTraffic(simDt);
-        this.updatePatrolCops(simDt);
+        if (!this.customTrack) {
+          this.updateTrafficSignals(simDt);
+          this.updateAccidents(simDt);
+          this.updateChaosProps(simDt);
+          this.updateTraffic(simDt);
+          this.updatePatrolCops(simDt);
+        }
         this.updateRace(simDt);
         this.updatePursuit(simDt);
         this.updateParticles(simDt);
@@ -3802,11 +4703,11 @@ export class MostWantedEngine {
 
     // Detect if player is driving inside an illuminated highway tunnel!
     const roadProj = projectOntoRoadNetwork(this.px, this.pz, this.world.isBridgeOpen());
-    this.inTunnel = this.world.tunnelEdgeIds.has(roadProj.edgeId);
+    this.inTunnel = !this.customTrack && this.world.tunnelEdgeIds.has(roadProj.edgeId);
 
     // Dynamic biome horizon & fog tint + live district crossing banner!
     const liveBiome = getBiomeAt(this.px, this.pz);
-    if (liveBiome !== this.currentBiome) {
+    if (!this.customTrack && liveBiome !== this.currentBiome) {
       this.currentBiome = liveBiome;
       if (this.viewMode === 'playing' && !this.currentRace && this.bannerTimer <= 0.2) {
         const tone: HudSnapshot['bannerTone'] =
@@ -3818,15 +4719,17 @@ export class MostWantedEngine {
         this.showBanner(`ENTERING ${getBiomeDisplayName(liveBiome).toUpperCase()}`, tone, 2.4);
       }
     }
-    const targetHex = this.inTunnel
-      ? 0x09071a
-      : liveBiome === 'downtown'
-        ? 0x16193d
-        : liveBiome === 'graypoint'
-          ? 0x5c223b
-          : liveBiome === 'camden'
-            ? 0x1c284d
-            : 0x3b1b47;
+    const targetHex = this.customTrack
+      ? 0x0b1020
+      : this.inTunnel
+        ? 0x09071a
+        : liveBiome === 'downtown'
+          ? 0x16193d
+          : liveBiome === 'graypoint'
+            ? 0x5c223b
+            : liveBiome === 'camden'
+              ? 0x1c284d
+              : 0x3b1b47;
     this.biomeColorTarget.setHex(targetHex);
     this.biomeColorCurrent.lerp(this.biomeColorTarget, Math.min(1, rawDt * (this.inTunnel ? 4.2 : 1.4)));
     if (this.scene.background instanceof THREE.Color) {
@@ -3840,9 +4743,9 @@ export class MostWantedEngine {
     this.updateCamera(rawDt);
     this.renderer.render(this.scene, this.camera);
 
-    // Throttle React HUD updates (~18 Hz) so React stays lightweight while 3D runs at 60fps
+    // Smooth ~31 Hz React HUD sync so GPS minimap locks 1-to-1 with 3D road turns in real time
     this.hudThrottle += rawDt;
-    if (this.hudThrottle >= 0.055) {
+    if (this.hudThrottle >= 0.032) {
       this.hudThrottle = 0;
       this.emitHudSnapshot();
     }

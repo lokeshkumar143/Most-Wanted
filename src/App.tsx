@@ -17,24 +17,32 @@ import {
   getActiveCar,
   getCurrentRival,
   loadCareer,
+  normalizeCarVisuals,
   resetCareer,
   saveCareer,
 } from './game/career';
 import {
   BLACKLIST_RIVALS,
+  DEFAULT_UPGRADES,
   getCarSpec,
+  getCarUnlockBounty,
   RACE_EVENTS,
   SAFEHOUSE_POS,
   STORY_BEATS,
   UPGRADE_COSTS,
 } from './game/data';
+import { parseUploadedMapFile, type CustomMapTrack } from './game/customMapParser';
 import { MostWantedEngine } from './game/engine';
 import { getOutgoingHeadingFromNode } from './game/rockportGraph';
 import type {
   BlacklistRival,
   CareerState,
+  CarSpec,
+  CarUpgrades,
   CarVisuals,
   ChallengeMission,
+  GarageCameraAngle,
+  GarageFeedbackCue,
   HudSnapshot,
   PursuitEndResult,
   RaceEvent,
@@ -72,7 +80,8 @@ export default function App() {
   const mapModalOpenRef = useRef(false);
   mapModalOpenRef.current = mapModalOpen;
 
-  const [customMap, setCustomMap] = useState<{ url: string; name: string } | null>(null);
+  const [customTrack, setCustomTrack] = useState<CustomMapTrack | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const customMapUrlRef = useRef<string | null>(null);
 
   const [hud, setHud] = useState<HudSnapshot | null>(null);
@@ -80,14 +89,31 @@ export default function App() {
   const lastEventRef = useRef<RaceEvent | null>(null);
   const lastChallengeRef = useRef<ChallengeMission | null>(null);
 
-  const handleUploadMap = useCallback((file: File) => {
-    if (customMapUrlRef.current) {
-      URL.revokeObjectURL(customMapUrlRef.current);
+  const handleUploadMap = useCallback(async (file: File) => {
+    setUploadError(null);
+    try {
+      const track = await parseUploadedMapFile(file);
+      if (customMapUrlRef.current && customMapUrlRef.current !== track.imageUrl) {
+        URL.revokeObjectURL(customMapUrlRef.current);
+      }
+      customMapUrlRef.current = track.imageUrl;
+      setCustomTrack(track);
+      engineRef.current?.loadCustomTrack(track);
+      setMapModalOpen(true);
+    } catch (err) {
+      setUploadError(
+        err instanceof Error
+          ? err.message
+          : 'Could not read map file. Try PNG, JPG, GPX, KML, GeoJSON, or JSON.',
+      );
+      setMapModalOpen(true);
     }
-    const url = URL.createObjectURL(file);
-    customMapUrlRef.current = url;
-    setCustomMap({ url, name: file.name });
-    setMapModalOpen(true);
+  }, []);
+
+  const handleUpdateCustomTrack = useCallback((track: CustomMapTrack) => {
+    setUploadError(null);
+    setCustomTrack(track);
+    engineRef.current?.loadCustomTrack(track);
   }, []);
 
   const handleResetCustomMap = useCallback(() => {
@@ -95,7 +121,9 @@ export default function App() {
       URL.revokeObjectURL(customMapUrlRef.current);
       customMapUrlRef.current = null;
     }
-    setCustomMap(null);
+    setUploadError(null);
+    setCustomTrack(null);
+    engineRef.current?.loadCustomTrack(null);
   }, []);
 
   useEffect(() => {
@@ -397,11 +425,13 @@ export default function App() {
     };
   }, [commitCareer, evaluateMilestones]);
 
-  // Keep 3D active vehicle mesh synced whenever active car or visuals/upgrades change
+  // Keep 3D active vehicle mesh synced whenever active car or overlay exits garage preview
   const activeCar = getActiveCar(career);
   useEffect(() => {
-    engineRef.current?.rebuildPlayerCar(activeCar);
-  }, [activeCar]);
+    if (overlay.kind !== 'safehouse') {
+      engineRef.current?.rebuildPlayerCar(activeCar);
+    }
+  }, [activeCar, overlay.kind]);
 
   // Global keyboard shortcuts: M to mute audio, Tab to toggle Rockport World Map
   useEffect(() => {
@@ -563,20 +593,34 @@ export default function App() {
 
   const handleSelectCar = useCallback(
     (instanceId: string) => {
-      commitCareer((prev) => ({ ...prev, activeCarId: instanceId }));
+      commitCareer((prev) => {
+        if (!prev.ownedCars.some((c) => c.instanceId === instanceId)) return prev;
+        return { ...prev, activeCarId: instanceId };
+      });
     },
     [commitCareer],
   );
 
   const handleBuyCar = useCallback(
-    (specId: string) => {
+    (specId: string, freeTestUnlock = false) => {
       const spec = getCarSpec(specId);
+      const reqBounty = getCarUnlockBounty(spec);
       commitCareer((prev) => {
-        if (prev.cash < spec.price) return prev;
+        const existing = prev.ownedCars.find((c) => c.specId === specId);
+        if (existing) {
+          return { ...prev, activeCarId: existing.instanceId };
+        }
+        if (!freeTestUnlock) {
+          const rankOrBountyMet =
+            spec.unlockRank >= prev.currentTargetRank ||
+            prev.currentTargetRank === 0 ||
+            prev.bounty >= reqBounty;
+          if (!rankOrBountyMet || prev.cash < spec.price) return prev;
+        }
         const car = createOwnedCar(specId);
         return {
           ...prev,
-          cash: prev.cash - spec.price,
+          cash: freeTestUnlock ? prev.cash : prev.cash - spec.price,
           ownedCars: [...prev.ownedCars, car],
           activeCarId: car.instanceId,
         };
@@ -586,12 +630,32 @@ export default function App() {
   );
 
   const handleUpgradeCar = useCallback(
-    (category: UpgradeCategory, useToken: boolean) => {
+    (
+      instanceId: string,
+      category: UpgradeCategory,
+      mode: 'cash' | 'token' | 'set',
+      targetLevel?: number,
+    ) => {
       commitCareer((prev) => {
-        const current = getActiveCar(prev);
-        const level = current.upgrades[category];
+        const target = prev.ownedCars.find((c) => c.instanceId === instanceId);
+        if (!target) return prev;
+        const level = target.upgrades[category];
+
+        if (mode === 'set' && typeof targetLevel === 'number') {
+          const clamped = Math.max(0, Math.min(level, targetLevel));
+          return {
+            ...prev,
+            ownedCars: prev.ownedCars.map((c) =>
+              c.instanceId === instanceId
+                ? { ...c, upgrades: { ...c.upgrades, [category]: clamped } }
+                : c,
+            ),
+          };
+        }
+
         if (level >= 4) return prev;
         const cost = UPGRADE_COSTS[level + 1];
+        const useToken = mode === 'token';
         if (useToken) {
           if (prev.uniquePerfTokens <= 0) return prev;
         } else if (prev.cash < cost) {
@@ -603,7 +667,7 @@ export default function App() {
           cash: useToken ? prev.cash : prev.cash - cost,
           uniquePerfTokens: useToken ? prev.uniquePerfTokens - 1 : prev.uniquePerfTokens,
           ownedCars: prev.ownedCars.map((c) =>
-            c.instanceId === current.instanceId
+            c.instanceId === instanceId
               ? { ...c, upgrades: { ...c.upgrades, [category]: nextLevel } }
               : c,
           ),
@@ -614,21 +678,55 @@ export default function App() {
   );
 
   const handleUpdateVisuals = useCallback(
-    (patch: Partial<CarVisuals>) => {
-      commitCareer((prev) => {
-        const current = getActiveCar(prev);
-        return {
-          ...prev,
-          ownedCars: prev.ownedCars.map((c) =>
-            c.instanceId === current.instanceId
-              ? { ...c, visuals: { ...c.visuals, ...patch } }
-              : c,
-          ),
-        };
-      });
+    (instanceId: string, patch: Partial<CarVisuals>) => {
+      commitCareer((prev) => ({
+        ...prev,
+        ownedCars: prev.ownedCars.map((c) =>
+          c.instanceId === instanceId
+            ? { ...c, visuals: normalizeCarVisuals({ ...c.visuals, ...patch }, c.specId) }
+            : c,
+        ),
+      }));
     },
     [commitCareer],
   );
+
+  const handleResetCarBuild = useCallback(
+    (instanceId: string) => {
+      commitCareer((prev) => ({
+        ...prev,
+        ownedCars: prev.ownedCars.map((c) => {
+          if (c.instanceId !== instanceId) return c;
+          const spec = getCarSpec(c.specId);
+          return {
+            ...c,
+            visuals: normalizeCarVisuals(spec.defaultVisuals, c.specId),
+            upgrades: { ...DEFAULT_UPGRADES },
+          };
+        }),
+      }));
+    },
+    [commitCareer],
+  );
+
+  const handlePreviewCar = useCallback(
+    (spec: CarSpec, visuals: CarVisuals, upgrades?: CarUpgrades, cue?: GarageFeedbackCue) => {
+      engineRef.current?.previewVehicle(spec, visuals, upgrades, cue);
+    },
+    [],
+  );
+
+  const handleSetGarageCamera = useCallback((angle: GarageCameraAngle) => {
+    engineRef.current?.setGarageCameraAngle(angle);
+  }, []);
+
+  const handleSetGarageAutoRotate = useCallback((enabled: boolean) => {
+    engineRef.current?.setGarageAutoRotate(enabled);
+  }, []);
+
+  const handleOrbitGarage = useCallback((deltaYaw: number, deltaPitch: number) => {
+    engineRef.current?.orbitGarageBy(deltaYaw, deltaPitch);
+  }, []);
 
   const handleLaunchEvent = useCallback((ev: RaceEvent) => {
     lastEventRef.current = ev;
@@ -691,8 +789,9 @@ export default function App() {
           hud={hud}
           career={career}
           muted={muted}
-          customMapUrl={customMap?.url ?? null}
+          customTrack={customTrack}
           onToggleMute={handleToggleMute}
+          onCycleCamera={() => engineRef.current?.cycleCameraMode()}
           onOpenMap={() => setMapModalOpen(true)}
           onUploadMap={handleUploadMap}
           onOpenSafehouse={(tab) => setOverlay({ kind: 'safehouse', tab })}
@@ -714,9 +813,16 @@ export default function App() {
         <WorldMapModal
           career={career}
           hud={hud}
-          customMap={customMap}
+          customTrack={customTrack}
+          uploadError={uploadError}
           onUploadMap={handleUploadMap}
+          onUpdateCustomTrack={handleUpdateCustomTrack}
           onResetCustomMap={handleResetCustomMap}
+          onDriveCustomTrack={() => {
+            engineRef.current?.sound.unlock();
+            setMapModalOpen(false);
+            setOverlay({ kind: 'playing' });
+          }}
           closeLabel={overlay.kind === 'playing' ? 'Drive' : 'Close'}
           onClose={() => setMapModalOpen(false)}
           onLaunchEvent={(ev) => {
@@ -748,6 +854,7 @@ export default function App() {
           career={career}
           initialTab={overlay.tab}
           onClose={() => {
+            engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
             if (!career.prologueDone) {
               setOverlay({ kind: 'title' });
             } else {
@@ -758,6 +865,11 @@ export default function App() {
           onBuyCar={handleBuyCar}
           onUpgradeCar={handleUpgradeCar}
           onUpdateVisuals={handleUpdateVisuals}
+          onResetCarBuild={handleResetCarBuild}
+          onPreviewCar={handlePreviewCar}
+          onSetGarageCamera={handleSetGarageCamera}
+          onSetGarageAutoRotate={handleSetGarageAutoRotate}
+          onOrbitGarage={handleOrbitGarage}
           onLaunchEvent={handleLaunchEvent}
           onLaunchChallenge={handleLaunchChallenge}
           onStartPursuit={handleStartPursuit}

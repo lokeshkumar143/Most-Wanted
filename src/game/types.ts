@@ -9,11 +9,25 @@ export type RaceEventType =
   | 'knockout';
 
 export type BodyStyle = 'hatch' | 'coupe' | 'muscle' | 'tuner' | 'exotic' | 'gtr';
-export type PaintFinish = 'gloss' | 'metallic' | 'matte';
+export type CarTier = 'tuner' | 'gt' | 'supercar' | 'hypercar';
+export type PaintFinish = 'gloss' | 'metallic' | 'matte' | 'neon';
 export type VinylStyle = 'none' | 'stripes' | 'm3gtr' | 'flames' | 'twotone';
 export type SpoilerStyle = 'none' | 'lip' | 'gt' | 'drag';
 export type BodyKitStyle = 'stock' | 'street' | 'widebody';
+export type FrontSplitterStyle = 'stock' | 'carbon' | 'race';
+export type HoodStyle = 'stock' | 'vented' | 'carbon';
 export type RimStyle = 'stock' | 'mesh' | 'fiveSpoke' | 'deepDish';
+export type GarageCameraAngle = 'orbit' | 'front' | 'side' | 'rear';
+export type GarageFeedbackCue =
+  | 'paint'
+  | 'wheels'
+  | 'frontAero'
+  | 'rearAero'
+  | 'hood'
+  | 'bodyKit'
+  | 'underglow'
+  | 'performance'
+  | 'carSwitch';
 
 export type UpgradeCategory =
   | 'engine'
@@ -40,9 +54,13 @@ export interface CarVisuals {
   finish: PaintFinish;
   vinyl: VinylStyle;
   bodyKit: BodyKitStyle;
+  frontSplitter?: FrontSplitterStyle;
+  hoodStyle?: HoodStyle;
   spoiler: SpoilerStyle;
   rims: RimStyle;
   rimColor: string;
+  caliperColor?: string;
+  underglowColor?: string; // 'none' or hex
   windowTint: number; // 0.15..0.88
   roofScoop: boolean;
 }
@@ -52,9 +70,11 @@ export interface CarSpec {
   name: string;
   brand: string;
   bodyStyle: BodyStyle;
+  tier?: CarTier;
   price: number;
   unlockRank: number; // 16 = starter, 15..1 = unlocked as you beat that rank
-  baseTopSpeed: number; // mph (125..235)
+  unlockBounty?: number; // optional bounty unlock path
+  baseTopSpeed: number; // mph (125..248)
   baseAccel: number; // 1..100
   baseHandling: number; // 1..100
   defaultVisuals: CarVisuals;
@@ -280,6 +300,8 @@ export interface MinimapEntity {
   label?: string;
 }
 
+export type CameraMode = 'chase' | 'far' | 'hood' | 'drift';
+
 export interface HudSnapshot {
   speedMph: number;
   speedKmh: number;
@@ -300,7 +322,7 @@ export interface HudSnapshot {
   streetName?: string;
   inTunnel: boolean;
   nearbySignal: 'red' | 'yellow' | 'green' | null;
-  cameraMode: 'chase' | 'hood' | 'far';
+  cameraMode: CameraMode;
   nearbyPrompt: {
     type: 'event' | 'safehouse' | 'shop' | 'bridge';
     id: string;

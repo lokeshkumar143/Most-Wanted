@@ -1,23 +1,30 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Compass,
   Crosshair,
   Flag,
-  Landmark,
   Map as MapIcon,
   MapPin,
+  Minus,
   Navigation,
   Pause,
+  Pencil,
   Play,
+  Plus,
   RotateCcw,
   Route,
-  ShieldAlert,
   Store,
+  Trash2,
+  Undo2,
   Upload,
   X,
-  ZoomIn,
 } from 'lucide-react';
+import {
+  buildCustomTrackFromUserPoints,
+  buildRaceEventFromCustomTrack,
+  type CustomMapTrack,
+} from '../game/customMapParser';
 import {
   BODY_SHOP_POS,
   BROKEN_BRIDGE_POS,
@@ -26,11 +33,15 @@ import {
   RACE_EVENTS,
   SAFEHOUSE_POS,
 } from '../game/data';
-import { getCustomRockportMapUrl } from '../game/mapRenderer';
 import {
   computeExactRoadRoute,
+  EDGE_POLYLINES,
   NODE_BY_ID,
+  ROAD_WIDTH,
   ROCKPORT_LANDMARKS,
+  ROCKPORT_NODES,
+  uvToWorld,
+  WORLD_SIZE,
   worldToUv,
 } from '../game/rockportGraph';
 import {
@@ -47,9 +58,12 @@ import { TurnDirectionIcon } from './TurnDirectionIcon';
 interface WorldMapModalProps {
   career: CareerState;
   hud: HudSnapshot | null;
-  customMap?: { url: string; name: string } | null;
+  customTrack?: CustomMapTrack | null;
+  uploadError?: string | null;
   onUploadMap?: (file: File) => void;
+  onUpdateCustomTrack?: (track: CustomMapTrack) => void;
   onResetCustomMap?: () => void;
+  onDriveCustomTrack?: () => void;
   onClose: () => void;
   onLaunchEvent: (ev: RaceEvent) => void;
   onTeleport: (x: number, z: number, label: string) => void;
@@ -82,31 +96,40 @@ export function worldToMapPercent(wx: number, wz: number): { left: number; top: 
   };
 }
 
-function toSvgPt(wx: number, wz: number): { x: number; y: number } {
-  const { u, v } = worldToUv(wx, wz);
-  return { x: u * 1000, y: v * 1000 };
-}
-
-function toSvgPolyline(pts: Array<{ x: number; z: number }>): string {
-  if (pts.length < 2) return '';
-  return pts
-    .map((p) => {
-      const uv = worldToUv(p.x, p.z);
-      return `${(uv.u * 1000).toFixed(1)},${(uv.v * 1000).toFixed(1)}`;
-    })
-    .join(' ');
-}
-
 function shortestAngleDiff(fromRad: number, toRad: number): number {
   return Math.atan2(Math.sin(toRad - fromRad), Math.cos(toRad - fromRad));
+}
+
+function getBounds(pts: Array<{ x: number; z: number }>) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  if (!Number.isFinite(minX)) {
+    return { cx: 0, cz: 0, span: WORLD_SIZE };
+  }
+  return {
+    cx: (minX + maxX) * 0.5,
+    cz: (minZ + maxZ) * 0.5,
+    span: Math.max(maxX - minX, maxZ - minZ, 900),
+  };
 }
 
 export function WorldMapModal({
   career,
   hud,
-  customMap,
+  customTrack = null,
+  uploadError = null,
   onUploadMap,
+  onUpdateCustomTrack,
   onResetCustomMap,
+  onDriveCustomTrack,
   onClose,
   onLaunchEvent,
   onTeleport,
@@ -137,44 +160,142 @@ export function WorldMapModal({
   });
   const [selectedPlace, setSelectedPlace] = useState<SelectedPlace | null>(null);
 
-  const [cameraView, setCameraView] = useState<'nav3d' | 'top2d'>('nav3d');
+  // Default to full 2D Overhead Map so every street, district, checkpoint & route is clearly visible immediately
+  const [cameraView, setCameraView] = useState<'top2d' | 'nav3d'>('top2d');
   const [navPlaying, setNavPlaying] = useState(true);
   const [navFollowTarget, setNavFollowTarget] = useState<'route' | 'car'>('route');
-  const [zoom, setZoom] = useState<1 | 2 | 3>(1);
-  const [focusMode, setFocusMode] = useState<'player' | 'route'>('route');
+
+  // 2D Overhead camera pan & zoom state (world center + zoom factor where 1.0 = full 10x10km map fits viewport)
+  const [camCenter, setCamCenter] = useState<{ x: number; z: number }>({ x: 0, z: 0 });
+  const [camZoom, setCamZoom] = useState<number>(1.04);
+  const [hoveredLabel, setHoveredLabel] = useState<string | null>(null);
+
+  // Layer toggles
   const [showBrakingZones, setShowBrakingZones] = useState(true);
   const [showCornerMarkers, setShowCornerMarkers] = useState(true);
-  const [showFlowArrows, setShowFlowArrows] = useState(true);
   const [showCheckpoints, setShowCheckpoints] = useState(true);
 
+  // Interactive Route Tracing mode (for uploaded maps or custom routes)
+  const [traceMode, setTraceMode] = useState(false);
+  const [tracePoints, setTracePoints] = useState<Array<{ x: number; z: number }>>([]);
+  const [traceLoop, setTraceLoop] = useState(true);
+
+  // Forward-Nav live guidance readout
   const [navGuidance, setNavGuidance] = useState<UpcomingTurnGuidance | null>(null);
   const [navProgressPct, setNavProgressPct] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const defaultMapUrl = useMemo(() => getCustomRockportMapUrl(), []);
-  const activeMapUrl = customMap?.url || defaultMapUrl;
+  const mapStageRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 800, h: 560 });
 
-  // Escape key closes pop-up window cleanly
+  // Uploaded custom map image element
+  const customImgRef = useRef<HTMLImageElement | null>(null);
+  const [customImgVersion, setCustomImgVersion] = useState(0);
+
+  // Pointer drag refs
+  const dragRef = useRef<{
+    active: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+    origCenterX: number;
+    origCenterZ: number;
+  }>({
+    active: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    origCenterX: 0,
+    origCenterZ: 0,
+  });
+
+  // Animated route preview state for canvas
+  const previewStateRef = useRef<{
+    dist: number;
+    headingRad: number;
+    camX: number;
+    camZ: number;
+    camHeadingRad: number;
+    initialized: boolean;
+  }>({
+    dist: 0,
+    headingRad: 0,
+    camX: 0,
+    camZ: 0,
+    camHeadingRad: 0,
+    initialized: false,
+  });
+
+  // Load uploaded map image whenever customTrack.imageUrl changes
+  useEffect(() => {
+    if (!customTrack?.imageUrl) {
+      customImgRef.current = null;
+      setCustomImgVersion((v) => v + 1);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled) {
+        customImgRef.current = img;
+        setCustomImgVersion((v) => v + 1);
+      }
+    };
+    img.src = customTrack.imageUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [customTrack?.imageUrl]);
+
+  // Reset camera & exit trace mode when switching to a newly uploaded custom track
+  useEffect(() => {
+    if (customTrack) {
+      setTraceMode(false);
+      setTracePoints([]);
+      setTraceLoop(customTrack.isLoop);
+      setCameraView('top2d');
+      setCamCenter({ x: 0, z: 0 });
+      setCamZoom(1.02);
+    }
+  }, [customTrack?.id]);
+
+  // ResizeObserver keeps <canvas> crisp at exact viewport size
+  useEffect(() => {
+    const el = mapStageRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      const w = Math.max(240, Math.round(rect.width));
+      const h = Math.max(220, Math.round(rect.height));
+      setCanvasSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Escape closes modal cleanly
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        if (traceMode) {
+          setTraceMode(false);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  }, [onClose, traceMode]);
 
   const playerX = hud?.playerX ?? SAFEHOUSE_POS.x;
   const playerZ = hud?.playerZ ?? SAFEHOUSE_POS.z;
   const playerHeading = hud?.playerHeading ?? 0;
-  const playerPt = worldToMapPercent(playerX, playerZ);
-
-  // Balanced 3D Nav scale so the full upcoming route, checkpoints, and turn markers are clearly visible at 1x
-  const navScale = zoom === 1 ? 1.95 : zoom === 2 ? 2.95 : 4.2;
-  const pinInvScale = cameraView === 'nav3d' ? 1 / Math.sqrt(navScale) : 1 / Math.sqrt(zoom);
 
   const liveAccidents = useMemo(
     () => (hud?.minimap ?? []).filter((m) => m.kind === 'accident'),
@@ -330,7 +451,7 @@ export function WorldMapModal({
   );
 
   const previewPlaceRoute = useMemo(() => {
-    if (!selectedPlace) return null;
+    if (customTrack || !selectedPlace) return null;
     return computeExactRoadRoute(
       playerX,
       playerZ,
@@ -338,20 +459,43 @@ export function WorldMapModal({
       selectedPlace.roadZ,
       selectedPlace.category === 'bridge',
     );
-  }, [selectedPlace, playerX, playerZ]);
+  }, [customTrack, selectedPlace, playerX, playerZ]);
 
   const activeGpsInfo = useMemo(() => {
-    if (!hud?.gpsTarget || hud.race) return null;
+    if (customTrack || !hud?.gpsTarget || hud.race) return null;
     return computeExactRoadRoute(playerX, playerZ, hud.gpsTarget.x, hud.gpsTarget.z, false);
-  }, [hud?.gpsTarget, hud?.race, playerX, playerZ]);
+  }, [customTrack, hud?.gpsTarget, hud?.race, playerX, playerZ]);
 
-  const primaryRouteData = useMemo(() => {
+  // Active primary route (Custom Track > Selected Event > Selected Place > Active GPS)
+  const primaryRouteData = useMemo<{
+    key: string;
+    mode: 'custom' | 'event' | 'place' | 'gps';
+    points: Array<{ x: number; z: number }>;
+    analysis: RouteTrackAnalysis;
+  } | null>(() => {
+    if (customTrack && customTrack.points.length >= 2) {
+      const wpStep = Math.max(1, Math.floor(customTrack.points.length / 8));
+      const wps: Array<{ x: number; z: number }> = [];
+      for (let i = 0; i < customTrack.points.length; i += wpStep) {
+        wps.push(customTrack.points[i]);
+      }
+      return {
+        key: `custom_${customTrack.id}`,
+        mode: 'custom',
+        points: customTrack.points,
+        analysis: analyzeRouteGeometry(customTrack.points, {
+          isLoop: customTrack.isLoop,
+          waypoints: wps,
+        }),
+      };
+    }
+
     if (selectedEvent) {
       const pts = selectedEvent.routePoints ?? selectedEvent.waypoints;
       const isLoop = selectedEvent.type === 'circuit' || selectedEvent.type === 'knockout';
       return {
         key: `ev_${selectedEvent.id}`,
-        mode: 'event' as const,
+        mode: 'event',
         points: pts,
         analysis: analyzeRouteGeometry(pts, {
           isLoop,
@@ -359,618 +503,1143 @@ export function WorldMapModal({
         }),
       };
     }
+
     if (previewPlaceRoute && previewPlaceRoute.points.length >= 2) {
       return {
-        key: `place_${selectedPlace?.id}`,
-        mode: 'preview' as const,
+        key: `place_${selectedPlace?.id ?? 'p'}`,
+        mode: 'place',
         points: previewPlaceRoute.points,
         analysis: analyzeRouteGeometry(previewPlaceRoute.points, { isLoop: false }),
       };
     }
-    if (hud?.activeRoutePoints && hud.activeRoutePoints.length >= 2) {
+
+    if (activeGpsInfo && activeGpsInfo.points.length >= 2) {
       return {
-        key: `active_${hud.race?.eventId ?? hud.gpsTarget?.label ?? 'gps'}`,
-        mode: 'active' as const,
-        points: hud.activeRoutePoints,
-        analysis: analyzeRouteGeometry(hud.activeRoutePoints),
+        key: `gps_${hud?.gpsTarget?.label ?? 'g'}`,
+        mode: 'gps',
+        points: activeGpsInfo.points,
+        analysis: analyzeRouteGeometry(activeGpsInfo.points, { isLoop: false }),
       };
     }
+
     return null;
-  }, [
-    selectedEvent,
-    previewPlaceRoute,
-    selectedPlace?.id,
-    hud?.activeRoutePoints,
-    hud?.race?.eventId,
-    hud?.gpsTarget?.label,
-  ]);
+  }, [customTrack, selectedEvent, previewPlaceRoute, selectedPlace, activeGpsInfo, hud?.gpsTarget]);
 
-  const secondaryActiveRouteSvg = useMemo(() => {
-    if (!hud?.activeRoutePoints || hud.activeRoutePoints.length < 2) return '';
-    if (primaryRouteData?.mode === 'active') return '';
-    return toSvgPolyline(hud.activeRoutePoints);
-  }, [hud?.activeRoutePoints, primaryRouteData?.mode]);
+  const primaryAnalysis = primaryRouteData?.analysis ?? null;
+  const primaryRoutePoints = primaryRouteData?.points ?? null;
 
-  const primaryRouteSvg = useMemo(
-    () => (primaryRouteData ? toSvgPolyline(primaryRouteData.points) : ''),
-    [primaryRouteData],
-  );
-
-  // Refs for 60fps Forward-Facing 3D GPS camera & moving vehicle marker
-  const mapPlaneRef = useRef<HTMLDivElement | null>(null);
-  const routeVehicleRef = useRef<HTMLDivElement | null>(null);
-  const navDistRef = useRef(0);
-  const camYawRef = useRef<number | null>(null);
-  const lastUiSyncRef = useRef(0);
-  const lastRouteKeyRef = useRef('');
-
+  // Reset preview animation when primary route changes
   useEffect(() => {
-    const k = primaryRouteData?.key ?? '';
-    if (k !== lastRouteKeyRef.current) {
-      lastRouteKeyRef.current = k;
-      navDistRef.current = 0;
-      camYawRef.current = null;
-      setNavProgressPct(0);
-    }
+    previewStateRef.current.initialized = false;
+    previewStateRef.current.dist = 0;
   }, [primaryRouteData?.key]);
 
-  const livePlayerRef = useRef({ x: playerX, z: playerZ, heading: playerHeading });
-  livePlayerRef.current = { x: playerX, z: playerZ, heading: playerHeading };
-
-  const top2dZoomOrigin = useMemo(() => {
-    if (focusMode === 'route' && primaryRouteData && primaryRouteData.points.length >= 2) {
-      let minU = 1;
-      let maxU = 0;
-      let minV = 1;
-      let maxV = 0;
-      for (const p of primaryRouteData.points) {
-        const uv = worldToUv(p.x, p.z);
-        if (uv.u < minU) minU = uv.u;
-        if (uv.u > maxU) maxU = uv.u;
-        if (uv.v < minV) minV = uv.v;
-        if (uv.v > maxV) maxV = uv.v;
-      }
-      return {
-        left: (minU + maxU) * 50,
-        top: (minV + maxV) * 50,
-      };
+  // Fit 2D camera cleanly to active route or full city
+  const fitRouteInView = useCallback(() => {
+    if (!primaryRouteData || primaryRouteData.points.length < 2) {
+      setCamCenter({ x: 0, z: 0 });
+      setCamZoom(1.04);
+      return;
     }
-    return playerPt;
-  }, [focusMode, primaryRouteData, playerPt]);
+    const b = getBounds(primaryRouteData.points);
+    const desiredZoom = Math.max(1.0, Math.min(4.2, (WORLD_SIZE / (b.span * 1.28))));
+    setCamCenter({ x: b.cx, z: b.cz });
+    setCamZoom(desiredZoom);
+  }, [primaryRouteData]);
 
+  const centerOnCar = useCallback(() => {
+    setCamCenter({ x: playerX, z: playerZ });
+    setCamZoom((z) => Math.max(z, 2.2));
+  }, [playerX, playerZ]);
+
+  const resetFullMap = useCallback(() => {
+    setCamCenter({ x: 0, z: 0 });
+    setCamZoom(1.04);
+  }, []);
+
+  // Compute exact 2D Overhead world <-> canvas transform
+  const getTop2DTransform = useCallback(
+    (w: number, h: number) => {
+      const basePxPerMeter = (Math.min(w, h) * 0.94) / WORLD_SIZE;
+      const pxPerMeter = basePxPerMeter * camZoom;
+      return {
+        pxPerMeter,
+        worldToScreen: (wx: number, wz: number) => ({
+          sx: w * 0.5 + (wx - camCenter.x) * pxPerMeter,
+          sy: h * 0.5 + (wz - camCenter.z) * pxPerMeter,
+        }),
+        screenToWorld: (sx: number, sy: number) => ({
+          x: camCenter.x + (sx - w * 0.5) / pxPerMeter,
+          z: camCenter.z + (sy - h * 0.5) / pxPerMeter,
+        }),
+      };
+    },
+    [camCenter, camZoom],
+  );
+
+  // Main real-time HTML5 <canvas> map render loop (supports both 2D Overhead & Forward-Facing Nav)
   useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
     let rafId = 0;
-    let prevTime = performance.now();
+    let lastTime = performance.now();
+    let lastGuidancePush = 0;
 
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
-      prevTime = now;
+    const drawCheckeredFlag = (cx: number, cy: number, label: string, accent: string) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.fillStyle = '#060a12';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-24, -12, 48, 20, 4);
+      ctx.fill();
+      ctx.stroke();
 
-      const route = primaryRouteData;
-      let vehX = livePlayerRef.current.x;
-      let vehZ = livePlayerRef.current.z;
-      let vehAngleRad = Math.atan2(
-        Math.cos(livePlayerRef.current.heading),
-        Math.sin(livePlayerRef.current.heading),
-      );
-      let curDistM = 0;
-      let totalLenM = route?.analysis.totalLengthM ?? 0;
-
-      if (route && route.points.length >= 2) {
-        if (navFollowTarget === 'route') {
-          if (navPlaying) {
-            const baseSpeed = Math.max(125, Math.min(220, totalLenM / 28));
-            const previewTurn = findUpcomingTurn(route.points, route.analysis, navDistRef.current);
-            const speedFactor =
-              previewTurn.isBrakingZone && previewTurn.distanceM < 130 ? 0.62 : 1.0;
-            navDistRef.current += baseSpeed * speedFactor * dt;
-            if (route.analysis.isLoop) {
-              navDistRef.current = navDistRef.current % Math.max(1, totalLenM);
-            } else if (navDistRef.current > totalLenM) {
-              navDistRef.current = 0;
-            }
-          }
-          const pose = sampleRoutePose(route.points, navDistRef.current, route.analysis.isLoop);
-          if (pose) {
-            vehX = pose.x;
-            vehZ = pose.z;
-            vehAngleRad = pose.angleRad;
-            curDistM = pose.distAlongM;
-            totalLenM = pose.totalLengthM;
-          }
-        } else {
-          curDistM = projectDistAlongRoute(route.points, vehX, vehZ);
+      // Tiny checkered square icon
+      const sq = 3;
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 2; c++) {
+          ctx.fillStyle = (r + c) % 2 === 0 ? '#ffffff' : '#0f172a';
+          ctx.fillRect(-20 + c * sq, -5 + r * sq, sq, sq);
         }
       }
 
-      if (camYawRef.current === null) {
-        camYawRef.current = vehAngleRad;
-      } else {
-        const diff = shortestAngleDiff(camYawRef.current, vehAngleRad);
-        const blend = 1 - Math.exp(-5.2 * dt);
-        camYawRef.current += diff * blend;
-      }
-
-      const vehUv = worldToUv(vehX, vehZ);
-
-      if (routeVehicleRef.current && route && navFollowTarget === 'route') {
-        const vehRotDeg = (vehAngleRad * 180) / Math.PI + 90;
-        routeVehicleRef.current.style.left = `${(vehUv.u * 100).toFixed(4)}%`;
-        routeVehicleRef.current.style.top = `${(vehUv.v * 100).toFixed(4)}%`;
-        routeVehicleRef.current.style.transform = `translate(-50%, -50%) scale(${pinInvScale.toFixed(3)}) rotate(${vehRotDeg.toFixed(2)}deg)`;
-      }
-
-      if (mapPlaneRef.current) {
-        if (cameraView === 'nav3d') {
-          const rotDeg = -90 - (camYawRef.current * 180) / Math.PI;
-          const anchorY = 0.67;
-          mapPlaneRef.current.style.transformOrigin = `${(vehUv.u * 100).toFixed(4)}% ${(vehUv.v * 100).toFixed(4)}%`;
-          mapPlaneRef.current.style.transform = `translate(${((0.5 - vehUv.u) * 100).toFixed(4)}%, ${((anchorY - vehUv.v) * 100).toFixed(4)}%) scale(${navScale}) rotate(${rotDeg.toFixed(2)}deg)`;
-        } else {
-          mapPlaneRef.current.style.transformOrigin = `${top2dZoomOrigin.left}% ${top2dZoomOrigin.top}%`;
-          mapPlaneRef.current.style.transform = `scale(${zoom})`;
-        }
-      }
-
-      if (now - lastUiSyncRef.current > 100) {
-        lastUiSyncRef.current = now;
-        if (route && route.points.length >= 2) {
-          const nextTurn = findUpcomingTurn(route.points, route.analysis, curDistM);
-          setNavGuidance(nextTurn);
-          setNavProgressPct(
-            totalLenM > 1 ? Math.min(100, Math.round((curDistM / totalLenM) * 100)) : 0,
-          );
-        } else {
-          setNavGuidance(null);
-          setNavProgressPct(0);
-        }
-      }
-
-      rafId = requestAnimationFrame(tick);
+      ctx.fillStyle = accent;
+      ctx.font = '800 8.5px ui-monospace, SFMono-Regular, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, -11, -1.5);
+      ctx.restore();
     };
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [
-    primaryRouteData,
-    cameraView,
-    navPlaying,
-    navFollowTarget,
-    navScale,
-    pinInvScale,
-    zoom,
-    top2dZoomOrigin.left,
-    top2dZoomOrigin.top,
-  ]);
+    const drawPlayerArrow = (sx: number, sy: number, headingRad: number) => {
+      ctx.save();
+      ctx.translate(sx, sy);
+      // Convert engine heading (0 = +Z South, +PI/2 = +X East) -> screen angle where -Y is up
+      ctx.rotate(Math.PI - headingRad);
 
-  const gpsPinPt =
-    hud?.gpsTarget && !hud.race ? worldToMapPercent(hud.gpsTarget.x, hud.gpsTarget.z) : null;
+      // Pulse telemetry ring
+      const pulse = 14 + Math.sin(performance.now() * 0.006) * 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, pulse, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.5)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
 
-  const selectEvent = (ev: RaceEvent) => {
-    setSelectedEvent(ev);
-    setSelectedPlace(null);
-    setNavFollowTarget('route');
-  };
+      // Dual forward LED headlight beam cones
+      for (const side of [-1, 1]) {
+        const cone = ctx.createLinearGradient(side * 3.5, -10, side * 7, -34);
+        cone.addColorStop(0, 'rgba(220, 248, 255, 0.52)');
+        cone.addColorStop(0.4, 'rgba(0, 240, 255, 0.22)');
+        cone.addColorStop(1, 'rgba(0, 240, 255, 0)');
+        ctx.fillStyle = cone;
+        ctx.beginPath();
+        ctx.moveTo(side * 2.2, -9.5);
+        ctx.lineTo(side * 5.0, -9.5);
+        ctx.lineTo(side * 14.5, -34);
+        ctx.lineTo(side * 0.5, -34);
+        ctx.closePath();
+        ctx.fill();
+      }
 
-  const selectPlace = (place: SelectedPlace) => {
-    setSelectedPlace(place);
-    setSelectedEvent(null);
-    setNavFollowTarget('route');
-  };
+      // Sleek top-down luxury sports car body
+      ctx.beginPath();
+      ctx.moveTo(0, -12.5);
+      ctx.bezierCurveTo(4.0, -12.2, 6.0, -9.6, 6.2, -6.0);
+      ctx.bezierCurveTo(6.3, -2.5, 5.4, -0.5, 5.5, 2.5);
+      ctx.bezierCurveTo(6.5, 5.0, 6.6, 8.8, 5.3, 11.2);
+      ctx.quadraticCurveTo(2.5, 12.0, 0, 11.8);
+      ctx.quadraticCurveTo(-2.5, 12.0, -5.3, 11.2);
+      ctx.bezierCurveTo(-6.6, 8.8, -6.5, 5.0, -5.5, 2.5);
+      ctx.bezierCurveTo(-5.4, -0.5, -6.3, -2.5, -6.2, -6.0);
+      ctx.bezierCurveTo(-6.0, -9.6, -4.0, -12.2, 0, -12.5);
+      ctx.closePath();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fill();
+      ctx.strokeStyle = '#00f0ff';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
 
-  const formatKm = (meters: number) =>
-    meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${Math.round(meters)} m`;
+      // Dark tinted fastback cabin glass
+      ctx.beginPath();
+      ctx.moveTo(0, -4.8);
+      ctx.bezierCurveTo(3.3, -4.5, 3.8, -1.6, 3.5, 3.0);
+      ctx.quadraticCurveTo(2.6, 7.0, 0, 7.4);
+      ctx.quadraticCurveTo(-2.6, 7.0, -3.5, 3.0);
+      ctx.bezierCurveTo(-3.8, -1.6, -3.3, -4.5, 0, -4.8);
+      ctx.closePath();
+      ctx.fillStyle = '#07101f';
+      ctx.fill();
 
-  const renderTrackAnalysisOverlay = (analysis: RouteTrackAnalysis) => {
-    const s = pinInvScale;
-    return (
-      <>
-        {/* 1. Glowing Neon Cyan Primary Racing Line */}
-        <polyline
-          points={primaryRouteSvg}
-          fill="none"
-          stroke="rgba(0, 240, 255, 0.38)"
-          strokeWidth={14 * s}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          filter="url(#nfs-glow-cyan)"
-        />
-        <polyline
-          points={primaryRouteSvg}
-          fill="none"
-          stroke="#00f0ff"
-          strokeWidth={5.4 * s}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <polyline
-          points={primaryRouteSvg}
-          fill="none"
-          stroke="#e0faff"
-          strokeWidth={1.6 * s}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          opacity="0.92"
-        />
+      // Rear GT wing, red LED taillight bar & white LED headlights
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-5.8, 8.8, 11.6, 1.6);
+      ctx.fillStyle = '#ff1a36';
+      ctx.fillRect(-4.6, 10.5, 9.2, 1.4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-4.8, -11.0, 2.1, 1.3);
+      ctx.fillRect(2.7, -11.0, 2.1, 1.3);
+      ctx.restore();
+    };
 
-        {/* 2. Braking Zone Markers */}
-        {showBrakingZones &&
-          analysis.corners.map((corner, idx) => {
-            if (corner.brakingSegment.length < 2) return null;
-            const brakePts = toSvgPolyline(corner.brakingSegment);
-            return (
-              <g key={`brake_${idx}`}>
-                <polyline
-                  points={brakePts}
-                  fill="none"
-                  stroke="rgba(255, 0, 127, 0.48)"
-                  strokeWidth={12.5 * s}
-                  strokeLinecap="butt"
-                  strokeLinejoin="round"
-                  filter="url(#nfs-glow-magenta)"
-                />
-                <polyline
-                  points={brakePts}
-                  fill="none"
-                  stroke="#ff007f"
-                  strokeWidth={5.6 * s}
-                  strokeDasharray={`${7 * s} ${4.5 * s}`}
-                  strokeLinecap="butt"
-                  strokeLinejoin="round"
-                />
-              </g>
+    const renderFrame = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = canvasSize.w;
+      const h = canvasSize.h;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      // Deep dark asphalt base
+      ctx.fillStyle = '#060910';
+      ctx.fillRect(0, 0, w, h);
+
+      // Update preview marker / forward-nav camera along primary route
+      const st = previewStateRef.current;
+      let previewPos: { x: number; z: number; headingRad: number } | null = null;
+      if (primaryAnalysis && primaryRoutePoints && primaryRoutePoints.length >= 2 && primaryAnalysis.totalLengthM > 30) {
+        if (!st.initialized) {
+          const initialDist =
+            navFollowTarget === 'car'
+              ? projectDistAlongRoute(primaryRoutePoints, playerX, playerZ)
+              : 0;
+          const pose = sampleRoutePose(primaryRoutePoints, initialDist, primaryAnalysis.isLoop);
+          if (pose) {
+            st.dist = initialDist;
+            st.headingRad = pose.angleRad;
+            st.camX = navFollowTarget === 'car' ? playerX : pose.x;
+            st.camZ = navFollowTarget === 'car' ? playerZ : pose.z;
+            st.camHeadingRad =
+              navFollowTarget === 'car'
+                ? Math.atan2(Math.cos(playerHeading), Math.sin(playerHeading))
+                : pose.angleRad;
+            st.initialized = true;
+          }
+        }
+
+        if (navFollowTarget === 'route') {
+          if (navPlaying) {
+            const speedMps = Math.max(260, primaryAnalysis.totalLengthM / 18);
+            st.dist += speedMps * dt;
+            if (primaryAnalysis.isLoop) {
+              st.dist = st.dist % primaryAnalysis.totalLengthM;
+            } else if (st.dist >= primaryAnalysis.totalLengthM) {
+              st.dist = 0;
+            }
+          }
+          const pose = sampleRoutePose(primaryRoutePoints, st.dist, primaryAnalysis.isLoop);
+          const lookAheadPose = sampleRoutePose(
+            primaryRoutePoints,
+            st.dist + 130,
+            primaryAnalysis.isLoop,
+          );
+          if (pose && lookAheadPose) {
+            st.headingRad = pose.angleRad;
+            const lerpAlpha = 1 - Math.exp(-dt * 7);
+            st.camX += (pose.x - st.camX) * lerpAlpha;
+            st.camZ += (pose.z - st.camZ) * lerpAlpha;
+            st.camHeadingRad +=
+              shortestAngleDiff(st.camHeadingRad, lookAheadPose.angleRad) * (1 - Math.exp(-dt * 5.5));
+            previewPos = { x: pose.x, z: pose.z, headingRad: pose.angleRad };
+          }
+        } else {
+          const carDist = projectDistAlongRoute(primaryRoutePoints, playerX, playerZ);
+          st.dist = carDist;
+          const carHeadingAtan = Math.atan2(Math.cos(playerHeading), Math.sin(playerHeading));
+          st.camX = playerX;
+          st.camZ = playerZ;
+          st.camHeadingRad = carHeadingAtan;
+        }
+
+        if (now - lastGuidancePush > 110) {
+          lastGuidancePush = now;
+          setNavProgressPct(
+            Math.min(100, Math.round((st.dist / Math.max(1, primaryAnalysis.totalLengthM)) * 100)),
+          );
+          setNavGuidance(findUpcomingTurn(primaryRoutePoints, primaryAnalysis, st.dist));
+        }
+      }
+
+      // Set up world-to-canvas transform depending on mode ('top2d' vs 'nav3d')
+      let pxPerMeter: number;
+      let screenOf: (wx: number, wz: number) => { sx: number; sy: number };
+
+      ctx.save();
+      if (cameraView === 'top2d') {
+        const tf = getTop2DTransform(w, h);
+        pxPerMeter = tf.pxPerMeter;
+        screenOf = tf.worldToScreen;
+        ctx.translate(w * 0.5, h * 0.5);
+        ctx.scale(pxPerMeter, pxPerMeter);
+        ctx.translate(-camCenter.x, -camCenter.z);
+      } else {
+        // Forward-facing GPS Nav mode: vehicle positioned lower-center, heading straight UP
+        pxPerMeter = ((Math.min(w, h) * 0.94) / WORLD_SIZE) * Math.max(2.2, camZoom * 2.2);
+        const anchorX = w * 0.5;
+        const anchorY = h * 0.72;
+        const rot = -st.camHeadingRad - Math.PI * 0.5;
+        ctx.translate(anchorX, anchorY);
+        ctx.rotate(rot);
+        ctx.scale(pxPerMeter, pxPerMeter);
+        ctx.translate(-st.camX, -st.camZ);
+        const cosR = Math.cos(rot);
+        const sinR = Math.sin(rot);
+        screenOf = (wx: number, wz: number) => {
+          const dx = (wx - st.camX) * pxPerMeter;
+          const dz = (wz - st.camZ) * pxPerMeter;
+          return {
+            sx: anchorX + dx * cosR - dz * sinR,
+            sy: anchorY + dx * sinR + dz * cosR,
+          };
+        };
+      }
+
+      const halfWorld = WORLD_SIZE * 0.5;
+
+      // ────────────────────────────────────────────────────────────────────────
+      // LAYER 1: BASE MAP (Uploaded Custom Map OR Full Vector Rockport City Map)
+      // ────────────────────────────────────────────────────────────────────────
+      if (customTrack) {
+        // Dark world frame
+        ctx.fillStyle = '#090e18';
+        ctx.fillRect(-halfWorld, -halfWorld, WORLD_SIZE, WORLD_SIZE);
+
+        if (customTrack.imageUrl && customImgRef.current) {
+          ctx.save();
+          ctx.globalAlpha = 0.92;
+          ctx.drawImage(customImgRef.current, -halfWorld, -halfWorld, WORLD_SIZE, WORLD_SIZE);
+          ctx.restore();
+          // Subtle vignette tint so neon route lines pop sharply
+          ctx.fillStyle = 'rgba(5, 9, 17, 0.24)';
+          ctx.fillRect(-halfWorld, -halfWorld, WORLD_SIZE, WORLD_SIZE);
+        } else {
+          // Clean dark slate tactical grid for uploaded GPX/GeoJSON/JSON route files
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
+          ctx.lineWidth = 1.2 / pxPerMeter;
+          for (let g = -halfWorld; g <= halfWorld; g += 1000) {
+            ctx.beginPath();
+            ctx.moveTo(g, -halfWorld);
+            ctx.lineTo(g, halfWorld);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(-halfWorld, g);
+            ctx.lineTo(halfWorld, g);
+            ctx.stroke();
+          }
+        }
+
+        // Border frame
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+        ctx.lineWidth = 2 / pxPerMeter;
+        ctx.strokeRect(-halfWorld, -halfWorld, WORLD_SIZE, WORLD_SIZE);
+
+        // Draw exact 3D drivable track asphalt ribbon matching engine.ts 1-to-1
+        if (customTrack.points.length >= 2) {
+          const drawCustomRibbon = (stroke: string, widthM: number, dash?: number[]) => {
+            ctx.save();
+            ctx.beginPath();
+            customTrack.points.forEach((pt, idx) => {
+              if (idx === 0) ctx.moveTo(pt.x, pt.z);
+              else ctx.lineTo(pt.x, pt.z);
+            });
+            ctx.strokeStyle = stroke;
+            ctx.lineWidth = Math.max(widthM, 2.2 / pxPerMeter);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            if (dash) ctx.setLineDash(dash);
+            ctx.stroke();
+            ctx.restore();
+          };
+          drawCustomRibbon('#020617', Math.max(ROAD_WIDTH + 22, 11 / pxPerMeter));
+          drawCustomRibbon('#334155', Math.max(ROAD_WIDTH + 10, 8 / pxPerMeter));
+          drawCustomRibbon('#172033', Math.max(ROAD_WIDTH, 6 / pxPerMeter));
+        }
+      } else {
+        // FULL VECTOR ROCKPORT CITY MAP (District Zones, Coastlines, River, Grid, ALL Roads & Intersections)
+        const drawZone = (u0: number, v0: number, uw: number, vh: number, color: string) => {
+          const p0 = uvToWorld(u0, v0);
+          ctx.fillStyle = color;
+          ctx.fillRect(p0.x, p0.z, uw * WORLD_SIZE, vh * WORLD_SIZE);
+        };
+        // District tonal fills
+        drawZone(0, 0, 0.565, 0.575, '#0e1420'); // Rosewood
+        drawZone(0, 0.575, 0.575, 0.425, '#0b111c'); // Downtown Rockport
+        drawZone(0.565, 0, 0.37, 0.535, '#121622'); // Gray Point Canyon
+        drawZone(0.57, 0.535, 0.38, 0.39, '#0c141f'); // Point Camden
+
+        // 1 km coordinate grid
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+        ctx.lineWidth = 1 / pxPerMeter;
+        for (let g = -halfWorld; g <= halfWorld; g += 1000) {
+          ctx.beginPath();
+          ctx.moveTo(g, -halfWorld);
+          ctx.lineTo(g, halfWorld);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(-halfWorld, g);
+          ctx.lineTo(halfWorld, g);
+          ctx.stroke();
+        }
+
+        // Coastline, Bay, Camden Harbor Inlet & Rockport River
+        ctx.save();
+        ctx.fillStyle = '#040811';
+        ctx.beginPath();
+        const coastUvs: Array<[number, number]> = [
+          [0.905, 0],
+          [1, 0],
+          [1, 1],
+          [0.495, 1],
+          [0.515, 0.935],
+          [0.545, 0.895],
+          [0.725, 0.875],
+          [0.935, 0.865],
+          [0.96, 0.64],
+          [0.945, 0.49],
+          [0.915, 0.35],
+          [0.91, 0.16],
+        ];
+        coastUvs.forEach(([u, v], idx) => {
+          const pt = uvToWorld(u, v);
+          if (idx === 0) ctx.moveTo(pt.x, pt.z);
+          else ctx.lineTo(pt.x, pt.z);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.28)';
+        ctx.lineWidth = Math.max(18, 1.8 / pxPerMeter);
+        ctx.stroke();
+
+        // Harbor inlet
+        const harb = uvToWorld(0.706, 0.765);
+        ctx.beginPath();
+        ctx.ellipse(harb.x, harb.z, 360, 950, -0.14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.22)';
+        ctx.lineWidth = Math.max(14, 1.4 / pxPerMeter);
+        ctx.stroke();
+
+        // Rockport River
+        const riverPts = [
+          uvToWorld(0.0, 0.575),
+          uvToWorld(0.18, 0.568),
+          uvToWorld(0.36, 0.585),
+          uvToWorld(0.49, 0.602),
+          uvToWorld(0.56, 0.645),
+          uvToWorld(0.7, 0.68),
+        ];
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        riverPts.forEach((pt, idx) => {
+          if (idx === 0) ctx.moveTo(pt.x, pt.z);
+          else ctx.lineTo(pt.x, pt.z);
+        });
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.22)';
+        ctx.lineWidth = 240;
+        ctx.stroke();
+        ctx.strokeStyle = '#050a14';
+        ctx.lineWidth = 195;
+        ctx.stroke();
+        ctx.restore();
+
+        // ALL Real Rockport Roads, Highways, Bridges & Tunnels from EDGE_POLYLINES
+        const strokeEdges = (
+          pred: (e: (typeof EDGE_POLYLINES)[number]) => boolean,
+          color: string,
+          minPx: number,
+          worldW: number,
+          dashPx?: number[],
+        ) => {
+          ctx.save();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = Math.max(worldW, minPx / pxPerMeter);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          if (dashPx) ctx.setLineDash(dashPx.map((d) => d / pxPerMeter));
+          for (const edge of EDGE_POLYLINES) {
+            if (!pred(edge) || edge.points.length < 2) continue;
+            ctx.beginPath();
+            edge.points.forEach((pt, idx) => {
+              if (idx === 0) ctx.moveTo(pt.x, pt.z);
+              else ctx.lineTo(pt.x, pt.z);
+            });
+            ctx.stroke();
+          }
+          ctx.restore();
+        };
+
+        // Road shoulders / borders
+        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#3b4a62', 4.6, 56);
+        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#526582', 6.4, 78);
+        // Asphalt decks
+        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#1e2839', 3.2, 40);
+        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#2a374d', 4.6, 56);
+        // Bridges
+        strokeEdges((e) => e.isBridge && !e.isEscapeBridge, 'rgba(56, 189, 248, 0.65)', 6.8, 76, [6, 5]);
+        strokeEdges((e) => e.isBridge && !e.isEscapeBridge, '#24344c', 4.2, 48);
+        // Tunnels
+        strokeEdges((e) => !!e.isTunnel, '#0b1324', 6.4, 72);
+        strokeEdges((e) => !!e.isTunnel, 'rgba(34, 211, 238, 0.78)', 2.4, 24, [8, 6]);
+        // Old Escape Bridge (dashed magenta)
+        strokeEdges((e) => !!e.isEscapeBridge, 'rgba(255, 0, 127, 0.75)', 4.2, 48, [8, 6]);
+
+        // Intersection node discs
+        for (const node of ROCKPORT_NODES) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.z, Math.max(26, 2.8 / pxPerMeter), 0, Math.PI * 2);
+          ctx.fillStyle = '#243044';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+          ctx.lineWidth = 1 / pxPerMeter;
+          ctx.stroke();
+        }
+
+        // World border
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+        ctx.lineWidth = 1.5 / pxPerMeter;
+        ctx.strokeRect(-halfWorld, -halfWorld, WORLD_SIZE, WORLD_SIZE);
+      }
+
+      // ────────────────────────────────────────────────────────────────────────
+      // LAYER 2: GLOWING NEON CYAN & MAGENTA ACTIVE / SELECTED ROUTE
+      // ────────────────────────────────────────────────────────────────────────
+      if (primaryAnalysis && primaryRoutePoints && primaryRoutePoints.length >= 2) {
+        const pts = primaryRoutePoints;
+
+        // Wide cyan glow halo
+        ctx.save();
+        ctx.beginPath();
+        pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.z) : ctx.lineTo(p.x, p.z)));
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.24)';
+        ctx.lineWidth = Math.max(95, 11 / pxPerMeter);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+
+        // Crisp neon cyan core
+        ctx.strokeStyle = '#00f0ff';
+        ctx.lineWidth = Math.max(38, 4.2 / pxPerMeter);
+        ctx.stroke();
+
+        // Bright white centerline filament
+        ctx.strokeStyle = 'rgba(236, 254, 255, 0.85)';
+        ctx.lineWidth = Math.max(12, 1.4 / pxPerMeter);
+        ctx.stroke();
+        ctx.restore();
+
+        // Neon Magenta Braking Zones leading into sharp corners
+        if (showBrakingZones) {
+          for (const corner of primaryAnalysis.corners) {
+            if (corner.brakingSegment.length < 2) continue;
+            ctx.save();
+            ctx.beginPath();
+            corner.brakingSegment.forEach((bp, idx) =>
+              idx === 0 ? ctx.moveTo(bp.x, bp.z) : ctx.lineTo(bp.x, bp.z),
             );
-          })}
+            ctx.strokeStyle = 'rgba(255, 0, 127, 0.35)';
+            ctx.lineWidth = Math.max(105, 11 / pxPerMeter);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.stroke();
 
-        {/* 3. Sharp Corner, Hairpin & Chicane Neon Magenta Apex Highlights */}
-        {showCornerMarkers &&
-          analysis.corners.map((corner, idx) => {
-            const apexPts = toSvgPolyline(corner.apexSegment);
-            const pt = toSvgPt(corner.x, corner.z);
-            const tagDist = (corner.kind === 'hairpin' ? 23 : 19) * s;
-            const lx = pt.x + corner.outX * tagDist;
-            const ly = pt.y + corner.outZ * tagDist;
-            const badgeText =
+            ctx.strokeStyle = '#ff007f';
+            ctx.lineWidth = Math.max(46, 5 / pxPerMeter);
+            ctx.setLineDash([7 / pxPerMeter, 5 / pxPerMeter]);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // Directional flow chevrons along the route
+        ctx.save();
+        for (const arrow of primaryAnalysis.arrows) {
+          const arrowLen = Math.max(46, 5.5 / pxPerMeter);
+          ctx.save();
+          ctx.translate(arrow.x, arrow.z);
+          ctx.rotate(arrow.angleRad);
+          ctx.beginPath();
+          ctx.moveTo(-arrowLen * 0.7, -arrowLen * 0.75);
+          ctx.lineTo(arrowLen * 0.75, 0);
+          ctx.lineTo(-arrowLen * 0.7, arrowLen * 0.75);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = Math.max(14, 1.9 / pxPerMeter);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      // Live custom-trace draft polyline when Trace Route mode is enabled
+      if (traceMode && tracePoints.length > 0) {
+        ctx.save();
+        ctx.beginPath();
+        tracePoints.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.z) : ctx.lineTo(p.x, p.z)));
+        if (traceLoop && tracePoints.length >= 3) {
+          ctx.lineTo(tracePoints[0].x, tracePoints[0].z);
+        }
+        ctx.strokeStyle = '#ff007f';
+        ctx.lineWidth = Math.max(44, 4.5 / pxPerMeter);
+        ctx.setLineDash([8 / pxPerMeter, 6 / pxPerMeter]);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.restore(); // Back to crisp screen-space coordinates for labels, pins, icons & player arrow
+
+      // ────────────────────────────────────────────────────────────────────────
+      // LAYER 3: SCREEN-SPACE LABELS, PINS, CHECKPOINTS, FLAGS & PLAYER ARROW
+      // ────────────────────────────────────────────────────────────────────────
+      if (!customTrack && cameraView === 'top2d') {
+        // District Labels
+        const districtLabels: Array<{ name: string; sub: string; u: number; v: number; color: string }> = [
+          { name: 'ROSEWOOD', sub: 'HILLS & CAMPUS', u: 0.28, v: 0.24, color: 'rgba(148, 163, 184, 0.58)' },
+          { name: 'GRAY POINT', sub: 'CANYON & CLIFFS', u: 0.76, v: 0.24, color: 'rgba(148, 163, 184, 0.58)' },
+          { name: 'DOWNTOWN', sub: 'ROCKPORT CORE', u: 0.27, v: 0.76, color: 'rgba(148, 163, 184, 0.58)' },
+          { name: 'POINT CAMDEN', sub: 'BEACH & PORT', u: 0.76, v: 0.72, color: 'rgba(148, 163, 184, 0.58)' },
+        ];
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (const dl of districtLabels) {
+          const wp = uvToWorld(dl.u, dl.v);
+          const { sx, sy } = screenOf(wp.x, wp.z);
+          ctx.font = '800 12px ui-sans-serif, system-ui, sans-serif';
+          ctx.fillStyle = dl.color;
+          ctx.fillText(dl.name, sx, sy);
+          ctx.font = '600 8.5px ui-monospace, SFMono-Regular, monospace';
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.36)';
+          ctx.fillText(dl.sub, sx, sy + 13);
+        }
+        ctx.restore();
+
+        // Landmarks
+        for (const lm of landmarkPlaces) {
+          const { sx, sy } = screenOf(lm.x, lm.z);
+          if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
+          const isSel = selectedPlace?.id === lm.id;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sx, sy, isSel ? 7 : 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = '#070b13';
+          ctx.strokeStyle = isSel ? '#ffffff' : lm.color;
+          ctx.lineWidth = isSel ? 2.4 : 1.6;
+          ctx.fill();
+          ctx.stroke();
+
+          if (camZoom >= 1.35 || isSel) {
+            ctx.font = '700 9.5px ui-sans-serif, system-ui, sans-serif';
+            ctx.fillStyle = '#e2e8f0';
+            ctx.textAlign = 'center';
+            ctx.fillText(lm.name, sx, sy - 10);
+          }
+          ctx.restore();
+        }
+
+        // Shops & Safehouse
+        for (const sh of shops) {
+          const { sx, sy } = screenOf(sh.x, sh.z);
+          if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
+          const isSel = selectedPlace?.id === sh.id;
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.fillStyle = '#070b13';
+          ctx.strokeStyle = isSel ? '#ffffff' : sh.color;
+          ctx.lineWidth = isSel ? 2.5 : 2;
+          ctx.beginPath();
+          ctx.roundRect(-7, -7, 14, 14, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = sh.color;
+          ctx.beginPath();
+          ctx.arc(0, 0, 3, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = '700 9.5px ui-sans-serif, system-ui, sans-serif';
+          ctx.fillStyle = sh.color;
+          ctx.textAlign = 'center';
+          ctx.fillText(sh.name.replace('Rockport ', ''), 0, 17);
+          ctx.restore();
+        }
+
+        // Old Broken Bridge pin
+        {
+          const { sx, sy } = screenOf(brokenBridgePlace.x, brokenBridgePlace.z);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+          ctx.fillStyle = '#190713';
+          ctx.strokeStyle = '#ff007f';
+          ctx.lineWidth = 2;
+          ctx.fill();
+          ctx.stroke();
+          ctx.font = '700 9px ui-monospace, SFMono-Regular, monospace';
+          ctx.fillStyle = '#ff7ab8';
+          ctx.textAlign = 'center';
+          ctx.fillText('OLD BRIDGE', sx, sy - 10);
+          ctx.restore();
+        }
+
+        // Available Race Event Start Pins
+        for (const ev of availableEvents) {
+          const startPt = (ev.routePoints ?? ev.waypoints)[0];
+          if (!startPt) continue;
+          const { sx, sy } = screenOf(startPt.x, startPt.z);
+          if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
+          const isSelected = selectedEvent?.id === ev.id;
+          const isDone = career.completedEventIds.includes(ev.id);
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.beginPath();
+          ctx.arc(0, 0, isSelected ? 8.5 : 6, 0, Math.PI * 2);
+          ctx.fillStyle = isSelected ? '#00f0ff' : isDone ? '#10b981' : '#f59e0b';
+          ctx.strokeStyle = '#050810';
+          ctx.lineWidth = 2;
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#050810';
+          ctx.font = '900 8px ui-monospace, SFMono-Regular, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(isDone ? '✓' : '⚑', 0, 0.5);
+          ctx.restore();
+        }
+
+        // Live Accidents
+        for (const acc of liveAccidents) {
+          const { sx, sy } = screenOf(acc.x, acc.z);
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.beginPath();
+          ctx.moveTo(0, -7);
+          ctx.lineTo(7, 6);
+          ctx.lineTo(-7, 6);
+          ctx.closePath();
+          ctx.fillStyle = '#f97316';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.4;
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Route Checkpoints, Sharp Corner Apex Callouts & Start/Finish Flags
+      if (primaryAnalysis) {
+        if (showCheckpoints) {
+          for (const cp of primaryAnalysis.checkpoints) {
+            const { sx, sy } = screenOf(cp.x, cp.z);
+            if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+            ctx.save();
+            ctx.translate(sx, sy);
+            ctx.rotate(Math.PI / 4);
+            ctx.fillStyle = '#07111e';
+            ctx.strokeStyle = '#00f0ff';
+            ctx.lineWidth = 1.8;
+            ctx.fillRect(-6.5, -6.5, 13, 13);
+            ctx.strokeRect(-6.5, -6.5, 13, 13);
+            ctx.rotate(-Math.PI / 4);
+            ctx.fillStyle = '#e0f2fe';
+            ctx.font = '800 8.5px ui-monospace, SFMono-Regular, monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(cp.index), 0, 0.5);
+            ctx.restore();
+          }
+        }
+
+        if (showCornerMarkers) {
+          for (const corner of primaryAnalysis.corners) {
+            const { sx, sy } = screenOf(corner.x, corner.z);
+            if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
+            const badge =
               corner.kind === 'hairpin'
                 ? 'HP'
                 : corner.kind === 'chicane'
                   ? 'S'
-                  : `${corner.angleDeg}°`;
-            const accent = corner.kind === 'chicane' ? '#e879f9' : '#ff007f';
+                  : corner.kind === 'sharp'
+                    ? '90°'
+                    : 'SW';
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(sx, sy, 9.5, 0, Math.PI * 2);
+            ctx.fillStyle = '#1c0615';
+            ctx.strokeStyle = corner.kind === 'hairpin' ? '#ff007f' : '#f472b6';
+            ctx.lineWidth = 1.8;
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#ffe4f2';
+            ctx.font = '800 7.5px ui-monospace, SFMono-Regular, monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(badge, sx, sy + 0.5);
+            ctx.restore();
+          }
+        }
 
-            return (
-              <g key={`corner_${idx}`}>
-                {apexPts && (
-                  <>
-                    <polyline
-                      points={apexPts}
-                      fill="none"
-                      stroke="rgba(255, 0, 127, 0.48)"
-                      strokeWidth={13 * s}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      filter="url(#nfs-glow-magenta)"
-                    />
-                    <polyline
-                      points={apexPts}
-                      fill="none"
-                      stroke={accent}
-                      strokeWidth={5.8 * s}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </>
-                )}
+        if (primaryAnalysis.startGate) {
+          const { sx, sy } = screenOf(primaryAnalysis.startGate.x, primaryAnalysis.startGate.z);
+          drawCheckeredFlag(
+            sx,
+            sy - 16,
+            primaryAnalysis.isLoop ? 'START' : 'START',
+            '#00f0ff',
+          );
+        }
+        if (primaryAnalysis.finishGate && !primaryAnalysis.isLoop) {
+          const { sx, sy } = screenOf(primaryAnalysis.finishGate.x, primaryAnalysis.finishGate.z);
+          drawCheckeredFlag(sx, sy - 16, 'FINISH', '#ff007f');
+        }
+      }
 
-                <circle
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={(corner.kind === 'hairpin' ? 7 : 5.2) * s}
-                  fill="#080b11"
-                  stroke={accent}
-                  strokeWidth={2 * s}
-                />
-                <circle cx={pt.x} cy={pt.y} r={2.2 * s} fill="#ffffff" />
+      // Active GPS Target Pin (if in Rockport free roam)
+      if (!customTrack && hud?.gpsTarget && !hud.race) {
+        const { sx, sy } = screenOf(hud.gpsTarget.x, hud.gpsTarget.z);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(sx, sy, 10, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0, 240, 255, 0.22)';
+        ctx.strokeStyle = '#00f0ff';
+        ctx.lineWidth = 2;
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = '800 9.5px ui-monospace, SFMono-Regular, monospace';
+        ctx.fillStyle = '#67f6ff';
+        ctx.textAlign = 'center';
+        ctx.fillText(`GPS: ${hud.gpsTarget.label.toUpperCase()}`, sx, sy - 15);
+        ctx.restore();
+      }
 
-                <line
-                  x1={pt.x + corner.outX * 7 * s}
-                  y1={pt.y + corner.outZ * 7 * s}
-                  x2={lx}
-                  y2={ly}
-                  stroke={accent}
-                  strokeWidth={1.3 * s}
-                  opacity="0.85"
-                />
-                <g transform={`translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`}>
-                  <rect
-                    x={-13 * s}
-                    y={-7.5 * s}
-                    width={26 * s}
-                    height={15 * s}
-                    rx={3 * s}
-                    fill="#080b11"
-                    fillOpacity="0.92"
-                    stroke={accent}
-                    strokeWidth={1.3 * s}
-                  />
-                  <text
-                    x="0"
-                    y={0.6 * s}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill="#ffffff"
-                    fontSize={8.5 * s}
-                    fontFamily="JetBrains Mono, monospace"
-                    fontWeight="700"
-                  >
-                    {badgeText}
-                  </text>
-                </g>
-              </g>
-            );
-          })}
+      // Traced custom waypoint markers
+      if (traceMode && tracePoints.length > 0) {
+        tracePoints.forEach((tp, idx) => {
+          const { sx, sy } = screenOf(tp.x, tp.z);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sx, sy, 9, 0, Math.PI * 2);
+          ctx.fillStyle = idx === 0 ? '#00f0ff' : '#ff007f';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#050810';
+          ctx.font = '900 9px ui-monospace, SFMono-Regular, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(idx + 1), sx, sy + 0.5);
+          ctx.restore();
+        });
+      }
 
-        {/* 4. Directional Turn & Flow Chevrons */}
-        {showFlowArrows &&
-          analysis.arrows.map((arr, idx) => {
-            const pt = toSvgPt(arr.x, arr.z);
-            const deg = (arr.angleRad * 180) / Math.PI;
-            const color = arr.isCornerExit ? '#ff4fa3' : '#00f0ff';
-            return (
-              <g
-                key={`arr_${idx}`}
-                transform={`translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) rotate(${deg.toFixed(1)}) scale(${s.toFixed(3)})`}
-              >
-                <polygon
-                  points="7.5,0 -4.2,-5.4 -1.2,0 -4.2,5.4"
-                  fill="#080b11"
-                  stroke={color}
-                  strokeWidth="1.6"
-                  strokeLinejoin="round"
-                />
-                <polygon points="4.8,0 -2.2,-3 -0.4,0 -2.2,3" fill="#ffffff" />
-              </g>
-            );
-          })}
+      // Animated Route Preview Marker
+      if (previewPos && navFollowTarget === 'route' && !traceMode) {
+        const { sx, sy } = screenOf(previewPos.x, previewPos.z);
+        ctx.save();
+        ctx.translate(sx, sy);
+        if (cameraView === 'top2d') {
+          ctx.rotate(previewPos.headingRad + Math.PI * 0.5);
+        }
+        ctx.beginPath();
+        ctx.moveTo(0, -10);
+        ctx.lineTo(7, 7);
+        ctx.lineTo(0, 3.5);
+        ctx.lineTo(-7, 7);
+        ctx.closePath();
+        ctx.fillStyle = '#c8ff00';
+        ctx.strokeStyle = '#050810';
+        ctx.lineWidth = 1.6;
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
 
-        {/* 5. Numbered Checkpoint Gates */}
-        {showCheckpoints &&
-          analysis.checkpoints.map((cp) => {
-            const pt = toSvgPt(cp.x, cp.z);
-            return (
-              <g
-                key={`cp_${cp.index}`}
-                transform={`translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) scale(${s.toFixed(3)})`}
-              >
-                <line
-                  x1="0"
-                  y1="-11"
-                  x2="0"
-                  y2="11"
-                  transform={`rotate(${cp.angleDeg.toFixed(1)})`}
-                  stroke="#00f0ff"
-                  strokeWidth="2.4"
-                  strokeDasharray="3 2"
-                />
-                <rect
-                  x="-6.5"
-                  y="-6.5"
-                  width="13"
-                  height="13"
-                  transform="rotate(45)"
-                  fill="#080b11"
-                  stroke="#00f0ff"
-                  strokeWidth="1.8"
-                />
-                <text
-                  x="0"
-                  y="0.5"
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fill="#e0faff"
-                  fontSize="7.5"
-                  fontFamily="JetBrains Mono, monospace"
-                  fontWeight="700"
-                >
-                  {cp.index}
-                </text>
-              </g>
-            );
-          })}
+      // Live Player Car Position Arrow (always visible!)
+      {
+        const { sx, sy } = screenOf(playerX, playerZ);
+        if (cameraView === 'nav3d' && navFollowTarget === 'car') {
+          drawPlayerArrow(sx, sy, Math.PI); // points straight up in car-locked forward nav
+        } else if (cameraView === 'nav3d') {
+          const rot = -st.camHeadingRad - Math.PI * 0.5;
+          drawPlayerArrow(sx, sy, playerHeading - rot);
+        } else {
+          drawPlayerArrow(sx, sy, playerHeading);
+        }
+      }
 
-        {/* 6. Checkered Start / Finish Gate */}
-        {showCheckpoints &&
-          analysis.startGate &&
-          (() => {
-            const pt = toSvgPt(analysis.startGate.x, analysis.startGate.z);
-            const perpDeg = analysis.startGate.angleDeg + 90;
-            return (
-              <g transform={`translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) scale(${s.toFixed(3)})`}>
-                <g transform={`rotate(${perpDeg.toFixed(1)})`}>
-                  <rect
-                    x="-15"
-                    y="-4.5"
-                    width="30"
-                    height="9"
-                    rx="1.5"
-                    fill="#080b11"
-                    stroke="#00f0ff"
-                    strokeWidth="1.8"
-                  />
-                  {[-12, -6, 0, 6].map((cx, ci) => (
-                    <g key={ci}>
-                      <rect x={cx} y="-3.2" width="3" height="3.2" fill="#ffffff" />
-                      <rect x={cx + 3} y="0" width="3" height="3.2" fill="#ffffff" />
-                    </g>
-                  ))}
-                </g>
-                <g transform="translate(0, -18)">
-                  <rect
-                    x="-22"
-                    y="-7"
-                    width="44"
-                    height="14"
-                    rx="3"
-                    fill="#080b11"
-                    stroke="#00f0ff"
-                    strokeWidth="1.4"
-                  />
-                  <text
-                    x="0"
-                    y="0.4"
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill="#00f0ff"
-                    fontSize="8"
-                    fontFamily="JetBrains Mono, monospace"
-                    fontWeight="700"
-                  >
-                    {analysis.isLoop ? 'S / F' : 'START'}
-                  </text>
-                </g>
-              </g>
-            );
-          })()}
+      rafId = requestAnimationFrame(renderFrame);
+    };
 
-        {/* Separate Finish Checkered Gate */}
-        {showCheckpoints &&
-          analysis.finishGate &&
-          (() => {
-            const pt = toSvgPt(analysis.finishGate.x, analysis.finishGate.z);
-            const perpDeg = analysis.finishGate.angleDeg + 90;
-            return (
-              <g transform={`translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) scale(${s.toFixed(3)})`}>
-                <g transform={`rotate(${perpDeg.toFixed(1)})`}>
-                  <rect
-                    x="-15"
-                    y="-4.5"
-                    width="30"
-                    height="9"
-                    rx="1.5"
-                    fill="#080b11"
-                    stroke="#ff007f"
-                    strokeWidth="1.8"
-                  />
-                  {[-12, -6, 0, 6].map((cx, ci) => (
-                    <g key={ci}>
-                      <rect x={cx} y="-3.2" width="3" height="3.2" fill="#ffffff" />
-                      <rect x={cx + 3} y="0" width="3" height="3.2" fill="#ffffff" />
-                    </g>
-                  ))}
-                </g>
-                <g transform="translate(0, -18)">
-                  <rect
-                    x="-24"
-                    y="-7"
-                    width="48"
-                    height="14"
-                    rx="3"
-                    fill="#080b11"
-                    stroke="#ff007f"
-                    strokeWidth="1.4"
-                  />
-                  <text
-                    x="0"
-                    y="0.4"
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill="#ff4fa3"
-                    fontSize="8"
-                    fontFamily="JetBrains Mono, monospace"
-                    fontWeight="700"
-                  >
-                    FINISH
-                  </text>
-                </g>
-              </g>
-            );
-          })()}
-      </>
-    );
+    rafId = requestAnimationFrame(renderFrame);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    canvasSize,
+    cameraView,
+    camCenter,
+    camZoom,
+    customTrack,
+    customImgVersion,
+    primaryAnalysis,
+    primaryRoutePoints,
+    showBrakingZones,
+    showCornerMarkers,
+    showCheckpoints,
+    traceMode,
+    tracePoints,
+    traceLoop,
+    navPlaying,
+    navFollowTarget,
+    playerX,
+    playerZ,
+    playerHeading,
+    availableEvents,
+    selectedEvent,
+    selectedPlace,
+    shops,
+    landmarkPlaces,
+    brokenBridgePlace,
+    liveAccidents,
+    career.completedEventIds,
+    hud?.gpsTarget,
+    hud?.race,
+    getTop2DTransform,
+  ]);
+
+  // Pointer interaction on the 2D canvas (Pan, Zoom, Hit-Testing Pins, Trace Route Waypoints)
+  const getCanvasLocal = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return { lx: e.clientX - rect.left, ly: e.clientY - rect.top };
   };
+
+  const handlePointerDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (cameraView !== 'top2d') return;
+    dragRef.current = {
+      active: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      origCenterX: camCenter.x,
+      origCenterZ: camCenter.z,
+    };
+  };
+
+  const handlePointerMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (cameraView !== 'top2d') return;
+    const { lx, ly } = getCanvasLocal(e);
+    const tf = getTop2DTransform(canvasSize.w, canvasSize.h);
+
+    if (dragRef.current.active) {
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      if (Math.hypot(dx, dy) > 4) {
+        dragRef.current.moved = true;
+      }
+      if (dragRef.current.moved) {
+        setCamCenter({
+          x: Math.max(-4800, Math.min(4800, dragRef.current.origCenterX - dx / tf.pxPerMeter)),
+          z: Math.max(-4800, Math.min(4800, dragRef.current.origCenterZ - dy / tf.pxPerMeter)),
+        });
+        return;
+      }
+    }
+
+    if (traceMode) {
+      setHoveredLabel('Click to place custom track waypoint');
+      return;
+    }
+
+    if (customTrack) {
+      setHoveredLabel(null);
+      return;
+    }
+
+    // Hover hit test on events, shops, landmarks
+    for (const ev of availableEvents) {
+      const pt = (ev.routePoints ?? ev.waypoints)[0];
+      if (!pt) continue;
+      const s = tf.worldToScreen(pt.x, pt.z);
+      if (Math.hypot(s.sx - lx, s.sy - ly) <= 13) {
+        setHoveredLabel(`Race · ${ev.name}`);
+        return;
+      }
+    }
+    for (const sh of shops) {
+      const s = tf.worldToScreen(sh.x, sh.z);
+      if (Math.hypot(s.sx - lx, s.sy - ly) <= 14) {
+        setHoveredLabel(`${sh.name} · ${sh.district}`);
+        return;
+      }
+    }
+    for (const lm of landmarkPlaces) {
+      const s = tf.worldToScreen(lm.x, lm.z);
+      if (Math.hypot(s.sx - lx, s.sy - ly) <= 12) {
+        setHoveredLabel(`${lm.name} · ${lm.district}`);
+        return;
+      }
+    }
+    setHoveredLabel(null);
+  };
+
+  const handlePointerUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const wasMoved = dragRef.current.moved;
+    dragRef.current.active = false;
+    dragRef.current.moved = false;
+    if (cameraView !== 'top2d' || wasMoved) return;
+
+    const { lx, ly } = getCanvasLocal(e);
+    const tf = getTop2DTransform(canvasSize.w, canvasSize.h);
+    const worldPt = tf.screenToWorld(lx, ly);
+
+    // 1. Trace Route mode: add waypoint pin directly on the uploaded map!
+    if (traceMode) {
+      const clampedX = Math.max(-4650, Math.min(4650, worldPt.x));
+      const clampedZ = Math.max(-4650, Math.min(4650, worldPt.z));
+      setTracePoints((prev) => [...prev, { x: clampedX, z: clampedZ }]);
+      return;
+    }
+
+    if (customTrack) return;
+
+    // 2. Hit test Race Start Flags
+    for (const ev of availableEvents) {
+      const pt = (ev.routePoints ?? ev.waypoints)[0];
+      if (!pt) continue;
+      const s = tf.worldToScreen(pt.x, pt.z);
+      if (Math.hypot(s.sx - lx, s.sy - ly) <= 14) {
+        setSelectedEvent(ev);
+        setSelectedPlace(null);
+        return;
+      }
+    }
+
+    // 3. Hit test Shops
+    for (const sh of shops) {
+      const s = tf.worldToScreen(sh.x, sh.z);
+      if (Math.hypot(s.sx - lx, s.sy - ly) <= 15) {
+        setSelectedPlace(sh);
+        setSelectedEvent(null);
+        return;
+      }
+    }
+
+    // 4. Hit test Landmarks & Old Bridge
+    for (const lm of [...landmarkPlaces, brokenBridgePlace]) {
+      const s = tf.worldToScreen(lm.x, lm.z);
+      if (Math.hypot(s.sx - lx, s.sy - ly) <= 13) {
+        setSelectedPlace(lm);
+        setSelectedEvent(null);
+        return;
+      }
+    }
+
+    // 5. Clicking any road drops a live GPS route pin
+    const clampedX = Math.max(-4850, Math.min(4850, worldPt.x));
+    const clampedZ = Math.max(-4850, Math.min(4850, worldPt.z));
+    onSetGps(clampedX, clampedZ, 'Map Waypoint');
+    setSelectedEvent(null);
+    setSelectedPlace(null);
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    setCamZoom((z) => Math.max(0.85, Math.min(5.0, z * factor)));
+  };
+
+  const handleApplyTracedRoute = () => {
+    if (tracePoints.length < 2 || !onUpdateCustomTrack) return;
+    const updated = buildCustomTrackFromUserPoints(tracePoints, customTrack, traceLoop);
+    onUpdateCustomTrack(updated);
+    setTraceMode(false);
+    setTracePoints([]);
+  };
+
+  const activeRouteLengthKm = primaryAnalysis
+    ? (primaryAnalysis.totalLengthM / 1000).toFixed(2)
+    : '0.00';
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 md:p-7 bg-[#04070d]/62"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Rockport Route Map HUD Pop-Up"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#03050a]/88"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      {/* Hidden Map File Upload Input */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file && onUploadMap) {
-            onUploadMap(file);
-          }
-          e.target.value = '';
-        }}
-      />
-
-      {/* Glowing Need for Speed Pop-Up HUD Overlay Window */}
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-[1260px] h-[min(88vh,820px)] rounded-2xl bg-[#070b12]/96 border border-[#00f0ff]/48 shadow-[0_0_56px_rgba(0,240,255,0.22),0_0_24px_rgba(255,0,127,0.14)] overflow-hidden flex flex-col"
-      >
-        {/* Top Glowing Neon Cyan-to-Magenta HUD Edge Strip */}
-        <div
-          className="h-[2px] w-full shrink-0"
-          style={{
-            background: 'linear-gradient(90deg, #00f0ff 0%, #38bdf8 55%, #ff007f 100%)',
-          }}
-        />
-
-        {/* Crisp Corner Tactical Brackets */}
-        <span className="pointer-events-none absolute top-2 left-2 w-3.5 h-3.5 border-t-2 border-l-2 border-[#00f0ff]/80 rounded-tl-sm z-40" />
-        <span className="pointer-events-none absolute top-2 right-2 w-3.5 h-3.5 border-t-2 border-r-2 border-[#ff007f]/80 rounded-tr-sm z-40" />
-        <span className="pointer-events-none absolute bottom-2 left-2 w-3.5 h-3.5 border-b-2 border-l-2 border-[#00f0ff]/80 rounded-bl-sm z-40" />
-        <span className="pointer-events-none absolute bottom-2 right-2 w-3.5 h-3.5 border-b-2 border-r-2 border-[#ff007f]/80 rounded-br-sm z-40" />
-
-        {/* Single-Row Glowing HUD Pop-Up Header */}
-        <header className="flex items-center justify-between gap-4 px-5 py-3 border-b border-slate-800/90 bg-[#080d16]/95 shrink-0">
+      <div className="relative w-[min(97vw,1360px)] h-[min(94vh,880px)] rounded-2xl bg-[#070b12] border border-[#00f0ff]/45 shadow-[0_0_55px_rgba(0,240,255,0.16)] flex flex-col overflow-hidden">
+        {/* TOP MODAL HEADER */}
+        <header className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 bg-[#0a101b] border-b border-slate-800/90">
           <div className="flex items-center gap-3 min-w-0">
-            <Compass className="w-5 h-5 text-[#00f0ff] shrink-0" />
-            <h2 className="font-display italic font-extrabold text-lg sm:text-xl uppercase tracking-tight text-white whitespace-nowrap">
-              Rockport Route Map
-            </h2>
-            <span className="hidden md:inline text-slate-600">·</span>
-            <span className="hidden md:inline text-xs font-mono-num text-slate-400 truncate">
-              {customMap
-                ? `Custom Map: ${customMap.name}`
-                : hud
-                  ? `${hud.districtName} · ${hud.streetName || hud.areaName}`
-                  : '10 × 10 km Street Grid'}
-            </span>
+            <div className="w-8 h-8 rounded-lg bg-[#00f0ff]/12 border border-[#00f0ff]/45 flex items-center justify-center shrink-0">
+              <MapIcon className="w-4 h-4 text-[#00f0ff]" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display italic font-extrabold text-lg sm:text-xl tracking-wide text-white uppercase leading-none truncate">
+                Rockport Route Map
+              </h2>
+              <p className="text-[11px] font-mono-num text-slate-400 mt-0.5 truncate">
+                {customTrack
+                  ? `Custom Track · ${customTrack.name} · ${activeRouteLengthKm} km`
+                  : `${hud?.districtName ?? 'Rosewood'} · ${hud?.streetName ?? 'College Ave'} · 10 × 10 km`}
+              </p>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,.json,.geojson,.gpx,.kml,.txt"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file && onUploadMap) onUploadMap(file);
+                e.target.value = '';
+              }}
+            />
+
             {onUploadMap && (
               <button
                 onClick={() => fileInputRef.current?.click()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0d1524] hover:bg-[#142238] border border-[#00f0ff]/35 text-[#67f6ff] text-xs font-mono-num font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#140a1a] border border-[#ff007f]/65 hover:border-[#ff007f] transition-colors cursor-pointer whitespace-nowrap"
+                title="Upload a custom map image (PNG/JPG) or route file (GPX, KML, GeoJSON, JSON)"
               >
-                <Upload className="w-3.5 h-3.5" />
+                <Upload className="w-3.5 h-3.5 text-[#ff007f]" />
                 <span>Upload Map</span>
               </button>
             )}
-            {customMap && onResetCustomMap && (
+
+            {customTrack && onResetCustomMap && (
               <button
-                onClick={onResetCustomMap}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-mono-num cursor-pointer transition-colors whitespace-nowrap"
-                title="Restore default Rockport vector map"
+                onClick={() => {
+                  setTraceMode(false);
+                  setTracePoints([]);
+                  onResetCustomMap();
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-200 bg-[#0d1422] border border-slate-700 hover:border-slate-500 transition-colors cursor-pointer whitespace-nowrap"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Default</span>
+                <RotateCcw className="w-3.5 h-3.5 text-slate-300" />
+                <span>Rockport</span>
               </button>
             )}
+
             <button
               onClick={onClose}
-              className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#00f0ff] hover:bg-[#4ff6ff] text-[#06090f] font-display italic font-extrabold text-xs uppercase tracking-wider cursor-pointer whitespace-nowrap transition-colors"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold text-[#050810] bg-[#00f0ff] hover:bg-[#5ef7ff] transition-colors cursor-pointer whitespace-nowrap"
             >
               <span>{closeLabel}</span>
               <X className="w-3.5 h-3.5" />
@@ -978,786 +1647,542 @@ export function WorldMapModal({
           </div>
         </header>
 
-        {/* Main Pop-Up Content Body: Interactive Map Stage (Left) + Compact Route Sidebar (Right) */}
-        <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
-          {/* Left Interactive Forward-Facing 3D GPS / Top-Down 2D Route Viewport */}
-          <div className="relative flex-1 min-h-0 flex items-center justify-center p-3 sm:p-4 bg-[#06090f]/90 overflow-hidden">
-            <div className="relative w-full h-full rounded-xl bg-[#080b11] border border-slate-800/90 overflow-hidden shadow-inner">
-              {/* Top Controls inside Map Viewport */}
-              <div className="absolute top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-                <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
-                  {/* 3D Nav / 2D Map Switch */}
-                  <div className="flex items-center gap-1 rounded-lg bg-[#080b11]/94 border border-slate-700/80 p-1">
-                    <button
-                      onClick={() => setCameraView('nav3d')}
-                      className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-mono-num font-bold cursor-pointer transition-colors whitespace-nowrap ${
-                        cameraView === 'nav3d'
-                          ? 'bg-[#00f0ff] text-[#06090f]'
-                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                      }`}
-                    >
-                      <Navigation className="w-3 h-3" />
-                      <span>3D Nav</span>
-                    </button>
-                    <button
-                      onClick={() => setCameraView('top2d')}
-                      className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-mono-num font-bold cursor-pointer transition-colors whitespace-nowrap ${
-                        cameraView === 'top2d'
-                          ? 'bg-[#00f0ff] text-[#06090f]'
-                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                      }`}
-                    >
-                      <MapIcon className="w-3 h-3" />
-                      <span>2D Full</span>
-                    </button>
-                  </div>
+        {/* UPLOAD ERROR BAR (if file could not be parsed) */}
+        {uploadError && (
+          <div className="shrink-0 flex items-center gap-2 px-4 py-2 bg-[#230b14] border-b border-[#ff007f]/50 text-xs text-rose-200">
+            <AlertTriangle className="w-4 h-4 text-[#ff007f] shrink-0" />
+            <span className="truncate">{uploadError}</span>
+          </div>
+        )}
 
-                  {/* Zoom Selector */}
-                  <div className="flex items-center gap-1 rounded-lg bg-[#080b11]/94 border border-slate-700/80 p-1">
-                    <ZoomIn className="w-3.5 h-3.5 text-[#00f0ff] mx-1" />
-                    {([1, 2, 3] as const).map((z) => (
-                      <button
-                        key={z}
-                        onClick={() => setZoom(z)}
-                        className={`px-2 py-1 rounded-md text-[11px] font-mono-num font-bold cursor-pointer transition-colors whitespace-nowrap ${
-                          zoom === z
-                            ? 'bg-[#ff007f] text-white'
-                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                        }`}
-                      >
-                        {z}×
-                      </button>
-                    ))}
-                  </div>
+        {/* RESPONSIVE SPLIT BODY: Interactive Map Left/Top + Scrollable Sidebar Right/Bottom */}
+        <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+          {/* LEFT / TOP INTERACTIVE 2D & NAV MAP CANVAS STAGE */}
+          <div
+            ref={mapStageRef}
+            className="relative h-[48%] min-h-[260px] shrink-0 md:h-auto md:flex-1 md:min-w-0 md:min-h-0 bg-[#05080f] overflow-hidden select-none"
+          >
+            <canvas
+              ref={canvasRef}
+              onMouseDown={handlePointerDown}
+              onMouseMove={handlePointerMove}
+              onMouseUp={handlePointerUp}
+              onMouseLeave={() => {
+                dragRef.current.active = false;
+                setHoveredLabel(null);
+              }}
+              onWheel={handleWheel}
+              className={`block w-full h-full ${
+                traceMode
+                  ? 'cursor-crosshair'
+                  : cameraView === 'top2d'
+                    ? 'cursor-grab active:cursor-grabbing'
+                    : 'cursor-default'
+              }`}
+            />
 
-                  {/* Moving Vehicle Marker Playback Controls */}
-                  {primaryRouteData && (
-                    <div className="flex items-center gap-1 rounded-lg bg-[#080b11]/94 border border-slate-700/80 p-1">
-                      <button
-                        onClick={() => {
-                          setNavFollowTarget('route');
-                          setNavPlaying((p) => !p);
-                        }}
-                        className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono-num font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-                      >
-                        {navPlaying && navFollowTarget === 'route' ? (
-                          <Pause className="w-3 h-3 text-[#00f0ff]" />
-                        ) : (
-                          <Play className="w-3 h-3 text-[#00f0ff]" />
-                        )}
-                        <span>{navPlaying && navFollowTarget === 'route' ? 'Pause' : 'Run'}</span>
-                      </button>
-                      <button
-                        onClick={() => setNavFollowTarget((t) => (t === 'route' ? 'car' : 'route'))}
-                        className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono-num font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                          navFollowTarget === 'car'
-                            ? 'bg-[#00f0ff]/20 text-[#67f6ff]'
-                            : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        <Crosshair className="w-3 h-3" />
-                        <span>{navFollowTarget === 'car' ? 'My Car' : 'Route Car'}</span>
-                      </button>
-                    </div>
-                  )}
+            {/* TOP-LEFT CAMERA & TRACE CONTROLS */}
+            <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center rounded-lg bg-[#070b14]/94 border border-slate-700/80 p-0.5">
+                <button
+                  onClick={() => setCameraView('top2d')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    cameraView === 'top2d'
+                      ? 'bg-[#00f0ff] text-[#050810]'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  2D Overhead
+                </button>
+                <button
+                  onClick={() => {
+                    setTraceMode(false);
+                    setCameraView('nav3d');
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    cameraView === 'nav3d'
+                      ? 'bg-[#00f0ff] text-[#050810]'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Forward Nav
+                </button>
+              </div>
 
-                  {cameraView === 'top2d' && zoom > 1 && primaryRouteData && (
-                    <button
-                      onClick={() => setFocusMode((m) => (m === 'player' ? 'route' : 'player'))}
-                      className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono-num font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                        focusMode === 'route'
-                          ? 'bg-[#ff007f]/20 border-[#ff007f]/70 text-pink-200'
-                          : 'bg-[#080b11]/94 border-slate-700/80 text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      <Crosshair className="w-3 h-3" />
-                      <span>{focusMode === 'route' ? 'Track' : 'Car'}</span>
-                    </button>
-                  )}
+              {onUpdateCustomTrack && (
+                <button
+                  onClick={() => {
+                    setCameraView('top2d');
+                    setTraceMode((v) => !v);
+                    setTracePoints([]);
+                  }}
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                    traceMode
+                      ? 'bg-[#ff007f] text-white border-[#ff70b8]'
+                      : 'bg-[#070b14]/94 text-slate-200 border-slate-700/80 hover:border-[#ff007f]/70'
+                  }`}
+                >
+                  <Pencil className="w-3 h-3" />
+                  <span>{traceMode ? 'Tracing Route' : 'Trace Route'}</span>
+                </button>
+              )}
+
+              {cameraView === 'nav3d' && (
+                <div className="flex items-center gap-1 rounded-lg bg-[#070b14]/94 border border-slate-700/80 p-0.5">
+                  <button
+                    onClick={() => setNavPlaying((p) => !p)}
+                    className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold text-cyan-300 hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                  >
+                    {navPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                    <span>{navPlaying ? 'Pause' : 'Play'}</span>
+                  </button>
+                  <button
+                    onClick={() => setNavFollowTarget((t) => (t === 'route' ? 'car' : 'route'))}
+                    className="px-2 py-1 rounded-md text-[11px] font-bold text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
+                  >
+                    {navFollowTarget === 'route' ? 'Follow Preview' : 'Follow Car'}
+                  </button>
                 </div>
+              )}
+            </div>
 
-                {/* Tactical Vector Layer Toggles */}
-                <div className="flex items-center gap-1 rounded-lg bg-[#080b11]/94 border border-slate-700/80 p-1 pointer-events-auto">
+            {/* TOP-RIGHT ZOOM & VIEW CONTROLS */}
+            <div className="absolute top-3 right-3 z-10 flex flex-col gap-1.5">
+              <div className="flex items-center gap-1 rounded-lg bg-[#070b14]/94 border border-slate-700/80 p-1">
+                <button
+                  onClick={() => setCamZoom((z) => Math.min(5, z * 1.3))}
+                  className="p-1.5 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
+                  title="Zoom In"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => setCamZoom((z) => Math.max(0.85, z / 1.3))}
+                  className="p-1.5 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
+                  title="Zoom Out"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={fitRouteInView}
+                  className="px-2 py-1 rounded text-[11px] font-bold text-[#67f6ff] hover:bg-slate-800/80 cursor-pointer whitespace-nowrap"
+                  title="Fit active route to view"
+                >
+                  Fit
+                </button>
+                <button
+                  onClick={centerOnCar}
+                  className="p-1.5 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
+                  title="Center on Player Car"
+                >
+                  <Crosshair className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={resetFullMap}
+                  className="p-1.5 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
+                  title="Reset Full Map"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* FORWARD-NAV TURN GUIDANCE HUD BANNER */}
+            {cameraView === 'nav3d' && navGuidance && (
+              <div className="absolute top-14 left-3 z-10 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#070c16]/95 border border-[#00f0ff]/45">
+                <TurnDirectionIcon guidance={navGuidance} size={26} />
+                <div className="leading-tight">
+                  <div className="text-xs font-bold text-white uppercase tracking-wide">
+                    {navGuidance.label}
+                  </div>
+                  <div className="text-[11px] font-mono-num text-cyan-300">
+                    {Math.round(navGuidance.distanceM)} m · {navProgressPct}% route
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* INTERACTIVE ROUTE TRACE TOOLBAR (BOTTOM-CENTER) */}
+            {traceMode && (
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[#0a0f1d]/96 border border-[#ff007f]/75 max-w-[94%]">
+                <span className="text-[11px] font-mono-num text-pink-200 whitespace-nowrap">
+                  Click map to trace route ({tracePoints.length} pts)
+                </span>
+                <button
+                  onClick={() => setTraceLoop((l) => !l)}
+                  className="px-2 py-1 rounded text-[11px] font-bold bg-slate-800 text-cyan-300 hover:bg-slate-700 cursor-pointer whitespace-nowrap"
+                >
+                  {traceLoop ? 'Circuit Loop' : 'Point Sprint'}
+                </button>
+                <button
+                  onClick={() => setTracePoints((pts) => pts.slice(0, -1))}
+                  disabled={tracePoints.length === 0}
+                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-slate-800 text-slate-200 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                >
+                  <Undo2 className="w-3 h-3" />
+                  <span>Undo</span>
+                </button>
+                <button
+                  onClick={() => setTracePoints([])}
+                  disabled={tracePoints.length === 0}
+                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-slate-800 text-slate-200 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Clear</span>
+                </button>
+                <button
+                  onClick={handleApplyTracedRoute}
+                  disabled={tracePoints.length < 2}
+                  className="px-3 py-1 rounded text-[11px] font-bold bg-[#00f0ff] text-[#050810] hover:bg-[#5ef7ff] disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                >
+                  Apply to 3D Track
+                </button>
+              </div>
+            )}
+
+            {/* BOTTOM-LEFT LAYER TOGGLES & HOVER READOUT */}
+            {!traceMode && (
+              <div className="absolute bottom-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+                <div className="flex items-center gap-1.5 pointer-events-auto">
                   <button
                     onClick={() => setShowBrakingZones((v) => !v)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-mono-num font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                    className={`px-2 py-1 rounded-md text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
                       showBrakingZones
-                        ? 'bg-[#ff007f]/25 text-[#ff66b2] border border-[#ff007f]/50'
-                        : 'text-slate-400 hover:text-white border border-transparent'
+                        ? 'bg-[#200816]/95 text-[#ff70b8] border-[#ff007f]/65'
+                        : 'bg-[#070b14]/90 text-slate-400 border-slate-700/80'
                     }`}
                   >
                     Braking
                   </button>
                   <button
                     onClick={() => setShowCornerMarkers((v) => !v)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-mono-num font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                    className={`px-2 py-1 rounded-md text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
                       showCornerMarkers
-                        ? 'bg-[#ff007f]/25 text-[#ff66b2] border border-[#ff007f]/50'
-                        : 'text-slate-400 hover:text-white border border-transparent'
+                        ? 'bg-[#1a0a1e]/95 text-fuchsia-300 border-fuchsia-500/60'
+                        : 'bg-[#070b14]/90 text-slate-400 border-slate-700/80'
                     }`}
                   >
-                    Corners
-                  </button>
-                  <button
-                    onClick={() => setShowFlowArrows((v) => !v)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-mono-num font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                      showFlowArrows
-                        ? 'bg-[#00f0ff]/20 text-[#67f6ff] border border-[#00f0ff]/45'
-                        : 'text-slate-400 hover:text-white border border-transparent'
-                    }`}
-                  >
-                    Arrows
+                    Turns
                   </button>
                   <button
                     onClick={() => setShowCheckpoints((v) => !v)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-mono-num font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                    className={`px-2 py-1 rounded-md text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
                       showCheckpoints
-                        ? 'bg-[#00f0ff]/20 text-[#67f6ff] border border-[#00f0ff]/45'
-                        : 'text-slate-400 hover:text-white border border-transparent'
+                        ? 'bg-[#061822]/95 text-[#67f6ff] border-[#00f0ff]/60'
+                        : 'bg-[#070b14]/90 text-slate-400 border-slate-700/80'
                     }`}
                   >
-                    Gates
+                    Checkpoints
                   </button>
                 </div>
-              </div>
 
-              {/* Live Forward Directional Turn-by-Turn Indicator Card */}
-              {navGuidance && primaryRouteData && (
-                <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-30 pointer-events-none w-[min(370px,calc(100%-1.5rem))]">
-                  <div
-                    className={`rounded-xl px-4 py-2.5 border shadow-[0_0_24px_rgba(0,240,255,0.18)] transition-colors ${
-                      navGuidance.isBrakingZone
-                        ? 'bg-[#1a0814]/95 border-[#ff007f]/80'
-                        : 'bg-[#080d16]/95 border-[#00f0ff]/60'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border ${
-                            navGuidance.isBrakingZone
-                              ? 'bg-[#ff007f]/20 border-[#ff007f]/60'
-                              : 'bg-[#00f0ff]/12 border-[#00f0ff]/45'
-                          }`}
-                        >
-                          <TurnDirectionIcon guidance={navGuidance} size={26} />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 text-[10px] font-mono-num">
-                            <span
-                              className={
-                                navGuidance.isBrakingZone
-                                  ? 'text-[#ff4fa3] font-bold'
-                                  : 'text-[#00f0ff] font-semibold'
-                              }
-                            >
-                              {navGuidance.isBrakingZone ? 'BRAKE ZONE' : 'NEXT TURN'}
-                            </span>
-                            <span className="text-slate-600">·</span>
-                            <span className="text-slate-400">{navProgressPct}% Route</span>
-                          </div>
-                          <div className="font-display italic font-extrabold text-lg uppercase tracking-tight text-white truncate leading-tight">
-                            {navGuidance.label}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="text-right font-mono-num shrink-0">
-                        <div
-                          className={`text-xl font-bold leading-none ${
-                            navGuidance.isBrakingZone ? 'text-[#ff4fa3]' : 'text-[#00f0ff]'
-                          }`}
-                        >
-                          {navGuidance.distanceM >= 1000
-                            ? `${(navGuidance.distanceM / 1000).toFixed(1)}km`
-                            : `${navGuidance.distanceM}m`}
-                        </div>
-                        {navGuidance.angleDeg > 0 && (
-                          <div className="text-[10px] text-slate-400 mt-0.5">
-                            {navGuidance.angleDeg}° bend
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <div className="mt-2 h-1 w-full rounded-full bg-slate-800/90 overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all duration-150"
-                        style={{
-                          width: `${navProgressPct}%`,
-                          background: navGuidance.isBrakingZone
-                            ? 'linear-gradient(90deg, #00f0ff, #ff007f)'
-                            : '#00f0ff',
-                        }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Subtle Top Horizon Depth Vignette in 3D Nav View */}
-              {cameraView === 'nav3d' && (
-                <div
-                  className="absolute inset-x-0 top-0 h-24 z-20 pointer-events-none"
-                  style={{
-                    background:
-                      'linear-gradient(to bottom, #06090f 0%, rgba(6, 9, 15, 0.62) 48%, transparent 100%)',
-                  }}
-                />
-              )}
-
-              {/* Centered Square Map Stage inside Viewport */}
-              <div className="w-full h-full flex items-center justify-center">
-                <div
-                  className="relative h-full max-w-full aspect-square"
-                  style={{
-                    perspective: cameraView === 'nav3d' ? '900px' : 'none',
-                  }}
-                >
-                  <div
-                    className="w-full h-full transition-transform duration-500 ease-out"
-                    style={{
-                      transform: cameraView === 'nav3d' ? 'rotateX(43deg)' : 'rotateX(0deg)',
-                      transformOrigin: '50% 67%',
-                      transformStyle: 'preserve-3d',
-                    }}
-                  >
-                    <div ref={mapPlaneRef} className="relative w-full h-full will-change-transform">
-                      <img
-                        src={activeMapUrl}
-                        alt={
-                          customMap
-                            ? `Uploaded route map: ${customMap.name}`
-                            : 'Rockport County dark asphalt top-down street racing map with crisp intersections, side streets, bridges, and tunnels'
-                        }
-                        className="w-full h-full object-fill select-none"
-                      />
-
-                      {/* Glowing Neon Cyan & Magenta Vector Route Overlay */}
-                      <svg
-                        viewBox="0 0 1000 1000"
-                        className="absolute inset-0 w-full h-full pointer-events-none z-[6]"
-                      >
-                        <defs>
-                          <filter id="nfs-glow-cyan" x="-25%" y="-25%" width="150%" height="150%">
-                            <feGaussianBlur stdDeviation="4.2" result="blur" />
-                            <feMerge>
-                              <feMergeNode in="blur" />
-                              <feMergeNode in="SourceGraphic" />
-                            </feMerge>
-                          </filter>
-                          <filter id="nfs-glow-magenta" x="-25%" y="-25%" width="150%" height="150%">
-                            <feGaussianBlur stdDeviation="4.5" result="blur" />
-                            <feMerge>
-                              <feMergeNode in="blur" />
-                              <feMergeNode in="SourceGraphic" />
-                            </feMerge>
-                          </filter>
-                        </defs>
-
-                        {secondaryActiveRouteSvg && (
-                          <polyline
-                            points={secondaryActiveRouteSvg}
-                            fill="none"
-                            stroke="#00f0ff"
-                            strokeOpacity="0.45"
-                            strokeWidth={3.5 * pinInvScale}
-                            strokeDasharray={`${8 * pinInvScale} ${6 * pinInvScale}`}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        )}
-
-                        {primaryRouteData && renderTrackAnalysisOverlay(primaryRouteData.analysis)}
-                      </svg>
-
-                      {/* Clickable 3D-Synced Landmark Pinpoints */}
-                      {landmarkPlaces.map((lm) => {
-                        const pt = worldToMapPercent(lm.x, lm.z);
-                        const isSelected = selectedPlace?.id === lm.id;
-                        return (
-                          <button
-                            key={lm.id}
-                            onClick={() => selectPlace(lm)}
-                            style={{
-                              left: `${pt.left}%`,
-                              top: `${pt.top}%`,
-                              transform: `translate(-50%, -50%) scale(${pinInvScale})`,
-                            }}
-                            className="absolute group cursor-pointer z-[9]"
-                            title={`${lm.name} — ${lm.subtitle}`}
-                          >
-                            <div
-                              className={`w-3.5 h-3.5 rounded-full border-2 transition-transform ${
-                                isSelected
-                                  ? 'scale-125 border-white shadow-[0_0_10px_rgba(0,240,255,0.85)]'
-                                  : 'border-[#080b11] group-hover:scale-125'
-                              }`}
-                              style={{ backgroundColor: isSelected ? '#00f0ff' : '#94a3b8' }}
-                            />
-                          </button>
-                        );
-                      })}
-
-                      {/* Safehouse & Shops */}
-                      {shops.map((shop) => {
-                        const pt = worldToMapPercent(shop.x, shop.z);
-                        const isSelected = selectedPlace?.id === shop.id;
-                        return (
-                          <button
-                            key={shop.id}
-                            onClick={() => selectPlace(shop)}
-                            style={{
-                              left: `${pt.left}%`,
-                              top: `${pt.top}%`,
-                              transform: `translate(-50%, -50%) scale(${pinInvScale})`,
-                            }}
-                            className="absolute group cursor-pointer z-10"
-                            title={shop.name}
-                          >
-                            <div
-                              className={`w-4 h-4 rounded border-2 shadow-md transition-transform ${
-                                isSelected
-                                  ? 'border-white scale-125'
-                                  : 'border-[#080b11] group-hover:scale-125'
-                              }`}
-                              style={{ backgroundColor: shop.color }}
-                            />
-                            {cameraView === 'top2d' && (
-                              <span className="hidden md:block absolute left-5 top-1/2 -translate-y-1/2 rounded bg-[#080b11]/92 border border-slate-700/80 px-1.5 py-0.5 text-[10px] font-mono-num font-semibold uppercase text-slate-100 whitespace-nowrap pointer-events-none">
-                                {shop.name}
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-
-                      {/* Live Road Accident Hazards */}
-                      {liveAccidents.map((acc, idx) => {
-                        const pt = worldToMapPercent(acc.x, acc.z);
-                        return (
-                          <div
-                            key={`acc_wm_${idx}`}
-                            style={{
-                              left: `${pt.left}%`,
-                              top: `${pt.top}%`,
-                              transform: `translate(-50%, -50%) scale(${pinInvScale})`,
-                            }}
-                            className="absolute z-15 pointer-events-none"
-                            title="Active Road Accident"
-                          >
-                            <div className="w-4 h-4 rounded bg-[#fbbf24] border border-[#ff007f] flex items-center justify-center text-[#080b11]">
-                              <AlertTriangle className="w-3 h-3" />
-                            </div>
-                          </div>
-                        );
-                      })}
-
-                      {/* Race Event Start Pins */}
-                      {availableEvents.map((ev) => {
-                        const wp = ev.waypoints[0];
-                        const pt = worldToMapPercent(wp.x, wp.z);
-                        const isSelected = selectedEvent?.id === ev.id;
-                        const won = career.completedEventIds.includes(ev.id);
-                        return (
-                          <button
-                            key={ev.id}
-                            onClick={() => selectEvent(ev)}
-                            style={{
-                              left: `${pt.left}%`,
-                              top: `${pt.top}%`,
-                              transform: `translate(-50%, -50%) scale(${pinInvScale})`,
-                            }}
-                            className={`absolute w-5 h-5 rounded-full flex items-center justify-center border-2 transition-transform cursor-pointer z-10 ${
-                              isSelected
-                                ? 'bg-[#ff007f] border-white text-white shadow-[0_0_12px_rgba(255,0,127,0.9)]'
-                                : won
-                                  ? 'bg-[#00f0ff] border-[#080b11] text-[#080b11]'
-                                  : 'bg-[#121926] border-[#00f0ff] text-[#00f0ff]'
-                            }`}
-                            title={`${ev.name} (${ev.type})`}
-                          >
-                            <Flag className="w-2.5 h-2.5" />
-                          </button>
-                        );
-                      })}
-
-                      {/* Old Rockport Broken Bridge Pin */}
-                      {(() => {
-                        const pt = worldToMapPercent(BROKEN_BRIDGE_POS.x, BROKEN_BRIDGE_POS.z);
-                        const isSelected = selectedPlace?.id === brokenBridgePlace.id;
-                        return (
-                          <button
-                            onClick={() => selectPlace(brokenBridgePlace)}
-                            style={{
-                              left: `${pt.left}%`,
-                              top: `${pt.top}%`,
-                              transform: `translate(-50%, -50%) scale(${pinInvScale})`,
-                            }}
-                            className="absolute z-15 cursor-pointer group"
-                            title="Old Rockport Broken Bridge"
-                          >
-                            <span
-                              className={`block w-3.5 h-3.5 rounded-full bg-[#ff007f] border-2 ${
-                                isSelected
-                                  ? 'border-[#00f0ff] scale-125'
-                                  : 'border-white group-hover:scale-125'
-                              } transition-transform`}
-                            />
-                            {cameraView === 'top2d' && (
-                              <span className="absolute left-5 top-1/2 -translate-y-1/2 rounded bg-[#160812]/95 border border-[#ff007f]/60 px-1.5 py-0.5 text-[10px] font-mono-num font-bold uppercase text-pink-200 whitespace-nowrap pointer-events-none">
-                                Old Bridge
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })()}
-
-                      {/* Active GPS Destination Crosshair */}
-                      {gpsPinPt && hud?.gpsTarget && (
-                        <div
-                          style={{
-                            left: `${gpsPinPt.left}%`,
-                            top: `${gpsPinPt.top}%`,
-                            transform: `translate(-50%, -50%) scale(${pinInvScale})`,
-                          }}
-                          className="absolute z-[18] pointer-events-none"
-                        >
-                          <div className="w-5 h-5 rounded-full border-2 border-[#00f0ff] bg-[#080b11]/85 flex items-center justify-center shadow-[0_0_14px_rgba(0,240,255,0.9)]">
-                            <div className="w-2 h-2 rounded-full bg-[#ffffff]" />
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Moving Vehicle Marker gliding smoothly along the route */}
-                      {primaryRouteData && navFollowTarget === 'route' && (
-                        <div
-                          ref={routeVehicleRef}
-                          className="absolute z-[24] pointer-events-none will-change-transform"
-                        >
-                          <svg width="44" height="58" viewBox="0 0 44 58" className="overflow-visible">
-                            <defs>
-                              <linearGradient id="nav-headlight" x1="0" y1="1" x2="0" y2="0">
-                                <stop offset="0%" stopColor="#00f0ff" stopOpacity="0.48" />
-                                <stop offset="100%" stopColor="#00f0ff" stopOpacity="0" />
-                              </linearGradient>
-                              <linearGradient id="nav-taillight" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor="#ff007f" stopOpacity="0.72" />
-                                <stop offset="100%" stopColor="#ff007f" stopOpacity="0" />
-                              </linearGradient>
-                            </defs>
-                            <polygon points="15,20 29,20 39,-14 5,-14" fill="url(#nav-headlight)" />
-                            <rect x="15" y="42" width="3.2" height="14" rx="1.6" fill="url(#nav-taillight)" />
-                            <rect x="25.8" y="42" width="3.2" height="14" rx="1.6" fill="url(#nav-taillight)" />
-                            <circle cx="22" cy="30" r="14" fill="rgba(0, 240, 255, 0.14)" stroke="#00f0ff" strokeWidth="1.5" />
-                            <polygon
-                              points="22,13 13,40 22,34.5 31,40"
-                              fill="#ffffff"
-                              stroke="#00f0ff"
-                              strokeWidth="2.2"
-                              strokeLinejoin="round"
-                            />
-                            <polygon points="22,18 17.5,33 22,30.5 26.5,33" fill="#00f0ff" />
-                          </svg>
-                        </div>
-                      )}
-
-                      {/* Live Player Car Marker */}
-                      <div
-                        style={{
-                          left: `${playerPt.left}%`,
-                          top: `${playerPt.top}%`,
-                          transform: `translate(-50%, -50%) scale(${pinInvScale}) rotate(${Math.round(180 - (playerHeading * 180) / Math.PI)}deg)`,
-                        }}
-                        className="absolute z-20 pointer-events-none"
-                      >
-                        <svg width="28" height="28" viewBox="0 0 28 28">
-                          <polygon
-                            points="14,2 5,24 14,19 23,24"
-                            fill={navFollowTarget === 'car' ? '#ffffff' : '#ff007f'}
-                            stroke="#00f0ff"
-                            strokeWidth="2.2"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      </div>
-                    </div>
-                  </div>
+                <div className="px-2.5 py-1 rounded-md bg-[#070b14]/92 border border-slate-800 text-[11px] font-mono-num text-slate-300 truncate max-w-[260px]">
+                  {hoveredLabel
+                    ? hoveredLabel
+                    : customTrack
+                      ? 'Drag to pan · Scroll to zoom'
+                      : 'Click any road for GPS · Drag to pan'}
                 </div>
               </div>
-            </div>
+            )}
           </div>
 
-          {/* Right Docked Compact Tactical Track & GPS Sidebar */}
-          <aside className="w-full lg:w-[368px] bg-[#080c14]/96 border-t lg:border-t-0 lg:border-l border-slate-800/90 flex flex-col min-h-0">
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {/* Active GPS Navigation Status */}
-              {hud?.gpsTarget && !hud.race && activeGpsInfo && (
-                <div className="p-3.5 rounded-xl bg-[#0c1522] border border-[#00f0ff]/35">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Navigation className="w-4 h-4 text-[#00f0ff] shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-mono-num text-[#00f0ff]">
-                          Active GPS · {formatKm(activeGpsInfo.totalLengthM)}
-                        </div>
-                        <div className="font-display italic font-bold text-base uppercase text-white truncate">
-                          {hud.gpsTarget.label}
-                        </div>
+          {/* RIGHT / BOTTOM SCROLLABLE SIDEBAR — ALWAYS FITS VIEWPORT & SCROLLS SMOOTHLY */}
+          <aside className="w-full md:w-[348px] lg:w-[380px] shrink-0 flex-1 md:flex-none flex flex-col min-h-0 bg-[#080d16] border-t md:border-t-0 md:border-l border-slate-800/90">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 pb-8 space-y-4">
+              {/* CUSTOM UPLOADED TRACK PANEL */}
+              {customTrack && (
+                <section className="rounded-xl bg-[#0e1424] border border-[#ff007f]/55 p-3.5 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-mono-num font-bold tracking-wider uppercase text-[#ff70b8]">
+                        Active Custom Track · 3D Synced
                       </div>
+                      <h3 className="text-base font-bold text-white truncate mt-0.5">
+                        {customTrack.name}
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-0.5">{customTrack.sourceSummary}</p>
                     </div>
-                    {onClearGps && (
-                      <button
-                        onClick={onClearGps}
-                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-mono-num text-slate-200 cursor-pointer shrink-0"
-                      >
-                        Clear
-                      </button>
-                    )}
                   </div>
-                  {activeGpsInfo.streetNames.length > 0 && (
-                    <div className="mt-2 pt-2 border-t border-slate-800 text-[11px] font-mono-num text-slate-300 leading-relaxed">
-                      {activeGpsInfo.streetNames.slice(0, 5).join(' → ')}
-                      {activeGpsInfo.streetNames.length > 5 ? ' → …' : ''}
-                    </div>
-                  )}
-                </div>
-              )}
 
-              {/* Selected Place / Landmark / Shop Panel */}
-              {selectedPlace && (
-                <div className="p-3.5 rounded-xl bg-[#0e1420] border border-slate-800">
-                  <div className="flex items-center justify-between text-xs font-mono-num text-slate-400">
-                    <span
-                      className="flex items-center gap-1.5 font-semibold"
-                      style={{ color: selectedPlace.color }}
-                    >
-                      {selectedPlace.category === 'shop' ? (
-                        <Store className="w-3.5 h-3.5" />
-                      ) : selectedPlace.category === 'bridge' ? (
-                        <ShieldAlert className="w-3.5 h-3.5" />
-                      ) : (
-                        <Landmark className="w-3.5 h-3.5" />
-                      )}
-                      {selectedPlace.district}
-                    </span>
-                    {previewPlaceRoute && (
-                      <span className="text-[#00f0ff] font-semibold">
-                        {formatKm(previewPlaceRoute.totalLengthM)}
-                      </span>
-                    )}
+                  <div className="flex items-center gap-3 text-xs font-mono-num text-slate-300">
+                    <span>{activeRouteLengthKm} km</span>
+                    <span className="text-slate-600">·</span>
+                    <span>{primaryAnalysis?.corners.length ?? 0} sharp turns</span>
+                    <span className="text-slate-600">·</span>
+                    <span>{customTrack.isLoop ? 'Circuit' : 'Sprint'}</span>
                   </div>
-                  <div className="font-display italic font-extrabold text-xl text-white uppercase tracking-tight mt-1">
-                    {selectedPlace.name}
-                  </div>
-                  <div className="text-xs text-slate-400 mt-0.5">{selectedPlace.subtitle}</div>
-                  {previewPlaceRoute && previewPlaceRoute.streetNames.length > 0 && (
-                    <div className="mt-2.5 pt-2 border-t border-slate-800 text-[11px] font-mono-num text-slate-300 leading-snug">
-                      <span className="text-slate-500 mr-1.5">Route:</span>
-                      {previewPlaceRoute.streetNames.slice(0, 4).join(' → ')}
-                      {previewPlaceRoute.streetNames.length > 4 ? ' → …' : ''}
-                    </div>
-                  )}
-                  <div className="mt-3.5 flex flex-wrap items-center gap-2">
-                    {selectedPlace.tab && (
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {onDriveCustomTrack && (
                       <button
-                        onClick={() => onOpenSafehouseTab(selectedPlace.tab!)}
-                        className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#ff007f] hover:bg-[#ff2b95] text-white font-display italic font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+                        onClick={onDriveCustomTrack}
+                        className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#00f0ff] hover:bg-[#5ef7ff] text-[#050810] cursor-pointer whitespace-nowrap"
                       >
-                        <Store className="w-3.5 h-3.5" />
-                        <span>Enter</span>
+                        <Navigation className="w-3.5 h-3.5" />
+                        <span>Drive Track</span>
                       </button>
                     )}
                     <button
-                      onClick={() => {
-                        onSetGps(selectedPlace.roadX, selectedPlace.roadZ, selectedPlace.name);
-                        onClose();
-                      }}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#00f0ff]/15 hover:bg-[#00f0ff]/25 border border-[#00f0ff]/45 text-[#67f6ff] font-display italic font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+                      onClick={() => onLaunchEvent(buildRaceEventFromCustomTrack(customTrack))}
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#ff007f] hover:bg-[#ff2b95] text-white cursor-pointer whitespace-nowrap"
                     >
-                      <Navigation className="w-3.5 h-3.5" />
+                      <Flag className="w-3.5 h-3.5" />
+                      <span>Race AI</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {onUpdateCustomTrack && (
+                      <button
+                        onClick={() => {
+                          setCameraView('top2d');
+                          setTraceMode(true);
+                          setTracePoints([]);
+                        }}
+                        className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#131b2e] hover:bg-[#1a2540] text-cyan-300 border border-cyan-500/35 cursor-pointer whitespace-nowrap"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Trace Custom Path</span>
+                      </button>
+                    )}
+                    {onResetCustomMap && (
+                      <button
+                        onClick={onResetCustomMap}
+                        className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#111827] hover:bg-slate-800 text-slate-300 border border-slate-700 cursor-pointer whitespace-nowrap"
+                      >
+                        Restore City
+                      </button>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {/* ACTIVE GPS TARGET CARD */}
+              {!customTrack && hud?.gpsTarget && !hud.race && (
+                <section className="rounded-xl bg-[#0b1623] border border-[#00f0ff]/45 p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#00f0ff]">
+                      Active GPS Route
+                    </div>
+                    <div className="text-sm font-bold text-white truncate mt-0.5">
+                      {hud.gpsTarget.label}
+                    </div>
+                    {activeGpsInfo && (
+                      <div className="text-xs font-mono-num text-slate-400 mt-0.5">
+                        {(activeGpsInfo.totalLengthM / 1000).toFixed(2)} km via Rockport streets
+                      </div>
+                    )}
+                  </div>
+                  {onClearGps && (
+                    <button
+                      onClick={onClearGps}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 cursor-pointer whitespace-nowrap"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </section>
+              )}
+
+              {/* SELECTED PLACE (SHOP / LANDMARK / BRIDGE) */}
+              {!customTrack && selectedPlace && (
+                <section className="rounded-xl bg-[#0e1523] border border-slate-700/90 p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
+                        {selectedPlace.district} · {selectedPlace.category}
+                      </div>
+                      <h3 className="text-base font-bold text-white truncate mt-0.5">
+                        {selectedPlace.name}
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-0.5">{selectedPlace.subtitle}</p>
+                    </div>
+                    <button
+                      onClick={() => setSelectedPlace(null)}
+                      className="text-slate-400 hover:text-white p-1 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      onClick={() =>
+                        onSetGps(selectedPlace.roadX, selectedPlace.roadZ, selectedPlace.name)
+                      }
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#00f0ff] hover:bg-[#5ef7ff] text-[#050810] cursor-pointer whitespace-nowrap"
+                    >
+                      <Route className="w-3.5 h-3.5" />
                       <span>Set GPS</span>
                     </button>
                     <button
                       onClick={() =>
                         onTeleport(selectedPlace.roadX, selectedPlace.roadZ, selectedPlace.name)
                       }
-                      className="px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 text-slate-100 font-display italic font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#162033] hover:bg-[#1e2c45] text-white border border-slate-700 cursor-pointer whitespace-nowrap"
                     >
-                      <MapPin className="w-3.5 h-3.5 text-[#00f0ff]" />
-                      <span>Drive</span>
+                      <Compass className="w-3.5 h-3.5 text-cyan-300" />
+                      <span>Fast Travel</span>
                     </button>
                   </div>
-                </div>
+
+                  {selectedPlace.tab && (
+                    <button
+                      onClick={() => onOpenSafehouseTab(selectedPlace.tab!)}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-amber-300 bg-[#1a160c] border border-amber-500/40 hover:border-amber-400 cursor-pointer whitespace-nowrap"
+                    >
+                      <Store className="w-3.5 h-3.5" />
+                      <span>Enter {selectedPlace.name}</span>
+                    </button>
+                  )}
+                </section>
               )}
 
-              {/* Selected Race Track Card + Exact Track Geometry Telemetry */}
-              {selectedEvent && primaryRouteData?.mode === 'event' && (
-                <div className="p-3.5 rounded-xl bg-[#0e1420] border border-slate-800">
-                  <div className="flex items-center justify-between text-xs font-mono-num">
-                    <span className="text-[#00f0ff] font-semibold capitalize">
-                      {selectedEvent.type}
-                    </span>
-                    <span className="text-slate-400">
-                      {selectedEvent.district}
-                      {selectedEvent.laps > 1 ? ` · ${selectedEvent.laps} Laps` : ''}
-                    </span>
-                  </div>
-                  <div className="font-display italic font-extrabold text-xl text-white uppercase tracking-tight mt-0.5">
-                    {selectedEvent.name}
-                  </div>
-                  <div className="text-xs font-mono-num text-slate-300 mt-1">
-                    <span className="text-[#00f0ff] font-semibold">
+              {/* SELECTED RACE EVENT DETAILS */}
+              {!customTrack && selectedEvent && (
+                <section className="rounded-xl bg-[#0d1524] border border-[#00f0ff]/40 p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#00f0ff]">
+                        {selectedEvent.type} · {selectedEvent.district}
+                      </div>
+                      <h3 className="text-base font-bold text-white truncate mt-0.5">
+                        {selectedEvent.name}
+                      </h3>
+                    </div>
+                    <span className="text-xs font-mono-num font-bold text-[#c8ff00] shrink-0">
                       ${selectedEvent.cashReward.toLocaleString()}
                     </span>
-                    <span className="text-slate-600 mx-1.5">·</span>
-                    <span>+{selectedEvent.bountyReward.toLocaleString()} Bounty</span>
-                    <span className="text-slate-600 mx-1.5">·</span>
-                    <span>{formatKm(primaryRouteData.analysis.totalLengthM)}</span>
                   </div>
 
-                  <div className="mt-3 pt-2.5 border-t border-slate-800 grid grid-cols-3 gap-x-2.5 gap-y-2 font-mono-num">
-                    <div>
-                      <div className="text-[10px] text-slate-500">Hairpins</div>
-                      <div className="text-sm font-bold text-[#ff4fa3]">
-                        {primaryRouteData.analysis.stats.hairpins}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500">Chicanes</div>
-                      <div className="text-sm font-bold text-[#e879f9]">
-                        {primaryRouteData.analysis.stats.chicanes}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500">Sharp Turns</div>
-                      <div className="text-sm font-bold text-[#ff4fa3]">
-                        {primaryRouteData.analysis.stats.sharpCorners}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500">Brake Zones</div>
-                      <div className="text-sm font-bold text-white">
-                        {primaryRouteData.analysis.stats.brakingZones}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500">Straights</div>
-                      <div className="text-sm font-bold text-[#00f0ff]">
-                        {primaryRouteData.analysis.stats.straightaways}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500">Checkpoints</div>
-                      <div className="text-sm font-bold text-[#00f0ff]">
-                        {primaryRouteData.analysis.checkpoints.length}
-                      </div>
-                    </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-mono-num text-slate-300">
+                    <span>{activeRouteLengthKm} km</span>
+                    <span className="text-slate-600">·</span>
+                    <span>{selectedEvent.laps} {selectedEvent.laps === 1 ? 'Lap' : 'Laps'}</span>
+                    <span className="text-slate-600">·</span>
+                    <span>{primaryAnalysis?.corners.length ?? 0} corners</span>
+                    <span className="text-slate-600">·</span>
+                    <span>+{selectedEvent.bountyReward.toLocaleString()} BTY</span>
                   </div>
 
-                  <div className="mt-3.5 flex items-center gap-2">
+                  <div className="grid grid-cols-2 gap-2 pt-0.5">
                     <button
                       onClick={() => onLaunchEvent(selectedEvent)}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[#ff007f] hover:bg-[#ff2b95] text-white font-display italic font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#ff2e4c] hover:bg-[#ff4763] text-white cursor-pointer whitespace-nowrap"
                     >
-                      <Play className="w-3.5 h-3.5" />
+                      <Flag className="w-3.5 h-3.5" />
                       <span>Start Race</span>
                     </button>
                     <button
                       onClick={() => {
-                        onSetGps(
-                          selectedEvent.waypoints[0].x,
-                          selectedEvent.waypoints[0].z,
-                          selectedEvent.name,
-                        );
-                        onClose();
+                        const sp = (selectedEvent.routePoints ?? selectedEvent.waypoints)[0];
+                        if (sp) onSetGps(sp.x, sp.z, selectedEvent.name);
                       }}
-                      className="px-3 py-2 rounded-lg bg-[#00f0ff]/15 hover:bg-[#00f0ff]/25 border border-[#00f0ff]/45 text-[#67f6ff] font-display italic font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#141f33] hover:bg-[#1c2b45] text-[#67f6ff] border border-[#00f0ff]/35 cursor-pointer whitespace-nowrap"
                     >
-                      <Navigation className="w-3.5 h-3.5" />
+                      <MapPin className="w-3.5 h-3.5" />
                       <span>Set GPS</span>
                     </button>
                   </div>
-                </div>
+                </section>
               )}
 
-              {/* Track Selector List */}
-              <div>
-                <div className="flex items-center justify-between text-xs font-mono-num text-slate-400 mb-2">
-                  <span className="flex items-center gap-1.5">
-                    <Route className="w-3.5 h-3.5 text-[#00f0ff]" />
-                    <span>Street Race Routes</span>
-                  </span>
-                  <span className="text-slate-500">{availableEvents.length} available</span>
-                </div>
-                <div className="space-y-1 max-h-[168px] overflow-y-auto pr-1">
-                  {availableEvents.map((ev) => {
-                    const isSel = selectedEvent?.id === ev.id;
-                    const won = career.completedEventIds.includes(ev.id);
-                    return (
+              {/* STREET RACE ROUTES LIST */}
+              {!customTrack && (
+                <section className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
+                      Street Race Routes ({availableEvents.length})
+                    </h4>
+                    <span className="text-[10px] font-mono-num text-slate-500">
+                      Click to preview
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {availableEvents.map((ev) => {
+                      const isSel = selectedEvent?.id === ev.id;
+                      const isDone = career.completedEventIds.includes(ev.id);
+                      return (
+                        <button
+                          key={ev.id}
+                          onClick={() => {
+                            setSelectedEvent(ev);
+                            setSelectedPlace(null);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                            isSel
+                              ? 'bg-[#0e1e30] border-[#00f0ff]/75 text-white'
+                              : 'bg-[#0c121e] border-slate-800/90 hover:border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold truncate flex items-center gap-1.5">
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  isSel
+                                    ? 'bg-[#00f0ff]'
+                                    : isDone
+                                      ? 'bg-emerald-400'
+                                      : 'bg-amber-400'
+                                }`}
+                              />
+                              <span className="truncate">{ev.name}</span>
+                            </div>
+                            <div className="text-[11px] font-mono-num text-slate-400 mt-0.5">
+                              {ev.type.toUpperCase()} · {ev.district} · ${ev.cashReward.toLocaleString()}
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-mono-num font-bold text-slate-400 shrink-0">
+                            {isDone ? 'WON' : `${ev.laps}L`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* FAST TRAVEL · DISTRICTS & TUNNELS (GUARANTEED NEVER CUT OFF!) */}
+              {!customTrack && (
+                <section className="space-y-2 pt-1 border-t border-slate-800/80">
+                  <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
+                    Fast Travel · Districts &amp; Tunnels
+                  </h4>
+                  <div className="grid grid-cols-2 gap-2">
+                    {districts.map((d) => (
                       <button
-                        key={ev.id}
-                        onClick={() => selectEvent(ev)}
-                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-left transition-colors cursor-pointer border ${
-                          isSel
-                            ? 'bg-[#00f0ff]/12 border-[#00f0ff]/55 text-white'
-                            : 'bg-[#0d121d] border-slate-800/80 text-slate-300 hover:bg-[#131b2b] hover:text-white'
-                        }`}
+                        key={d.name}
+                        onClick={() => onTeleport(d.x, d.z, d.name)}
+                        className="text-left px-2.5 py-2 rounded-lg bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-[#00f0ff]/55 transition-colors cursor-pointer"
                       >
-                        <div className="min-w-0">
-                          <div className="font-display italic font-bold text-sm uppercase truncate">
-                            {ev.name}
-                          </div>
-                          <div className="text-[10px] font-mono-num text-slate-400 capitalize truncate">
-                            {ev.type} · {ev.district}
-                            {won ? ' · Cleared' : ''}
-                          </div>
-                        </div>
-                        <span className="text-[11px] font-mono-num text-[#00f0ff] shrink-0">
-                          ${ev.cashReward.toLocaleString()}
-                        </span>
+                        <div className="text-xs font-bold text-white truncate">{d.name}</div>
+                        <div className="text-[10px] text-slate-400 truncate mt-0.5">{d.sub}</div>
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
+                    ))}
+                  </div>
+                </section>
+              )}
 
-              {/* Quick District Fast-Travel */}
-              <div>
-                <div className="text-xs font-mono-num text-slate-400 mb-2">
-                  Fast Travel · Districts &amp; Tunnels
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {districts.map((d) => (
-                    <button
-                      key={d.name}
-                      onClick={() => onTeleport(d.x, d.z, d.name)}
-                      className="px-2.5 py-2 rounded-lg bg-[#0d121d] hover:bg-[#141d2e] border border-slate-800/80 hover:border-[#00f0ff]/50 text-left transition-colors cursor-pointer"
-                    >
-                      <div className="font-display italic font-bold text-xs uppercase text-white leading-tight truncate">
-                        {d.name}
-                      </div>
-                      <div className="text-[10px] font-mono-num text-slate-400 mt-0.5 truncate">
-                        {d.sub}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Vector Map Key */}
-              <div className="pt-3 border-t border-slate-800 space-y-1.5 text-[11px] text-slate-400 font-mono-num">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-5 h-1 rounded-full bg-[#00f0ff] shadow-[0_0_6px_#00f0ff] inline-block shrink-0" />
-                  <span>Racing Line &amp; Active GPS Path</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="w-5 h-1 rounded-full bg-[#ff007f] shadow-[0_0_6px_#ff007f] inline-block shrink-0" />
-                  <span>Braking Zones, Hairpins &amp; Sharp Corners</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="w-2.5 h-2.5 rotate-45 border border-[#00f0ff] bg-[#080b11] inline-block shrink-0 ml-1" />
-                  <span>Checkpoints &amp; Start / Finish Gates</span>
-                </div>
-              </div>
+              {/* COMPACT MAP LEGEND */}
+              <section className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[10px] font-mono-num text-slate-400">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3 h-0.5 bg-[#00f0ff] inline-block" />
+                  Route
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3 h-0.5 bg-[#ff007f] inline-block" />
+                  Braking Zone
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rotate-45 border border-[#00f0ff] inline-block" />
+                  Checkpoint
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#00f0ff] inline-block" />
+                  Player Car
+                </span>
+              </section>
             </div>
           </aside>
         </div>
