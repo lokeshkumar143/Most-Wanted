@@ -1,4 +1,4 @@
-import { buildRouteFromNodeIds, NODE_BY_ID } from './rockportGraph';
+import { buildRouteFromNodeIds, buildSmoothRoutePath, NODE_BY_ID } from './rockportGraph';
 import type {
   BlacklistRival,
   CarSpec,
@@ -14,8 +14,11 @@ import type {
 function makeRoute(
   nodeIds: string[],
   opts?: { isLoop?: boolean; speedCameraNodes?: string[]; tollBonusSec?: number; sampleStep?: number },
-): Waypoint[] {
-  return buildRouteFromNodeIds(nodeIds, opts);
+): { waypoints: Waypoint[]; routePoints: Array<{ x: number; z: number }> } {
+  return {
+    waypoints: buildRouteFromNodeIds(nodeIds, opts),
+    routePoints: buildSmoothRoutePath(nodeIds, !!opts?.isLoop),
+  };
 }
 
 export const DEFAULT_UPGRADES: CarUpgrades = {
@@ -1129,7 +1132,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     opponentsCount: 1,
     aiDifficulty: 0.72,
     isPrologueRazor: true,
-    waypoints: makeRoute([
+    ...makeRoute([
       'rw_safehouse',
       'rw_west_jct',
       'rw_nw_curve',
@@ -1152,7 +1155,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     bountyReward: 2500,
     opponentsCount: 3,
     aiDifficulty: 0.65,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['rw_safehouse', 'rw_college_n', 'rw_college_s', 'rw_central'],
       { isLoop: true },
     ),
@@ -1168,7 +1171,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     bountyReward: 3000,
     opponentsCount: 3,
     aiDifficulty: 0.68,
-    waypoints: makeRoute([
+    ...makeRoute([
       'rw_west_jct',
       'rw_nw_curve',
       'rw_north_ring',
@@ -1190,7 +1193,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     opponentsCount: 0,
     aiDifficulty: 0.68,
     startTimeLimit: 85,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['rw_safehouse', 'rw_west_jct', 'rw_nw_curve', 'rw_north_ring', 'rw_ne_loop', 'rw_east_hwy', 'rw_bridge_jct'],
       { tollBonusSec: 36 },
     ),
@@ -1206,7 +1209,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     bountyReward: 5000,
     opponentsCount: 3,
     aiDifficulty: 0.72,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['rw_west_jct', 'rw_south_west', 'rw_south_gate', 'rw_central', 'rw_safehouse'],
       { isLoop: true },
     ),
@@ -1224,7 +1227,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     bountyReward: 5500,
     opponentsCount: 3,
     aiDifficulty: 0.74,
-    waypoints: makeRoute([
+    ...makeRoute([
       'gp_cove_e',
       'gp_pier',
       'pc_coast_e',
@@ -1244,7 +1247,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     bountyReward: 7000,
     opponentsCount: 3,
     aiDifficulty: 0.76,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['gp_west_jct', 'gp_north_pass', 'gp_cove_e', 'gp_pier', 'pc_coast_e', 'pc_docks_mid', 'pc_south_bay'],
       { speedCameraNodes: ['gp_north_pass', 'gp_pier', 'pc_coast_e', 'pc_south_bay'] },
     ),
@@ -1260,7 +1263,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     bountyReward: 9000,
     opponentsCount: 3,
     aiDifficulty: 0.8,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['pc_north_jct', 'pc_coast_e', 'pc_beach_e', 'pc_south_e', 'pc_south_bay', 'pc_harbor_w'],
       { isLoop: true },
     ),
@@ -1277,7 +1280,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     opponentsCount: 0,
     aiDifficulty: 0.82,
     startTimeLimit: 82,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['gp_west_jct', 'gp_north_pass', 'gp_cove_e', 'gp_pier', 'pc_coast_e', 'pc_beach_e', 'pc_south_bay'],
       { tollBonusSec: 34 },
     ),
@@ -1293,7 +1296,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     bountyReward: 13000,
     opponentsCount: 3,
     aiDifficulty: 0.84,
-    waypoints: makeRoute([
+    ...makeRoute([
       'pc_south_bay',
       'pc_harbor_w',
       'pc_dt_bridge',
@@ -1316,7 +1319,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     bountyReward: 16000,
     opponentsCount: 3,
     aiDifficulty: 0.86,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['dt_north_entry', 'dt_nw_loop', 'dt_west_hwy', 'dt_sw_ramp', 'dt_south_stadium', 'dt_se_corner', 'dt_east_hwy'],
       { isLoop: true },
     ),
@@ -1332,7 +1335,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     bountyReward: 18000,
     opponentsCount: 3,
     aiDifficulty: 0.88,
-    waypoints: makeRoute([
+    ...makeRoute([
       'dt_sw_ramp',
       'dt_south_stadium',
       'dt_se_corner',
@@ -1352,7 +1355,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     bountyReward: 22000,
     opponentsCount: 3,
     aiDifficulty: 0.91,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['dt_center', 'dt_east_hwy', 'pc_dt_bridge', 'rw_bridge_jct', 'rw_east_hwy', 'rw_ne_loop', 'rw_north_ring'],
       { speedCameraNodes: ['dt_east_hwy', 'rw_bridge_jct', 'rw_east_hwy', 'rw_north_ring'] },
     ),
@@ -1368,7 +1371,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     bountyReward: 26000,
     opponentsCount: 3,
     aiDifficulty: 0.93,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['dt_center', 'dt_west_hwy', 'dt_sw_ramp', 'dt_south_stadium', 'dt_se_corner', 'dt_east_hwy'],
       { isLoop: true },
     ),
@@ -1384,7 +1387,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     bountyReward: 32000,
     opponentsCount: 3,
     aiDifficulty: 0.96,
-    waypoints: makeRoute([
+    ...makeRoute([
       'rw_north_ring',
       'rw_ne_loop',
       'rw_east_hwy',
@@ -1411,7 +1414,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     opponentsCount: 0,
     aiDifficulty: 0.98,
     startTimeLimit: 78,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['dt_nw_loop', 'dt_west_hwy', 'dt_south_stadium', 'dt_se_corner', 'dt_east_hwy', 'pc_dt_bridge', 'pc_north_jct', 'gp_central', 'rw_east_hwy'],
       { tollBonusSec: 32 },
     ),
@@ -1431,7 +1434,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.68,
     isBossEvent: true,
     bossRank: 15,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['rw_safehouse', 'rw_west_jct', 'rw_nw_curve', 'rw_college_n', 'rw_college_s', 'rw_central'],
       { isLoop: true },
     ),
@@ -1449,7 +1452,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.71,
     isBossEvent: true,
     bossRank: 14,
-    waypoints: makeRoute([
+    ...makeRoute([
       'rw_south_west',
       'rw_south_gate',
       'rw_bridge_jct',
@@ -1472,7 +1475,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.74,
     isBossEvent: true,
     bossRank: 13,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['rw_north_ring', 'rw_ne_loop', 'rw_east_hwy', 'rw_central', 'rw_safehouse', 'rw_west_jct', 'rw_nw_curve'],
       { isLoop: true },
     ),
@@ -1490,7 +1493,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.76,
     isBossEvent: true,
     bossRank: 12,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['pc_north_jct', 'pc_coast_e', 'pc_docks_mid', 'pc_south_e', 'pc_south_bay', 'pc_harbor_w'],
       { isLoop: true },
     ),
@@ -1508,7 +1511,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.78,
     isBossEvent: true,
     bossRank: 11,
-    waypoints: makeRoute([
+    ...makeRoute([
       'gp_north_pass',
       'gp_cove_e',
       'gp_pier',
@@ -1530,7 +1533,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.81,
     isBossEvent: true,
     bossRank: 10,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['gp_west_jct', 'gp_north_pass', 'gp_cove_e', 'gp_pier', 'pc_coast_e', 'pc_beach_e', 'pc_south_bay'],
       { speedCameraNodes: ['gp_cove_e', 'gp_pier', 'pc_beach_e', 'pc_south_bay'] },
     ),
@@ -1548,7 +1551,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.84,
     isBossEvent: true,
     bossRank: 9,
-    waypoints: makeRoute([
+    ...makeRoute([
       'pc_south_bay',
       'pc_south_e',
       'pc_beach_e',
@@ -1572,7 +1575,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.86,
     isBossEvent: true,
     bossRank: 8,
-    waypoints: makeRoute([
+    ...makeRoute([
       'rw_nw_curve',
       'rw_north_ring',
       'rw_ne_loop',
@@ -1594,7 +1597,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.88,
     isBossEvent: true,
     bossRank: 7,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['dt_north_entry', 'dt_nw_loop', 'dt_west_hwy', 'dt_center', 'dt_south_stadium', 'dt_se_corner', 'dt_east_hwy'],
       { isLoop: true },
     ),
@@ -1612,7 +1615,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.91,
     isBossEvent: true,
     bossRank: 6,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['dt_nw_loop', 'dt_west_hwy', 'dt_sw_ramp', 'dt_south_stadium', 'dt_se_corner', 'dt_east_hwy', 'pc_dt_bridge'],
       { speedCameraNodes: ['dt_west_hwy', 'dt_south_stadium', 'dt_east_hwy', 'pc_dt_bridge'] },
     ),
@@ -1630,7 +1633,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.93,
     isBossEvent: true,
     bossRank: 5,
-    waypoints: makeRoute([
+    ...makeRoute([
       'dt_south_stadium',
       'dt_se_corner',
       'dt_east_hwy',
@@ -1654,7 +1657,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.95,
     isBossEvent: true,
     bossRank: 4,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['dt_north_entry', 'dt_east_hwy', 'dt_se_corner', 'dt_south_stadium', 'dt_sw_ramp', 'dt_west_hwy', 'dt_nw_loop'],
       { isLoop: true },
     ),
@@ -1672,7 +1675,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 0.97,
     isBossEvent: true,
     bossRank: 3,
-    waypoints: makeRoute(
+    ...makeRoute(
       ['rw_bridge_jct', 'dt_north_entry', 'dt_nw_loop', 'dt_south_stadium', 'dt_se_corner', 'dt_east_hwy', 'pc_dt_bridge'],
       { isLoop: true },
     ),
@@ -1690,7 +1693,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 1.0,
     isBossEvent: true,
     bossRank: 2,
-    waypoints: makeRoute([
+    ...makeRoute([
       'dt_center',
       'dt_north_entry',
       'rw_bridge_jct',
@@ -1715,7 +1718,7 @@ export const RACE_EVENTS: RaceEvent[] = [
     aiDifficulty: 1.03,
     isBossEvent: true,
     bossRank: 1,
-    waypoints: makeRoute(
+    ...makeRoute(
       [
         'rw_bridge_jct',
         'gp_west_jct',

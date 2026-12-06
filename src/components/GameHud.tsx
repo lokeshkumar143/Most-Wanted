@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import {
   Flag,
   Map as MapIcon,
@@ -10,7 +10,13 @@ import {
 } from 'lucide-react';
 import { getCustomRockportMapUrl } from '../game/mapRenderer';
 import { WORLD_SIZE, worldToUv } from '../game/rockportGraph';
+import {
+  analyzeRouteGeometry,
+  findUpcomingTurn,
+  projectDistAlongRoute,
+} from '../game/routeAnalysis';
 import type { CareerState, HudSnapshot } from '../game/types';
+import { TurnDirectionIcon } from './TurnDirectionIcon';
 
 interface GameHudProps {
   hud: HudSnapshot;
@@ -73,15 +79,28 @@ export function GameHud({
   const totalRpmBars = 24;
   const litRpmBars = Math.round(rpmRatio * totalRpmBars);
 
-  // --- WIDE-VIEW RECTANGULAR GPS NAVIGATOR MATH (10 x 10 km Open World) ---
-  const mapW = 212;
-  const mapH = 148;
+  // --- FORWARD-FACING 3D RACING GPS NAVIGATOR MATH (Smooth Damped Camera + Speed Zoom) ---
+  const smoothHeadingRef = useRef<number | null>(null);
+  if (smoothHeadingRef.current === null) {
+    smoothHeadingRef.current = hud.playerHeading;
+  } else {
+    const diff = Math.atan2(
+      Math.sin(hud.playerHeading - smoothHeadingRef.current),
+      Math.cos(hud.playerHeading - smoothHeadingRef.current),
+    );
+    smoothHeadingRef.current += diff * 0.22;
+  }
+  const navHeading = smoothHeadingRef.current;
+
+  const mapW = 228;
+  const mapH = 156;
   const mapCx = mapW / 2;
-  const mapCy = mapH * 0.58; // Slight forward look-ahead bias like modern Forza/GPS nav!
-  const mapImageSize = 2400;
+  const mapCy = mapH * 0.69; // Lower-third anchor for generous forward-facing road look-ahead
+  // Speed-adaptive zoom: closer detail in city corners, wider forward horizon at high speed
+  const mapImageSize = Math.round(2650 - Math.min(540, hud.speedKmh * 2.1));
   const pixelsPerMeter = mapImageSize / WORLD_SIZE;
-  const cosH = Math.cos(hud.playerHeading);
-  const sinH = Math.sin(hud.playerHeading);
+  const cosH = Math.cos(navHeading);
+  const sinH = Math.sin(navHeading);
 
   const projectToMinimap = (wx: number, wz: number, clampToBox = true) => {
     const dx = wx - hud.playerX;
@@ -91,8 +110,8 @@ export function GameHud({
     let mx = rx * pixelsPerMeter;
     let my = rz * pixelsPerMeter;
     if (clampToBox) {
-      mx = Math.max(-mapCx + 10, Math.min(mapW - mapCx - 10, mx));
-      my = Math.max(-mapCy + 10, Math.min(mapH - mapCy - 10, my));
+      mx = Math.max(-mapCx + 12, Math.min(mapW - mapCx - 12, mx));
+      my = Math.max(-mapCy + 12, Math.min(mapH - mapCy - 12, my));
     }
     return { x: mapCx + mx, y: mapCy + my };
   };
@@ -100,17 +119,39 @@ export function GameHud({
   const { u: playerMapU, v: playerMapV } = worldToUv(hud.playerX, hud.playerZ);
   const mapOffsetX = mapCx - playerMapU * mapImageSize;
   const mapOffsetY = mapCy - playerMapV * mapImageSize;
-  const mapRotateDeg = (hud.playerHeading * 180) / Math.PI - 180;
+  const mapRotateDeg = (navHeading * 180) / Math.PI - 180;
+
+  const routeAnalysis = useMemo(() => {
+    if (!hud.activeRoutePoints || hud.activeRoutePoints.length < 2) return null;
+    return analyzeRouteGeometry(hud.activeRoutePoints, {
+      isLoop: hud.race ? hud.race.type === 'circuit' || hud.race.type === 'knockout' : false,
+    });
+  }, [hud.activeRoutePoints, hud.race?.eventId, hud.race?.type]);
+
+  const upcomingTurn = useMemo(() => {
+    if (!routeAnalysis || !hud.activeRoutePoints || hud.activeRoutePoints.length < 2) return null;
+    const distAlong = projectDistAlongRoute(hud.activeRoutePoints, hud.playerX, hud.playerZ);
+    return findUpcomingTurn(hud.activeRoutePoints, routeAnalysis, distAlong);
+  }, [routeAnalysis, hud.activeRoutePoints, hud.playerX, hud.playerZ]);
+
+  const toMinimapPolyline = (pts: Array<{ x: number; z: number }>) =>
+    pts
+      .map((pt) => {
+        const p = projectToMinimap(pt.x, pt.z, false);
+        return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+      })
+      .join(' ');
 
   const routePolylinePoints =
     hud.activeRoutePoints && hud.activeRoutePoints.length >= 2
-      ? hud.activeRoutePoints
-          .map((pt) => {
-            const p = projectToMinimap(pt.x, pt.z, false);
-            return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
-          })
-          .join(' ')
+      ? toMinimapPolyline(hud.activeRoutePoints)
       : '';
+
+  // Slight slip angle of player marker relative to damped camera heading (feels alive in corners!)
+  const playerCarRelDeg =
+    (Math.atan2(Math.sin(navHeading - hud.playerHeading), Math.cos(navHeading - hud.playerHeading)) *
+      180) /
+    Math.PI;
 
   const radarSegments = 16;
   const litRadar = Math.round(hud.radarProximity * (radarSegments / 2));
@@ -457,160 +498,332 @@ export function GameHud({
               <span className="text-[#f8fafc] font-semibold">{hud.districtName}</span>
             </div>
             <div className="font-display italic font-bold text-lg tracking-wide text-white leading-tight mt-0.5">
-              {hud.areaName}
+              {hud.streetName || hud.areaName}
             </div>
+            {hud.streetName && hud.areaName && hud.streetName !== hud.areaName && (
+              <div className="text-[10px] font-mono-num text-[#94a3b8] leading-tight mt-0.5">
+                {hud.areaName}
+              </div>
+            )}
           </div>
         </div>
       </div>
 
       {/* BOTTOM ROW: Wide Rectangular GPS Navigator (Left) | Contextual Prompt (Center) | Digital Supercar Cockpit (Right) */}
       <div className="flex items-end justify-between gap-4">
-        {/* BOTTOM-LEFT: NEXT-GEN WIDE RECTANGULAR GPS NAVIGATOR + HEAT METER */}
-        <div className="flex flex-col gap-2 pointer-events-auto">
+        {/* BOTTOM-LEFT: FORWARD-FACING 3D RACING GPS NAVIGATOR + TURN INDICATOR + HEAT METER */}
+        <div className="flex flex-col gap-1.5 pointer-events-auto">
+          {/* Live Directional Turn Indicator Strip (when Race or GPS Route is Active) */}
+          {upcomingTurn && (
+            <div
+              className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border transition-colors ${
+                upcomingTurn.isBrakingZone
+                  ? 'bg-[#1a0814]/94 border-[#ff007f]/75'
+                  : 'bg-[#080d16]/92 border-[#00f0ff]/45'
+              }`}
+              style={{ width: mapW }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <TurnDirectionIcon guidance={upcomingTurn} size={20} />
+                <div className="min-w-0">
+                  <div className="font-display italic font-bold text-xs uppercase text-white truncate leading-tight">
+                    {upcomingTurn.label}
+                  </div>
+                  {upcomingTurn.isBrakingZone && (
+                    <div className="text-[9px] font-mono-num font-bold text-[#ff4fa3] leading-none mt-0.5">
+                      BRAKE ZONE
+                    </div>
+                  )}
+                </div>
+              </div>
+              <span
+                className={`font-mono-num text-xs font-bold shrink-0 ${
+                  upcomingTurn.isBrakingZone ? 'text-[#ff4fa3]' : 'text-[#00f0ff]'
+                }`}
+              >
+                {upcomingTurn.distanceM >= 1000
+                  ? `${(upcomingTurn.distanceM / 1000).toFixed(1)}km`
+                  : `${upcomingTurn.distanceM}m`}
+              </span>
+            </div>
+          )}
+
           <button
             onClick={onOpenMap}
-            title="Open 10 × 10 km Rockport World Map (Tab)"
-            className="relative rounded-xl overflow-hidden bg-[#0a0d14] border border-white/18 hover:border-[#ff2e4c]/70 transition-colors cursor-pointer shadow-2xl"
+            title="Open Rockport 3D Navigation & Route Map (Tab)"
+            className="relative rounded-xl overflow-hidden bg-[#06090f] border border-slate-700/85 hover:border-[#00f0ff]/75 transition-colors cursor-pointer shadow-2xl"
             style={{ width: mapW, height: mapH }}
           >
-            {/* Rotating Real 10x10 km Rockport Map */}
+            {/* Forward-Facing 3D Tilted GPS Camera Plane (Map + Vector Routes + Moving Vehicles) */}
             <div
               className="absolute inset-0 pointer-events-none"
               style={{
-                transform: `rotate(${mapRotateDeg}deg)`,
-                transformOrigin: `${mapCx}px ${mapCy}px`,
+                transform: 'perspective(360px) rotateX(36deg) scale(1.18)',
+                transformOrigin: '50% 72%',
               }}
             >
-              <img
-                src={customMapUrl}
-                alt=""
+              {/* Smoothly Damped Rotating 10x10 km Asphalt Vector Map */}
+              <div
+                className="absolute inset-0 pointer-events-none"
                 style={{
-                  position: 'absolute',
-                  width: mapImageSize,
-                  height: mapImageSize,
-                  maxWidth: 'none',
-                  left: mapOffsetX,
-                  top: mapOffsetY,
-                  filter: 'contrast(1.08) saturate(0.95)',
+                  transform: `rotate(${mapRotateDeg}deg)`,
+                  transformOrigin: `${mapCx}px ${mapCy}px`,
                 }}
-              />
+              >
+                <img
+                  src={customMapUrl}
+                  alt=""
+                  style={{
+                    position: 'absolute',
+                    width: mapImageSize,
+                    height: mapImageSize,
+                    maxWidth: 'none',
+                    left: mapOffsetX,
+                    top: mapOffsetY,
+                    filter: 'contrast(1.08)',
+                  }}
+                />
+              </div>
+
+              {/* High-Precision NFS Glowing Vector GPS Overlay (Flat on 3D Tilted Road Plane) */}
+              <svg width={mapW} height={mapH} viewBox={`0 0 ${mapW} ${mapH}`} className="absolute inset-0 pointer-events-none">
+                <defs>
+                  <linearGradient id="hud-car-beam" x1="0" y1="1" x2="0" y2="0">
+                    <stop offset="0%" stopColor="#00f0ff" stopOpacity="0.45" />
+                    <stop offset="100%" stopColor="#00f0ff" stopOpacity="0" />
+                  </linearGradient>
+                </defs>
+
+                {routePolylinePoints && (
+                  <>
+                    {/* Neon Cyan Outer Glow & Core Racing/GPS Line */}
+                    <polyline
+                      points={routePolylinePoints}
+                      fill="none"
+                      stroke={
+                        hud.race?.isFinalEscape
+                          ? 'rgba(255, 0, 127, 0.44)'
+                          : 'rgba(0, 240, 255, 0.38)'
+                      }
+                      strokeWidth="8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <polyline
+                      points={routePolylinePoints}
+                      fill="none"
+                      stroke={hud.race?.isFinalEscape ? '#ff007f' : '#00f0ff'}
+                      strokeWidth="3.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <polyline
+                      points={routePolylinePoints}
+                      fill="none"
+                      stroke="#e0faff"
+                      strokeWidth="1.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity="0.9"
+                    />
+
+                    {/* Live Neon Magenta Braking Zones & Sharp Corner Highlights */}
+                    {routeAnalysis?.corners.map((corner, idx) => (
+                      <g key={`mm_c_${idx}`}>
+                        {corner.brakingSegment.length >= 2 && (
+                          <polyline
+                            points={toMinimapPolyline(corner.brakingSegment)}
+                            fill="none"
+                            stroke="#ff007f"
+                            strokeWidth="4"
+                            strokeDasharray="4 2.5"
+                            strokeLinecap="butt"
+                          />
+                        )}
+                        {corner.apexSegment.length >= 2 && (
+                          <polyline
+                            points={toMinimapPolyline(corner.apexSegment)}
+                            fill="none"
+                            stroke={corner.kind === 'chicane' ? '#e879f9' : '#ff007f'}
+                            strokeWidth="4"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        )}
+                      </g>
+                    ))}
+
+                    {/* Directional Flow Arrows rotated into Minimap Car-Up Frame */}
+                    {routeAnalysis?.arrows.map((arr, idx) => {
+                      const p = projectToMinimap(arr.x, arr.z, false);
+                      if (p.x < -14 || p.x > mapW + 14 || p.y < -14 || p.y > mapH + 14) return null;
+                      const p2 = projectToMinimap(
+                        arr.x + Math.cos(arr.angleRad) * 20,
+                        arr.z + Math.sin(arr.angleRad) * 20,
+                        false,
+                      );
+                      const deg = (Math.atan2(p2.y - p.y, p2.x - p.x) * 180) / Math.PI;
+                      return (
+                        <polygon
+                          key={`mm_arr_${idx}`}
+                          points="4.4,0 -2.6,-3.1 -0.8,0 -2.6,3.1"
+                          fill="#ffffff"
+                          stroke={arr.isCornerExit ? '#ff007f' : '#00f0ff'}
+                          strokeWidth="0.95"
+                          transform={`translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)}) rotate(${deg.toFixed(1)})`}
+                        />
+                      );
+                    })}
+
+                    {/* Checkered Start/Finish Bar on Minimap */}
+                    {routeAnalysis?.startGate && (() => {
+                      const g = routeAnalysis.startGate;
+                      const p = projectToMinimap(g.x, g.z, false);
+                      if (p.x < -16 || p.x > mapW + 16 || p.y < -16 || p.y > mapH + 16) return null;
+                      const p2 = projectToMinimap(g.x + g.dirX * 20, g.z + g.dirZ * 20, false);
+                      const perpDeg = (Math.atan2(p2.y - p.y, p2.x - p.x) * 180) / Math.PI + 90;
+                      return (
+                        <line
+                          x1="-7"
+                          y1="0"
+                          x2="7"
+                          y2="0"
+                          stroke="#ffffff"
+                          strokeWidth="3.2"
+                          strokeDasharray="2.2 2.2"
+                          transform={`translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)}) rotate(${perpDeg.toFixed(1)})`}
+                        />
+                      );
+                    })()}
+                  </>
+                )}
+
+                {/* Moving Directional Vehicles & Tactical World Markers */}
+                {hud.minimap.map((m, idx) => {
+                  const pt = projectToMinimap(m.x, m.z);
+                  const relDeg = ((navHeading - m.heading) * 180) / Math.PI;
+                  if (m.kind === 'cop' || m.kind === 'rhino') {
+                    return (
+                      <polygon
+                        key={`mm_${idx}`}
+                        points={m.kind === 'rhino' ? '0,-6.5 -4.8,5 0,2.6 4.8,5' : '0,-5.5 -4,4.2 0,2.2 4,4.2'}
+                        fill="#ff007f"
+                        stroke="#00f0ff"
+                        strokeWidth="1.2"
+                        transform={`translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) rotate(${relDeg.toFixed(1)})`}
+                      />
+                    );
+                  }
+                  if (m.kind === 'racer') {
+                    return (
+                      <polygon
+                        key={`mm_${idx}`}
+                        points="0,-5.8 -4.2,4.4 0,2.2 4.2,4.4"
+                        fill="#c8ff00"
+                        stroke="#06090f"
+                        strokeWidth="1.1"
+                        transform={`translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) rotate(${relDeg.toFixed(1)})`}
+                      />
+                    );
+                  }
+                  if (m.kind === 'checkpoint' || m.kind === 'bridge') {
+                    return (
+                      <rect
+                        key={`mm_${idx}`}
+                        x={pt.x - 4.5}
+                        y={pt.y - 4.5}
+                        width="9"
+                        height="9"
+                        transform={`rotate(45 ${pt.x} ${pt.y})`}
+                        fill="#06090f"
+                        stroke={m.kind === 'bridge' ? '#ff007f' : '#00f0ff'}
+                        strokeWidth="2"
+                      />
+                    );
+                  }
+                  if (m.kind === 'gps') {
+                    return (
+                      <g key={`mm_${idx}`} transform={`translate(${pt.x}, ${pt.y})`}>
+                        <circle r="6" fill="rgba(0,240,255,0.22)" stroke="#00f0ff" strokeWidth="1.8" />
+                        <circle r="2.2" fill="#ffffff" />
+                      </g>
+                    );
+                  }
+                  if (m.kind === 'accident') {
+                    return (
+                      <g key={`mm_${idx}`} transform={`translate(${pt.x}, ${pt.y})`}>
+                        <polygon points="0,-5.5 5.5,4.5 -5.5,4.5" fill="#facc15" stroke="#ff007f" strokeWidth="1.4" />
+                        <rect x="-0.7" y="-2.5" width="1.4" height="3.8" fill="#07090e" />
+                        <rect x="-0.7" y="2" width="1.4" height="1.4" fill="#07090e" />
+                      </g>
+                    );
+                  }
+                  if (m.kind === 'hide') {
+                    return <circle key={`mm_${idx}`} cx={pt.x} cy={pt.y} r="4.2" fill="#00f0ff" />;
+                  }
+                  if (m.kind === 'breaker') {
+                    return (
+                      <rect
+                        key={`mm_${idx}`}
+                        x={pt.x - 4}
+                        y={pt.y - 4}
+                        width="8"
+                        height="8"
+                        transform={`rotate(45 ${pt.x} ${pt.y})`}
+                        fill="#facc15"
+                        stroke="#07090e"
+                        strokeWidth="1"
+                      />
+                    );
+                  }
+                  if (m.kind === 'safehouse') {
+                    return (
+                      <circle key={`mm_${idx}`} cx={pt.x} cy={pt.y} r="4.5" fill="#00f0ff" stroke="#07090e" strokeWidth="1.3" />
+                    );
+                  }
+                  return (
+                    <circle key={`mm_${idx}`} cx={pt.x} cy={pt.y} r="3.6" fill="#c8ff00" stroke="#07090e" strokeWidth="1.2" />
+                  );
+                })}
+
+                {/* Forward-Facing Player Vehicle Marker with Neon Headlight Cone */}
+                <g transform={`translate(${mapCx}, ${mapCy}) rotate(${playerCarRelDeg.toFixed(1)})`}>
+                  <polygon points="-4,-5 4,-5 12,-28 -12,-28" fill="url(#hud-car-beam)" />
+                  <circle r="8.5" fill="rgba(0, 240, 255, 0.14)" stroke="#00f0ff" strokeWidth="1" />
+                  <polygon
+                    points="0,-9 -6,6.5 0,3.2 6,6.5"
+                    fill="#ffffff"
+                    stroke="#00f0ff"
+                    strokeWidth="1.7"
+                    strokeLinejoin="round"
+                  />
+                </g>
+              </svg>
             </div>
 
-            {/* Precision SVG Overlay */}
-            <svg width={mapW} height={mapH} viewBox={`0 0 ${mapW} ${mapH}`} className="absolute inset-0 pointer-events-none">
-              {routePolylinePoints && (
-                <>
-                  <polyline
-                    points={routePolylinePoints}
-                    fill="none"
-                    stroke="rgba(255, 46, 76, 0.38)"
-                    strokeWidth="7"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <polyline
-                    points={routePolylinePoints}
-                    fill="none"
-                    stroke="#ff2e4c"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </>
-              )}
+            {/* Subtle 3D Horizon Depth Fade at Top Edge */}
+            <div
+              className="absolute inset-x-0 top-0 h-11 pointer-events-none"
+              style={{
+                background:
+                  'linear-gradient(to bottom, #06090f 0%, rgba(6, 9, 15, 0.65) 55%, transparent 100%)',
+              }}
+            />
 
-              {hud.minimap.map((m, idx) => {
-                const pt = projectToMinimap(m.x, m.z);
-                if (m.kind === 'cop' || m.kind === 'rhino') {
-                  return (
-                    <circle
-                      key={`mm_${idx}`}
-                      cx={pt.x}
-                      cy={pt.y}
-                      r={m.kind === 'rhino' ? 4.5 : 3.6}
-                      fill="#ff2e4c"
-                      stroke="#38bdf8"
-                      strokeWidth="1.5"
-                    />
-                  );
-                }
-                if (m.kind === 'racer') {
-                  return (
-                    <circle
-                      key={`mm_${idx}`}
-                      cx={pt.x}
-                      cy={pt.y}
-                      r="3.8"
-                      fill="#c8ff00"
-                      stroke="#07090e"
-                      strokeWidth="1.2"
-                    />
-                  );
-                }
-                if (m.kind === 'checkpoint' || m.kind === 'bridge') {
-                  return (
-                    <rect
-                      key={`mm_${idx}`}
-                      x={pt.x - 4.5}
-                      y={pt.y - 4.5}
-                      width="9"
-                      height="9"
-                      rx="2"
-                      fill="none"
-                      stroke={m.kind === 'bridge' ? '#ff2e4c' : '#c8ff00'}
-                      strokeWidth="2.2"
-                    />
-                  );
-                }
-                if (m.kind === 'accident') {
-                  return (
-                    <g key={`mm_${idx}`} transform={`translate(${pt.x}, ${pt.y})`}>
-                      <polygon points="0,-5.5 5.5,4.5 -5.5,4.5" fill="#facc15" stroke="#ff2e4c" strokeWidth="1.4" />
-                      <rect x="-0.7" y="-2.5" width="1.4" height="3.8" fill="#07090e" />
-                      <rect x="-0.7" y="2" width="1.4" height="1.4" fill="#07090e" />
-                    </g>
-                  );
-                }
-                if (m.kind === 'hide') {
-                  return <circle key={`mm_${idx}`} cx={pt.x} cy={pt.y} r="4.2" fill="#38bdf8" />;
-                }
-                if (m.kind === 'breaker') {
-                  return (
-                    <rect
-                      key={`mm_${idx}`}
-                      x={pt.x - 4}
-                      y={pt.y - 4}
-                      width="8"
-                      height="8"
-                      transform={`rotate(45 ${pt.x} ${pt.y})`}
-                      fill="#facc15"
-                      stroke="#07090e"
-                      strokeWidth="1"
-                    />
-                  );
-                }
-                if (m.kind === 'safehouse') {
-                  return (
-                    <circle key={`mm_${idx}`} cx={pt.x} cy={pt.y} r="4.5" fill="#38bdf8" stroke="#07090e" strokeWidth="1.3" />
-                  );
-                }
-                return (
-                  <circle key={`mm_${idx}`} cx={pt.x} cy={pt.y} r="3.8" fill="#c8ff00" stroke="#07090e" strokeWidth="1.2" />
-                );
-              })}
-
-              {/* Center Crisp White/Crimson Player Chevron */}
-              <polygon
-                points={`${mapCx},${mapCy - 8} ${mapCx - 5.5},${mapCy + 6} ${mapCx},${mapCy + 3} ${mapCx + 5.5},${mapCy + 6}`}
-                fill="#ffffff"
-                stroke="#ff2e4c"
-                strokeWidth="1.6"
-              />
-            </svg>
+            {/* Active GPS Distance Tag */}
+            {hud.gpsTarget && !hud.race && (
+              <div className="absolute bottom-1.5 left-2 max-w-[132px] truncate text-[10px] font-mono-num text-[#67f6ff] bg-[#06090f]/88 border border-[#00f0ff]/40 px-1.5 py-0.5 rounded">
+                GPS ·{' '}
+                {(() => {
+                  const d = Math.hypot(hud.playerX - hud.gpsTarget.x, hud.playerZ - hud.gpsTarget.z);
+                  return d >= 1000 ? `${(d / 1000).toFixed(1)}KM` : `${Math.round(d)}M`;
+                })()}
+              </div>
+            )}
 
             {/* Discreet Corner Telemetry Tag */}
-            <div className="absolute bottom-1.5 right-2 text-[10px] font-mono-num text-white/75 bg-[#07090e]/80 px-1.5 py-0.5 rounded">
-              TAB · 10KM
+            <div className="absolute bottom-1.5 right-2 text-[10px] font-mono-num text-slate-300 bg-[#06090f]/85 px-1.5 py-0.5 rounded">
+              TAB · 3D GPS
             </div>
           </button>
 

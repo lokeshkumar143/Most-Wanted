@@ -683,6 +683,9 @@ export default function App() {
             engineRef.current?.setGpsTarget({ x, z, label });
             engineRef.current?.showBanner(`GPS SET: ${label.toUpperCase()}`, 'cyan', 2.2);
           }}
+          onClearGps={() => {
+            engineRef.current?.setGpsTarget(null);
+          }}
           onOpenSafehouseTab={(tab) => setOverlay({ kind: 'safehouse', tab })}
         />
       )}

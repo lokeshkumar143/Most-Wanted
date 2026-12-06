@@ -126,6 +126,7 @@ export interface RaceEvent {
   aiDifficulty: number; // 0.6..1.05
   startTimeLimit?: number; // for tollbooth
   waypoints: Waypoint[];
+  routePoints?: Array<{ x: number; z: number }>;
   isBossEvent?: boolean;
   bossRank?: number;
   isPrologueRazor?: boolean;
@@ -274,7 +275,8 @@ export interface MinimapEntity {
     | 'hide'
     | 'checkpoint'
     | 'bridge'
-    | 'accident';
+    | 'accident'
+    | 'gps';
   label?: string;
 }
 
@@ -295,6 +297,7 @@ export interface HudSnapshot {
   district: DistrictId;
   districtName: string;
   areaName: string;
+  streetName?: string;
   inTunnel: boolean;
   nearbySignal: 'red' | 'yellow' | 'green' | null;
   cameraMode: 'chase' | 'hood' | 'far';

@@ -10,6 +10,7 @@ import {
   getBiomeAt,
   getBiomeDisplayName,
   getEscapeBridgeProgress,
+  LANDMARK_BY_ID,
   NODE_BY_ID,
   projectOntoRoadNetwork,
   ROAD_HALF_WIDTH,
@@ -1073,7 +1074,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
   // LANDMARK A: ROSEWOOD UNIVERSITY CLOCKTOWER
   {
-    const pt = uvToWorld(0.32, 0.25);
+    const pt = LANDMARK_BY_ID.rosewood_clocktower;
     const tower = new THREE.Group();
     tower.position.set(pt.x, 0, pt.z);
     const brickMat = new THREE.MeshStandardMaterial({ color: 0x8f3a2b, roughness: 0.8 });
@@ -1101,7 +1102,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
   // LANDMARK B: ROSEWOOD BOWL STADIUM
   {
-    const pt = uvToWorld(0.47, 0.145);
+    const pt = LANDMARK_BY_ID.rosewood_stadium;
     const stad = new THREE.Group();
     stad.position.set(pt.x, 0, pt.z);
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xc2b8a8, roughness: 0.72 });
@@ -1133,7 +1134,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
   // LANDMARK C: GRAY POINT COASTAL LIGHTHOUSE WITH LIVE ROTATING BEAM
   {
-    const pt = uvToWorld(0.875, 0.165);
+    const pt = LANDMARK_BY_ID.graypoint_lighthouse;
     const lh = new THREE.Group();
     lh.position.set(pt.x, 0, pt.z);
     const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 });
@@ -1229,7 +1230,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
   // LANDMARK E: DOWNTOWN ROCKPORT ARENA DOME & 245m NEON FINANCIAL SPIRE!
   {
-    const aPt = uvToWorld(0.365, 0.855);
+    const aPt = LANDMARK_BY_ID.rockport_arena;
     if (projectOntoRoadNetwork(aPt.x, aPt.z, true).dist > ROAD_HALF_WIDTH + 24) {
       const arena = new THREE.Group();
       arena.position.set(aPt.x, 0, aPt.z);
@@ -1248,7 +1249,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       root.add(arena);
     }
 
-    const sPt = uvToWorld(0.35, 0.705);
+    const sPt = LANDMARK_BY_ID.downtown_spire;
     if (projectOntoRoadNetwork(sPt.x, sPt.z, true).dist > ROAD_HALF_WIDTH + 26) {
       const spire = new THREE.Group();
       spire.position.set(sPt.x, 0, sPt.z);

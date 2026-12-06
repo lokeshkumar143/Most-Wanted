@@ -26,14 +26,14 @@ import type {
 } from './types';
 import {
   ADJACENCY,
-  buildRouteFromNodeIds,
+  computeExactRoadRoute,
   EDGE_POLYLINES,
-  findShortestNodePath,
   getBiomeAt,
   getBiomeDisplayName,
   getEscapeBridgeProgress,
   getNearestRoadNode,
   getOutgoingHeadingFromNode,
+  getStreetNameForEdge,
   NODE_BY_ID,
   projectOntoRoadNetwork,
   ROAD_HALF_WIDTH,
@@ -261,7 +261,8 @@ export class MostWantedEngine {
   private headlightGlowMesh: THREE.Mesh;
   private gpsTarget: { x: number; z: number; label: string } | null = null;
   private cachedRoutePoints: Array<{ x: number; z: number }> = [];
-  private lastRouteNodeId = '';
+  private lastRouteX = Infinity;
+  private lastRouteZ = Infinity;
 
   // Police Pursuit state
   private pursuitStage: PursuitStage = 'none';
@@ -925,34 +926,41 @@ export class MostWantedEngine {
 
   public setGpsTarget(target: { x: number; z: number; label: string } | null) {
     this.gpsTarget = target;
-    this.lastRouteNodeId = '';
+    this.lastRouteX = Infinity;
+    this.lastRouteZ = Infinity;
     this.recomputeDynamicRoute();
   }
 
   private recomputeDynamicRoute() {
     if (this.currentRace) {
-      this.cachedRoutePoints = this.currentRace.waypoints.map((w) => ({ x: w.x, z: w.z }));
+      const pts = this.currentRace.routePoints ?? this.currentRace.waypoints;
+      this.cachedRoutePoints = pts.map((w) => ({ x: w.x, z: w.z }));
       return;
     }
     if (this.isFinalEscape) {
-      const nearest = getNearestRoadNode(this.px, this.pz, true);
-      const path = findShortestNodePath(nearest.id, 'old_bridge_end', true);
-      this.cachedRoutePoints = buildRouteFromNodeIds(path, { sampleStep: 2 }).map((w) => ({
-        x: w.x,
-        z: w.z,
-      }));
-      this.lastRouteNodeId = nearest.id;
+      const exact = computeExactRoadRoute(
+        this.px,
+        this.pz,
+        BROKEN_BRIDGE_POS.x,
+        BROKEN_BRIDGE_POS.z,
+        true,
+      );
+      this.cachedRoutePoints = exact.points;
+      this.lastRouteX = this.px;
+      this.lastRouteZ = this.pz;
       return;
     }
     if (this.gpsTarget) {
-      const startN = getNearestRoadNode(this.px, this.pz, false);
-      const goalN = getNearestRoadNode(this.gpsTarget.x, this.gpsTarget.z, false);
-      const path = findShortestNodePath(startN.id, goalN.id, false);
-      this.cachedRoutePoints = buildRouteFromNodeIds(path, { sampleStep: 2 }).map((w) => ({
-        x: w.x,
-        z: w.z,
-      }));
-      this.lastRouteNodeId = startN.id;
+      const exact = computeExactRoadRoute(
+        this.px,
+        this.pz,
+        this.gpsTarget.x,
+        this.gpsTarget.z,
+        false,
+      );
+      this.cachedRoutePoints = exact.points;
+      this.lastRouteX = this.px;
+      this.lastRouteZ = this.pz;
       return;
     }
     this.cachedRoutePoints = [];
@@ -979,6 +987,12 @@ export class MostWantedEngine {
     this.pAeroForceKn = 0;
     this.playerRig.group.position.set(this.px, this.py, this.pz);
     this.playerRig.group.rotation.set(0, this.pHeading, 0);
+    if (this.gpsTarget && Math.hypot(this.px - this.gpsTarget.x, this.pz - this.gpsTarget.z) < 40) {
+      this.gpsTarget = null;
+    }
+    this.lastRouteX = Infinity;
+    this.lastRouteZ = Infinity;
+    this.recomputeDynamicRoute();
   }
 
   public showBanner(text: string, tone: HudSnapshot['bannerTone'] = 'amber', duration = 2.6) {
@@ -1820,10 +1834,21 @@ export class MostWantedEngine {
       }
     }
 
-    // Refresh dynamic GPS route if player moved to a new road node during Free Roam / Final Escape
+    // Live road-hugging GPS / Final Escape route trimming & arrival detection
     if (!this.currentRace && (this.isFinalEscape || this.gpsTarget)) {
-      const curN = getNearestRoadNode(this.px, this.pz, this.world.isBridgeOpen());
-      if (curN.id !== this.lastRouteNodeId) {
+      if (
+        this.gpsTarget &&
+        !this.isFinalEscape &&
+        Math.hypot(this.px - this.gpsTarget.x, this.pz - this.gpsTarget.z) < 34
+      ) {
+        const arrivedLabel = this.gpsTarget.label;
+        this.gpsTarget = null;
+        this.cachedRoutePoints = [];
+        this.lastRouteX = Infinity;
+        this.lastRouteZ = Infinity;
+        this.sound.playChime('checkpoint');
+        this.showBanner(`ARRIVED: ${arrivedLabel.toUpperCase()}`, 'cyan', 2.4);
+      } else if (Math.hypot(this.px - this.lastRouteX, this.pz - this.lastRouteZ) > 18) {
         this.recomputeDynamicRoute();
       }
     }
@@ -3135,6 +3160,14 @@ export class MostWantedEngine {
     }
     if (this.isFinalEscape) {
       minimap.push({ x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, heading: 0, kind: 'bridge' });
+    } else if (this.gpsTarget && !this.currentRace) {
+      minimap.push({
+        x: this.gpsTarget.x,
+        z: this.gpsTarget.z,
+        heading: 0,
+        kind: 'gps',
+        label: this.gpsTarget.label,
+      });
     }
 
     let raceHud: ActiveRaceHud | null = null;
@@ -3231,6 +3264,8 @@ export class MostWantedEngine {
 
     const liveBiome = getBiomeAt(this.px, this.pz);
     const nearestNode = getNearestRoadNode(this.px, this.pz, this.world.isBridgeOpen());
+    const roadProjNow = projectOntoRoadNetwork(this.px, this.pz, this.world.isBridgeOpen());
+    const liveStreetName = getStreetNameForEdge(roadProjNow.edgeId);
 
     this.callbacks.onHudUpdate({
       speedMph: Math.round(Math.abs(this.pSpeed) * 2.237),
@@ -3249,6 +3284,7 @@ export class MostWantedEngine {
       district: getDistrictAt(this.px, this.pz),
       districtName: getBiomeDisplayName(liveBiome),
       areaName: nearestNode.areaName,
+      streetName: liveStreetName,
       inTunnel: this.inTunnel,
       nearbySignal: this.nearbySignal,
       cameraMode: this.cameraMode,
