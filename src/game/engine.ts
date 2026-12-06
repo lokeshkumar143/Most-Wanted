@@ -295,8 +295,8 @@ export class MostWantedEngine {
 
   // Dynamic Biome Atmosphere, Tunnels & Traffic Signals
   private currentBiome: BiomeId = 'rosewood';
-  private biomeColorCurrent = new THREE.Color(0xd6a777);
-  private biomeColorTarget = new THREE.Color(0xd6a777);
+  private biomeColorCurrent = new THREE.Color(0x3b1b47);
+  private biomeColorTarget = new THREE.Color(0x3b1b47);
   private inTunnel = false;
   private nearbySignal: 'red' | 'yellow' | 'green' | null = null;
   private signalByNodeId: Map<string, RockportWorld['trafficSignals'][number]> = new Map();
@@ -362,11 +362,11 @@ export class MostWantedEngine {
       e.preventDefault();
     });
 
-    // Crisp Golden-Hour Sunset Street-Racing Atmosphere tuned for 10 x 10 km long-range clarity
+    // Retro 80s/90s OutRun Twilight Sunset Atmosphere tuned for crisp 10 x 10 km street-view clarity
     this.scene = new THREE.Scene();
-    const horizonHex = 0xd6a777;
+    const horizonHex = 0x3b1b47;
     this.scene.background = new THREE.Color(horizonHex);
-    this.scene.fog = new THREE.FogExp2(horizonHex, 0.00022);
+    this.scene.fog = new THREE.FogExp2(horizonHex, 0.00024);
 
     // Procedural Studio Environment Map for glossy PBR car paint reflections
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -381,12 +381,12 @@ export class MostWantedEngine {
       4800,
     );
 
-    // Vivid golden-hour sunset key + cool twilight sky fill so streets & curves pop cleanly
-    const hemi = new THREE.HemisphereLight(0xaad0f5, 0x3b332b, 1.05);
+    // Rich Retro Twilight Hemisphere + Warm Sunset Key + Electric Cyan Rim Fill
+    const hemi = new THREE.HemisphereLight(0xb886e8, 0x1c1433, 1.18);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe4b0, 2.55);
-    this.sunLight.position.set(95, 130, 75);
+    this.sunLight = new THREE.DirectionalLight(0xff9b6a, 2.45);
+    this.sunLight.position.set(95, 115, 75);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 10;
@@ -401,8 +401,8 @@ export class MostWantedEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    const rimLight = new THREE.DirectionalLight(0x7cc4fa, 0.65);
-    rimLight.position.set(-80, 60, -90);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.95);
+    rimLight.position.set(-85, 58, -95);
     this.scene.add(rimLight);
 
     // Build Open-World Rockport City
@@ -3357,14 +3357,14 @@ export class MostWantedEngine {
       }
     }
     const targetHex = this.inTunnel
-      ? 0x111827
+      ? 0x09071a
       : liveBiome === 'downtown'
-        ? 0x8eaac8
+        ? 0x16193d
         : liveBiome === 'graypoint'
-          ? 0xdc9969
+          ? 0x5c223b
           : liveBiome === 'camden'
-            ? 0x9ac6d4
-            : 0xd6a777;
+            ? 0x1c284d
+            : 0x3b1b47;
     this.biomeColorTarget.setHex(targetHex);
     this.biomeColorCurrent.lerp(this.biomeColorTarget, Math.min(1, rawDt * (this.inTunnel ? 4.2 : 1.4)));
     if (this.scene.background instanceof THREE.Color) {

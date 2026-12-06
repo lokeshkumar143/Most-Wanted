@@ -15,7 +15,7 @@ function finalizeTexture(canvas: HTMLCanvasElement, repeatX = 1, repeatY = 1, ma
 }
 
 export function getAsphaltTexture(maxAniso = 8): THREE.CanvasTexture {
-  const key = 'asphalt_street_vivid_v3';
+  const key = 'asphalt_retro_street_v4';
   if (textureCache.has(key)) return textureCache.get(key)!;
 
   const canvas = document.createElement('canvas');
@@ -23,69 +23,66 @@ export function getAsphaltTexture(maxAniso = 8): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  // Deep high-contrast dark charcoal street-racing tarmac so road lines pop vividly!
-  ctx.fillStyle = '#1d2026';
+  // Rain-slicked midnight-indigo retro boulevard tarmac
+  ctx.fillStyle = '#151626';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Fine asphalt grain texture
-  for (let i = 0; i < 9000; i++) {
+  // Subtle retro asphalt aggregate grain with cool violet-blue twilight sheen
+  for (let i = 0; i < 8500; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    const v = 22 + Math.floor(Math.random() * 28);
-    ctx.fillStyle = `rgb(${v},${v + 1},${v + 4})`;
+    const v = 18 + Math.floor(Math.random() * 24);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 16})`;
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Glossy dark rubber racing tracks in all 4 lanes
-  const laneTracks = [92, 168, 344, 420];
+  // Glossy wet twilight sheen & subtle dark rubber tire tracks in all 4 lanes
+  const laneTracks = [90, 168, 344, 422];
   for (const tx of laneTracks) {
-    const grad = ctx.createLinearGradient(tx - 24, 0, tx + 24, 0);
-    grad.addColorStop(0, 'rgba(10,12,16,0)');
-    grad.addColorStop(0.5, 'rgba(8,10,14,0.62)');
-    grad.addColorStop(1, 'rgba(10,12,16,0)');
+    const grad = ctx.createLinearGradient(tx - 26, 0, tx + 26, 0);
+    grad.addColorStop(0, 'rgba(12,14,28,0)');
+    grad.addColorStop(0.45, 'rgba(6,7,16,0.62)');
+    grad.addColorStop(0.55, 'rgba(84,118,210,0.09)');
+    grad.addColorStop(1, 'rgba(12,14,28,0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(tx - 24, 0, 48, 512);
+    ctx.fillRect(tx - 26, 0, 52, 512);
   }
 
-  // Subtle asphalt seam cracks
-  ctx.strokeStyle = 'rgba(8, 10, 12, 0.55)';
-  ctx.lineWidth = 2;
-  for (let c = 0; c < 10; c++) {
-    ctx.beginPath();
-    let cx = Math.random() * 512;
-    let cy = Math.random() * 512;
-    ctx.moveTo(cx, cy);
-    for (let s = 0; s < 4; s++) {
-      cx += (Math.random() - 0.5) * 40;
-      cy += Math.random() * 34;
-      ctx.lineTo(cx, cy);
-    }
-    ctx.stroke();
+  // Subtle horizontal street expansion seams (classic arcade sense of speed!)
+  ctx.fillStyle = 'rgba(7, 8, 18, 0.42)';
+  for (let y = 0; y < 512; y += 128) {
+    ctx.fillRect(0, y, 512, 3);
   }
 
-  // Razor-sharp luminous white road shoulder borders (crystal-clear road edges!)
-  ctx.fillStyle = '#f1f5f9';
+  // Crisp glowing retro cyan-tinted white outer shoulder lines
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+  ctx.fillRect(8, 0, 22, 512);
+  ctx.fillRect(482, 0, 22, 512);
+  ctx.fillStyle = '#e0f7ff';
   ctx.fillRect(14, 0, 10, 512);
   ctx.fillRect(488, 0, 10, 512);
 
-  // High-visibility vibrant double-amber center divider with subtle glow
-  ctx.fillStyle = 'rgba(251, 191, 36, 0.25)';
-  ctx.fillRect(238, 0, 36, 512);
-  ctx.fillStyle = '#fbbf24';
+  // Luminous OutRun warm sunset-gold double center stripes with warm glow halo
+  ctx.fillStyle = 'rgba(255, 166, 43, 0.28)';
+  ctx.fillRect(234, 0, 44, 512);
+  ctx.fillStyle = '#ffbe3b';
   ctx.fillRect(243, 0, 9, 512);
   ctx.fillRect(260, 0, 9, 512);
 
-  // Crisp bright white dashed lane dividers
-  ctx.fillStyle = '#e2e8f0';
-  for (let y = 12; y < 512; y += 72) {
-    ctx.fillRect(128, y, 7, 36);
-    ctx.fillRect(377, y, 7, 36);
+  // Crisp bright ice-white dashed lane dividers
+  ctx.fillStyle = 'rgba(241, 245, 255, 0.92)';
+  for (let y = 14; y < 512; y += 64) {
+    ctx.fillRect(128, y, 7, 34);
+    ctx.fillRect(377, y, 7, 34);
   }
 
-  // Glowing amber reflective road cat's-eye studs along center line
-  ctx.fillStyle = '#fef08a';
-  for (let y = 30; y < 512; y += 128) {
-    ctx.fillRect(253, y, 6, 8);
+  // Glowing retro reflective cat's-eye road studs (amber center + neon cyan edges)
+  for (let y = 32; y < 512; y += 128) {
+    ctx.fillStyle = '#fff3b0';
+    ctx.fillRect(253, y, 6, 9);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(26, y + 60, 5, 8);
+    ctx.fillRect(481, y + 60, 5, 8);
   }
 
   const tex = finalizeTexture(canvas, 1, 1, maxAniso);
@@ -94,7 +91,7 @@ export function getAsphaltTexture(maxAniso = 8): THREE.CanvasTexture {
 }
 
 export function getIntersectionTexture(maxAniso = 8): THREE.CanvasTexture {
-  const key = 'intersection_street_vivid_v3';
+  const key = 'intersection_retro_street_v4';
   if (textureCache.has(key)) return textureCache.get(key)!;
 
   const canvas = document.createElement('canvas');
@@ -102,27 +99,44 @@ export function getIntersectionTexture(maxAniso = 8): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#1f2329';
+  ctx.fillStyle = '#181a2c';
   ctx.fillRect(0, 0, 256, 256);
 
-  for (let i = 0; i < 2400; i++) {
-    const v = 24 + Math.floor(Math.random() * 24);
-    ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
+  for (let i = 0; i < 2000; i++) {
+    const v = 20 + Math.floor(Math.random() * 20);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 15})`;
     ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
   }
 
-  // Crisp street-racing yellow caution box + bright white crosswalk zebra stripes
-  ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+  // Retro twilight neon-gold intersection box + cyan corner ticks
+  ctx.strokeStyle = 'rgba(255, 190, 59, 0.65)';
   ctx.lineWidth = 4;
-  ctx.strokeRect(42, 42, 172, 172);
+  ctx.strokeRect(44, 44, 168, 168);
 
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
-  for (let i = 30; i < 226; i += 20) {
-    ctx.fillRect(i, 6, 10, 24);
-    ctx.fillRect(i, 226, 10, 24);
-    ctx.fillRect(6, i, 24, 10);
-    ctx.fillRect(226, i, 24, 10);
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(44, 44);
+  ctx.lineTo(212, 212);
+  ctx.moveTo(212, 44);
+  ctx.lineTo(44, 212);
+  ctx.stroke();
+
+  // Crisp retro boulevard zebra crosswalk stripes on all 4 approaches
+  ctx.fillStyle = 'rgba(244, 247, 255, 0.92)';
+  for (let i = 30; i < 226; i += 19) {
+    ctx.fillRect(i, 6, 10, 26);
+    ctx.fillRect(i, 224, 10, 26);
+    ctx.fillRect(6, i, 26, 10);
+    ctx.fillRect(224, i, 26, 10);
   }
+
+  // Glowing retro stop bars
+  ctx.fillStyle = '#ff2e63';
+  ctx.fillRect(36, 36, 184, 4);
+  ctx.fillRect(36, 216, 184, 4);
+  ctx.fillRect(36, 36, 4, 184);
+  ctx.fillRect(216, 36, 4, 184);
 
   const tex = finalizeTexture(canvas, 1, 1, maxAniso);
   textureCache.set(key, tex);
@@ -130,7 +144,7 @@ export function getIntersectionTexture(maxAniso = 8): THREE.CanvasTexture {
 }
 
 export function getCurbStripeTexture(maxAniso = 8): THREE.CanvasTexture {
-  const key = 'street_curb_stripes';
+  const key = 'retro_outrun_curb_v4';
   if (textureCache.has(key)) return textureCache.get(key)!;
 
   const canvas = document.createElement('canvas');
@@ -138,13 +152,188 @@ export function getCurbStripeTexture(maxAniso = 8): THREE.CanvasTexture {
   canvas.height = 64;
   const ctx = canvas.getContext('2d')!;
 
-  // High-contrast street-racing amber/charcoal alternating reflective curb stripes
+  // Iconic OutRun / Arcade Retro Crimson-Red & Crisp White racing rumble curbs!
   for (let i = 0; i < 8; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#f59e0b' : '#262930';
+    ctx.fillStyle = i % 2 === 0 ? '#ff2a55' : '#f4f6fb';
     ctx.fillRect(i * 32, 0, 32, 64);
   }
-  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  // Subtle dark bevel bottom & bright highlight top
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
   ctx.fillRect(0, 0, 256, 8);
+  ctx.fillStyle = 'rgba(18, 12, 32, 0.35)';
+  ctx.fillRect(0, 54, 256, 10);
+
+  const tex = finalizeTexture(canvas, 1, 1, maxAniso);
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function getSidewalkTexture(maxAniso = 8): THREE.CanvasTexture {
+  const key = 'retro_sidewalk_tiles_v1';
+  if (textureCache.has(key)) return textureCache.get(key)!;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  // Cool twilight paved retro boulevard sidewalk tiles
+  ctx.fillStyle = '#2d2b44';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const tile = 64;
+  for (let y = 0; y < 256; y += tile) {
+    for (let x = 0; x < 256; x += tile) {
+      const shade = ((x + y) / tile) % 2 === 0 ? '#373452' : '#2f2d47';
+      ctx.fillStyle = shade;
+      ctx.fillRect(x + 2, y + 2, tile - 4, tile - 4);
+      ctx.strokeStyle = 'rgba(165, 180, 252, 0.14)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x + 3, y + 3, tile - 6, tile - 6);
+    }
+  }
+
+  // Subtle retro pink/cyan neon light reflection flecks on damp pavement
+  for (let i = 0; i < 360; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 65, 130, 0.08)' : 'rgba(56, 189, 248, 0.08)';
+    ctx.fillRect(Math.random() * 256, Math.random() * 256, 4, 2);
+  }
+
+  const tex = finalizeTexture(canvas, 1, 1, maxAniso);
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function getRetroGroundTexture(
+  biome: 'rosewood' | 'downtown' | 'graypoint' | 'camden',
+  maxAniso = 8,
+): THREE.CanvasTexture {
+  const key = `retro_ground_${biome}_v1`;
+  if (textureCache.has(key)) return textureCache.get(key)!;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  const palettes = {
+    rosewood: { base: '#211834', alt: '#281d3e', line: 'rgba(255, 148, 92, 0.22)', glow: 'rgba(244, 114, 182, 0.12)' },
+    downtown: { base: '#12152b', alt: '#181c38', line: 'rgba(56, 189, 248, 0.24)', glow: 'rgba(232, 121, 249, 0.14)' },
+    graypoint: { base: '#38192e', alt: '#451f36', line: 'rgba(255, 126, 71, 0.26)', glow: 'rgba(255, 196, 87, 0.12)' },
+    camden: { base: '#19253d', alt: '#21314d', line: 'rgba(45, 212, 191, 0.24)', glow: 'rgba(255, 92, 147, 0.14)' },
+  };
+  const pal = palettes[biome];
+
+  ctx.fillStyle = pal.base;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle checkerboard / city-lot paving
+  ctx.fillStyle = pal.alt;
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillRect(128, 128, 128, 128);
+
+  // Iconic subtle synthwave retro grid lines
+  ctx.strokeStyle = pal.line;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(2, 2, 252, 252);
+
+  ctx.strokeStyle = pal.glow;
+  ctx.lineWidth = 1.5;
+  for (let i = 64; i < 256; i += 64) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 256);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(256, i);
+    ctx.stroke();
+  }
+
+  const tex = finalizeTexture(canvas, 34, 34, maxAniso);
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function getRetroAwningTexture(stripeHex: string, maxAniso = 8): THREE.CanvasTexture {
+  const key = `retro_awning_${stripeHex}`;
+  if (textureCache.has(key)) return textureCache.get(key)!;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+
+  for (let i = 0; i < 8; i++) {
+    ctx.fillStyle = i % 2 === 0 ? stripeHex : '#fff4e6';
+    ctx.fillRect(i * 32, 0, 32, 64);
+  }
+  // Scalloped dark trim shadow at bottom edge
+  ctx.fillStyle = 'rgba(18, 12, 32, 0.35)';
+  ctx.fillRect(0, 56, 256, 8);
+
+  const tex = finalizeTexture(canvas, 2, 1, maxAniso);
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function getRetroStorefrontSignTexture(
+  label: string,
+  primaryHex: string,
+  secondaryHex: string,
+  maxAniso = 8,
+): THREE.CanvasTexture {
+  const key = `retro_neon_sign_${label}_${primaryHex}`;
+  if (textureCache.has(key)) return textureCache.get(key)!;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d')!;
+
+  // Deep retro midnight sign box
+  const bg = ctx.createLinearGradient(0, 0, 0, 160);
+  bg.addColorStop(0, '#0c0820');
+  bg.addColorStop(1, '#1b1138');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 160);
+
+  // Subtle retro CRT scanlines
+  ctx.fillStyle = 'rgba(255,255,255,0.05)';
+  for (let y = 0; y < 160; y += 6) {
+    ctx.fillRect(0, y, 512, 2);
+  }
+
+  // Double neon tube border
+  ctx.strokeStyle = primaryHex;
+  ctx.lineWidth = 10;
+  ctx.strokeRect(10, 10, 492, 140);
+  ctx.strokeStyle = secondaryHex;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(22, 22, 468, 116);
+
+  // Corner retro starbursts / bulbs
+  ctx.fillStyle = secondaryHex;
+  for (const [bx, by] of [
+    [34, 34],
+    [478, 34],
+    [34, 126],
+    [478, 126],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(bx, by, 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Glowing retro display text
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 58px "Chakra Petch", sans-serif';
+  ctx.shadowColor = primaryHex;
+  ctx.shadowBlur = 18;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(label, 256, 84);
+  ctx.shadowBlur = 0;
 
   const tex = finalizeTexture(canvas, 1, 1, maxAniso);
   textureCache.set(key, tex);
@@ -157,7 +346,7 @@ export function getBillboardTexture(
   accentHex: string,
   maxAniso = 8,
 ): THREE.CanvasTexture {
-  const key = `billboard_${headline}_${accentHex}`;
+  const key = `retro_billboard_${headline}_${accentHex}_v4`;
   if (textureCache.has(key)) return textureCache.get(key)!;
 
   const canvas = document.createElement('canvas');
@@ -165,34 +354,56 @@ export function getBillboardTexture(
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  const grad = ctx.createLinearGradient(0, 0, 512, 256);
-  grad.addColorStop(0, '#0c0f15');
-  grad.addColorStop(1, '#1b1f2a');
+  // 80s Synthwave Sunset Billboard Backdrop
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, '#0f0726');
+  grad.addColorStop(0.55, '#3b114d');
+  grad.addColorStop(1, '#120b24');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 256);
 
-  // Diagonal racing speed stripe
-  ctx.fillStyle = accentHex;
+  // Retro sliced sunset sun motif on left side of billboard
+  const sunX = 112;
+  const sunY = 128;
+  const sunGrad = ctx.createLinearGradient(sunX, sunY - 68, sunX, sunY + 68);
+  sunGrad.addColorStop(0, '#ffe066');
+  sunGrad.addColorStop(0.5, '#ff7b3b');
+  sunGrad.addColorStop(1, '#ff2a6d');
+  ctx.fillStyle = sunGrad;
   ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(130, 0);
-  ctx.lineTo(70, 256);
-  ctx.lineTo(0, 256);
-  ctx.closePath();
+  ctx.arc(sunX, sunY, 68, 0, Math.PI * 2);
   ctx.fill();
 
+  // Horizontal OutRun sun slice cutouts
+  ctx.fillStyle = '#290d3a';
+  for (let sy = sunY + 4; sy < sunY + 70; sy += 13) {
+    ctx.fillRect(sunX - 72, sy, 144, 5);
+  }
+
+  // Retro horizon laser line
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(14, 198, 484, 3);
+
+  // Neon outer frame
   ctx.strokeStyle = accentHex;
   ctx.lineWidth = 10;
   ctx.strokeRect(8, 8, 496, 240);
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(20, 20, 472, 216);
 
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '900 50px sans-serif';
+  // Bold 80s arcade typography
   ctx.textAlign = 'center';
-  ctx.fillText(headline, 285, 118);
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = accentHex;
+  ctx.shadowBlur = 16;
+  ctx.font = '900 48px "Chakra Petch", sans-serif';
+  ctx.fillText(headline, 326, 114);
+  ctx.shadowBlur = 0;
 
-  ctx.fillStyle = accentHex;
-  ctx.font = 'bold 28px sans-serif';
-  ctx.fillText(subline, 285, 178);
+  ctx.fillStyle = '#fde047';
+  ctx.font = '800 25px "JetBrains Mono", monospace';
+  ctx.fillText(subline, 326, 168);
 
   const tex = finalizeTexture(canvas, 1, 1, maxAniso);
   textureCache.set(key, tex);
@@ -209,7 +420,7 @@ export function getChainLinkFenceTexture(maxAniso = 8): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, 128, 128);
 
-  ctx.strokeStyle = 'rgba(175, 178, 174, 0.72)';
+  ctx.strokeStyle = 'rgba(186, 210, 240, 0.72)';
   ctx.lineWidth = 2;
   const step = 16;
   for (let i = -128; i < 256; i += step) {
@@ -230,7 +441,7 @@ export function getChainLinkFenceTexture(maxAniso = 8): THREE.CanvasTexture {
 }
 
 export function getHighwaySignTexture(topLine: string, bottomLine: string, maxAniso = 8): THREE.CanvasTexture {
-  const key = `sign_${topLine}_${bottomLine}`;
+  const key = `retro_sign_${topLine}_${bottomLine}_v4`;
   if (textureCache.has(key)) return textureCache.get(key)!;
 
   const canvas = document.createElement('canvas');
@@ -238,20 +449,24 @@ export function getHighwaySignTexture(topLine: string, bottomLine: string, maxAn
   canvas.height = 160;
   const ctx = canvas.getContext('2d')!;
 
-  // Classic American green interstate gantry sign (like Screenshot 1!)
-  ctx.fillStyle = '#15543e';
+  // Retro 80s Sunset Highway Teal-Emerald Gantry Sign with glowing neon trim!
+  const bg = ctx.createLinearGradient(0, 0, 0, 160);
+  bg.addColorStop(0, '#0c4f4c');
+  bg.addColorStop(1, '#08333a');
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 512, 160);
-  ctx.strokeStyle = '#e5e7eb';
+
+  ctx.strokeStyle = '#67e8f9';
   ctx.lineWidth = 8;
   ctx.strokeRect(8, 8, 496, 144);
 
-  ctx.fillStyle = '#f3f4f6';
-  ctx.font = 'bold 42px sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 40px "Chakra Petch", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(topLine, 256, 68);
 
-  ctx.fillStyle = '#fde68a';
-  ctx.font = 'bold 28px sans-serif';
+  ctx.fillStyle = '#fde047';
+  ctx.font = '700 26px "JetBrains Mono", monospace';
   ctx.fillText(bottomLine, 256, 118);
 
   const tex = finalizeTexture(canvas, 1, 1, maxAniso);
@@ -260,7 +475,7 @@ export function getHighwaySignTexture(topLine: string, bottomLine: string, maxAn
 }
 
 export function getSkyDomeTexture(): THREE.CanvasTexture {
-  const key = 'rockport_sunset_street_sky_v3';
+  const key = 'rockport_retro_outrun_sky_v4';
   if (textureCache.has(key)) return textureCache.get(key)!;
 
   const canvas = document.createElement('canvas');
@@ -268,33 +483,77 @@ export function getSkyDomeTexture(): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  // Crisp golden-hour street-racing sky: cobalt twilight zenith -> warm amber-gold horizon
+  // Iconic Retro 80s/90s OutRun Twilight Sunset Sky Dome:
+  // Deep starlit midnight indigo -> violet -> synth magenta -> coral rose -> warm golden-amber horizon
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0.0, '#1e3557');
-  grad.addColorStop(0.24, '#3b5c82');
-  grad.addColorStop(0.44, '#8fa3b8');
-  grad.addColorStop(0.55, '#f4c77b');
-  grad.addColorStop(0.65, '#e89b48');
-  grad.addColorStop(1.0, '#6b5344');
+  grad.addColorStop(0.0, '#070418');
+  grad.addColorStop(0.18, '#190b38');
+  grad.addColorStop(0.35, '#4b1457');
+  grad.addColorStop(0.47, '#a82266');
+  grad.addColorStop(0.55, '#f25757');
+  grad.addColorStop(0.62, '#ff9f43');
+  grad.addColorStop(0.69, '#ffcf6b');
+  grad.addColorStop(0.76, '#5d2148');
+  grad.addColorStop(1.0, '#160c28');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1024, 512);
 
-  // Vivid sunset sun disc glow on the horizon
-  const sunGrad = ctx.createRadialGradient(512, 268, 12, 512, 268, 260);
-  sunGrad.addColorStop(0, 'rgba(255, 252, 232, 0.98)');
-  sunGrad.addColorStop(0.32, 'rgba(255, 212, 120, 0.65)');
-  sunGrad.addColorStop(1, 'rgba(255, 180, 90, 0)');
-  ctx.fillStyle = sunGrad;
+  // Subtle upper-zenith twilight starfield
+  for (let i = 0; i < 240; i++) {
+    const sx = Math.random() * 1024;
+    const sy = Math.random() * 185;
+    const alpha = 0.25 + Math.random() * 0.7;
+    const size = Math.random() > 0.85 ? 2.4 : 1.4;
+    ctx.fillStyle = i % 5 === 0 ? `rgba(125, 211, 252, ${alpha})` : `rgba(255, 245, 255, ${alpha})`;
+    ctx.fillRect(sx, sy, size, size);
+  }
+
+  // Soft warm horizon bloom behind the giant retro sun
+  const sunX = 512;
+  const sunY = 276;
+  const halo = ctx.createRadialGradient(sunX, sunY, 35, sunX, sunY, 270);
+  halo.addColorStop(0, 'rgba(255, 232, 138, 0.88)');
+  halo.addColorStop(0.35, 'rgba(255, 102, 102, 0.45)');
+  halo.addColorStop(0.7, 'rgba(184, 34, 110, 0.18)');
+  halo.addColorStop(1, 'rgba(184, 34, 110, 0)');
+  ctx.fillStyle = halo;
   ctx.fillRect(0, 0, 1024, 512);
 
-  // High-contrast sunlit dramatic cloud bands
-  for (let i = 0; i < 65; i++) {
+  // Iconic Massive Sliced Retro Sunset Sun Disc!
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, 82, 0, Math.PI * 2);
+  ctx.clip();
+
+  const discGrad = ctx.createLinearGradient(sunX, sunY - 82, sunX, sunY + 82);
+  discGrad.addColorStop(0.0, '#fff7b2');
+  discGrad.addColorStop(0.38, '#ffb703');
+  discGrad.addColorStop(0.7, '#ff4d6d');
+  discGrad.addColorStop(1.0, '#c9184a');
+  ctx.fillStyle = discGrad;
+  ctx.fillRect(sunX - 86, sunY - 86, 172, 172);
+
+  // Classic retro horizontal sky-colored cutout slices across lower half of sun
+  const slices = [
+    { y: sunY + 12, h: 4 },
+    { y: sunY + 24, h: 5 },
+    { y: sunY + 37, h: 7 },
+    { y: sunY + 51, h: 9 },
+    { y: sunY + 67, h: 12 },
+  ];
+  for (const s of slices) {
+    ctx.fillStyle = '#cf3563';
+    ctx.fillRect(sunX - 86, s.y, 172, s.h);
+  }
+  ctx.restore();
+
+  // Retro stylized twilight cloud ribbons (warm rose-gold underside + deep violet tops)
+  for (let i = 0; i < 48; i++) {
     const cx = Math.random() * 1024;
-    const cy = 70 + Math.random() * 185;
-    const rx = 55 + Math.random() * 125;
-    const ry = 12 + Math.random() * 26;
-    const bright = Math.random() > 0.4;
-    ctx.fillStyle = bright ? 'rgba(255, 235, 195, 0.24)' : 'rgba(35, 52, 78, 0.22)';
+    const cy = 115 + Math.random() * 145;
+    const rx = 50 + Math.random() * 130;
+    const ry = 6 + Math.random() * 15;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 148, 120, 0.22)' : 'rgba(58, 18, 78, 0.34)';
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -311,7 +570,7 @@ export function getBuildingFacadeTexture(
   seed: number,
   maxAniso = 8,
 ): THREE.CanvasTexture {
-  const key = `facade_v2_${variant}_${seed}`;
+  const key = `retro_facade_v4_${variant}_${seed}`;
   if (textureCache.has(key)) return textureCache.get(key)!;
 
   const canvas = document.createElement('canvas');
@@ -319,79 +578,200 @@ export function getBuildingFacadeTexture(
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  if (variant === 'rosewood' || variant === 'graypoint') {
-    // Weathered limestone, brick mills & sandstone (matching Screenshot 1 left factory facade!)
-    const tones = ['#857766', '#7b614e', '#928775', '#6e5e50'];
+  // Helper: Draw a rich illuminated retro street-view ground-floor storefront!
+  const drawRetroStorefrontBase = (
+    trimHex: string,
+    neonHex: string,
+    windowGlow: string,
+    wainscotHex: string,
+  ) => {
+    // Storefront background wall (bottom 122px)
+    ctx.fillStyle = '#18142b';
+    ctx.fillRect(0, 390, 256, 122);
+
+    // Glowing horizontal neon fascia bar separating shopfront from upper floors
+    ctx.fillStyle = trimHex;
+    ctx.fillRect(0, 384, 256, 14);
+    ctx.fillStyle = neonHex;
+    ctx.fillRect(0, 389, 256, 5);
+
+    // Left & right big glowing retro display windows + center entrance door
+    const drawShopWindow = (x: number, w: number) => {
+      const wg = ctx.createLinearGradient(x, 408, x, 482);
+      wg.addColorStop(0, windowGlow);
+      wg.addColorStop(1, '#261a40');
+      ctx.fillStyle = wg;
+      ctx.fillRect(x, 408, w, 74);
+      // Warm interior shelf/display silhouettes
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+      ctx.fillRect(x + 4, 412, w - 8, 12);
+      ctx.strokeStyle = neonHex;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 1, 409, w - 2, 72);
+    };
+
+    drawShopWindow(12, 82);
+    drawShopWindow(162, 82);
+
+    // Center illuminated retro doorway
+    ctx.fillStyle = '#251e42';
+    ctx.fillRect(104, 406, 48, 106);
+    ctx.fillStyle = '#ffd166';
+    ctx.fillRect(110, 414, 36, 48);
+    ctx.fillStyle = neonHex;
+    ctx.fillRect(104, 404, 48, 4);
+
+    // Tiled wainscoting below shop windows
+    ctx.fillStyle = wainscotHex;
+    ctx.fillRect(0, 484, 102, 28);
+    ctx.fillRect(154, 484, 102, 28);
+  };
+
+  if (variant === 'rosewood') {
+    // Classic Retro Brick Diners, Vintage Cinemas & Warm Sunset Townhouses
+    const tones = ['#6e2c3d', '#5c3048', '#7d3a3a', '#48294d'];
     ctx.fillStyle = tones[seed % tones.length];
     ctx.fillRect(0, 0, 256, 512);
 
-    // Masonry weathering & vertical grime streaks
-    for (let x = 0; x < 256; x += 64) {
-      ctx.fillStyle = 'rgba(28, 25, 22, 0.22)';
-      ctx.fillRect(x, 0, 6, 512);
-    }
-    for (let y = 0; y < 512; y += 14) {
-      ctx.fillStyle = 'rgba(25, 22, 18, 0.12)';
+    // Vintage brick course texture
+    for (let y = 0; y < 386; y += 16) {
+      ctx.fillStyle = 'rgba(20, 10, 28, 0.22)';
       ctx.fillRect(0, y, 256, 2);
     }
 
-    // Tall industrial multi-pane windows with stone lintels
-    for (let r = 0; r < 6; r++) {
-      for (let c = 0; c < 4; c++) {
-        const wx = 14 + c * 60;
-        const wy = 22 + r * 80;
-        ctx.fillStyle = '#332e29';
-        ctx.fillRect(wx - 3, wy - 4, 44, 58);
-        const lit = ((r * 7 + c * 3 + seed) % 5) === 0;
-        ctx.fillStyle = lit ? '#e5d4a6' : '#2d353b';
-        ctx.fillRect(wx, wy, 38, 52);
-        // Window mullions
-        ctx.fillStyle = '#4a453e';
-        ctx.fillRect(wx + 18, wy, 2, 52);
-        ctx.fillRect(wx, wy + 17, 38, 2);
-        ctx.fillRect(wx, wy + 34, 38, 2);
-        // Sky reflection top glare
-        ctx.fillStyle = 'rgba(240, 236, 222, 0.18)';
-        ctx.fillRect(wx, wy, 38, 16);
-      }
-    }
-  } else if (variant === 'camden') {
-    const tones = ['#5a5b59', '#6e6357', '#4a5256', '#75685a'];
-    ctx.fillStyle = tones[seed % tones.length];
-    ctx.fillRect(0, 0, 256, 512);
-    for (let x = 0; x < 256; x += 16) {
-      ctx.fillStyle = x % 32 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.14)';
-      ctx.fillRect(x, 0, 8, 512);
-    }
-    // Concrete base plinth + industrial hazard stripe
-    ctx.fillStyle = '#474642';
-    ctx.fillRect(0, 420, 256, 92);
-    ctx.fillStyle = '#d49524';
-    ctx.fillRect(0, 412, 256, 10);
+    // Art-Deco cream stone pilasters & top parapet cornice
+    ctx.fillStyle = '#e7c6a5';
+    ctx.fillRect(0, 0, 256, 18);
+    ctx.fillRect(0, 0, 10, 386);
+    ctx.fillRect(246, 0, 10, 386);
+
+    // Glowing retro warm-amber & rose apartment windows
     for (let r = 0; r < 5; r++) {
       for (let c = 0; c < 4; c++) {
-        ctx.fillStyle = ((r + c + seed) % 4 === 0) ? '#dfd0a4' : '#252e33';
-        ctx.fillRect(16 + c * 60, 28 + r * 74, 44, 32);
+        const wx = 20 + c * 56;
+        const wy = 34 + r * 68;
+        ctx.fillStyle = '#e7c6a5';
+        ctx.fillRect(wx - 3, wy - 5, 42, 7);
+        const litMode = (r * 7 + c * 3 + seed) % 5;
+        ctx.fillStyle =
+          litMode === 0
+            ? '#ffe082'
+            : litMode === 1
+              ? '#ff9ebb'
+              : litMode === 2
+                ? '#7dd3fc'
+                : '#1f1a36';
+        ctx.fillRect(wx, wy, 36, 46);
+        ctx.fillStyle = 'rgba(28, 18, 42, 0.55)';
+        ctx.fillRect(wx + 17, wy, 2, 46);
+        ctx.fillRect(wx, wy + 22, 36, 2);
       }
     }
-  } else {
-    // Downtown Rockport moody urban towers
-    const tones = ['#454b52', '#52524f', '#38414a', '#5e5952'];
-    ctx.fillStyle = tones[seed % tones.length];
+
+    drawRetroStorefrontBase('#e7c6a5', seed % 2 === 0 ? '#ff4d6d' : '#ffbe0b', '#ffd166', '#422038');
+  } else if (variant === 'camden') {
+    // Iconic 80s Miami Vice / OutRun Art-Deco Pastel Beachfront Hotels & Boardwalk Shops!
+    const pastels = ['#d988a1', '#5db7b4', '#a78bfa', '#e8a87c'];
+    const neonAccents = ['#ff2e88', '#22d3ee', '#ffbe0b', '#fb7185'];
+    ctx.fillStyle = pastels[seed % pastels.length];
     ctx.fillRect(0, 0, 256, 512);
-    for (let r = 0; r < 14; r++) {
-      const y = r * 36;
-      ctx.fillStyle = 'rgba(22,24,27,0.48)';
-      ctx.fillRect(0, y, 256, 6);
-      for (let c = 0; c < 6; c++) {
-        const x = 10 + c * 40;
-        const warm = ((r * 5 + c * 7 + seed) % 6) === 0;
-        ctx.fillStyle = warm ? '#d8c390' : '#53626e';
-        ctx.fillRect(x, y + 8, 30, 22);
-        ctx.fillStyle = 'rgba(238,236,225,0.22)';
-        ctx.fillRect(x, y + 8, 30, 8);
+
+    // Horizontal Art-Deco speed ribs & pastel shading
+    for (let y = 26; y < 380; y += 64) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.fillRect(0, y, 256, 8);
+      ctx.fillStyle = 'rgba(26, 16, 48, 0.22)';
+      ctx.fillRect(0, y + 8, 256, 4);
+    }
+
+    // Glowing Art-Deco neon crown stripes
+    const neon = neonAccents[seed % neonAccents.length];
+    ctx.fillStyle = neon;
+    ctx.fillRect(0, 12, 256, 7);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 14, 256, 2);
+
+    // Sunlit twilight balcony & hotel windows
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 4; c++) {
+        const wx = 18 + c * 58;
+        const wy = 40 + r * 64;
+        const lit = (r * 3 + c * 5 + seed) % 3 !== 0;
+        ctx.fillStyle = lit ? (c % 2 === 0 ? '#67e8f9' : '#fde047') : '#242042';
+        ctx.fillRect(wx, wy, 42, 36);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(wx, wy, 42, 36);
       }
     }
+
+    drawRetroStorefrontBase('#fff1f2', neon, '#67e8f9', '#1e293b');
+  } else if (variant === 'graypoint') {
+    // Classic Route-66 / Desert Sunset Retro Motels & Canyon Lodges
+    const adobe = ['#9e4747', '#b55c42', '#7a3b52', '#8f4a3c'];
+    ctx.fillStyle = adobe[seed % adobe.length];
+    ctx.fillRect(0, 0, 256, 512);
+
+    // Vintage turquoise & sunset-gold horizontal motel trim bands
+    ctx.fillStyle = '#2dd4bf';
+    ctx.fillRect(0, 14, 256, 10);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(0, 28, 256, 5);
+
+    // Retro motel upper-balcony walkway & glowing room windows
+    for (let r = 0; r < 4; r++) {
+      const y = 58 + r * 80;
+      ctx.fillStyle = '#2b1930';
+      ctx.fillRect(0, y + 48, 256, 12);
+      ctx.fillStyle = '#2dd4bf';
+      ctx.fillRect(0, y + 45, 256, 3);
+      for (let c = 0; c < 3; c++) {
+        const wx = 20 + c * 78;
+        const lit = (r + c + seed) % 3 !== 0;
+        ctx.fillStyle = lit ? '#ffd166' : '#261733';
+        ctx.fillRect(wx, y, 56, 40);
+        ctx.fillStyle = 'rgba(255,255,255,0.22)';
+        ctx.fillRect(wx, y, 56, 10);
+      }
+    }
+
+    drawRetroStorefrontBase('#fde68a', '#2dd4bf', '#ffb703', '#3b1c32');
+  } else {
+    // Downtown Rockport: 80s/90s Tokyo-Arcade / Synthwave Neon Towers!
+    const towerBases = ['#1b1e3b', '#221b3d', '#16243d', '#291c3a'];
+    const neonColors = ['#22d3ee', '#ff2a85', '#f59e0b', '#a855f7'];
+    const accent = neonColors[seed % neonColors.length];
+    ctx.fillStyle = towerBases[seed % towerBases.length];
+    ctx.fillRect(0, 0, 256, 512);
+
+    // Vertical neon corner racing strips running up the tower
+    ctx.fillStyle = accent;
+    ctx.fillRect(4, 0, 6, 384);
+    ctx.fillRect(246, 0, 6, 384);
+
+    // Dense glowing retro skyscraper window ribbons
+    for (let r = 0; r < 11; r++) {
+      const y = 14 + r * 33;
+      ctx.fillStyle = 'rgba(9, 10, 24, 0.65)';
+      ctx.fillRect(14, y, 228, 5);
+      for (let c = 0; c < 6; c++) {
+        const x = 18 + c * 37;
+        const hash = (r * 11 + c * 7 + seed * 3) % 9;
+        ctx.fillStyle =
+          hash === 0 || hash === 3
+            ? '#67e8f9'
+            : hash === 1 || hash === 6
+              ? '#fde047'
+              : hash === 4
+                ? '#f472b6'
+                : '#23284a';
+        ctx.fillRect(x, y + 7, 28, 20);
+        ctx.fillStyle = 'rgba(255,255,255,0.18)';
+        ctx.fillRect(x, y + 7, 28, 6);
+      }
+    }
+
+    drawRetroStorefrontBase('#312e81', accent, seed % 2 === 0 ? '#38bdf8' : '#ff4d8d', '#111329');
   }
 
   const tex = finalizeTexture(canvas, 1, 1, maxAniso);

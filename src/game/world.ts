@@ -28,6 +28,10 @@ import {
   getCurbStripeTexture,
   getHighwaySignTexture,
   getIntersectionTexture,
+  getRetroAwningTexture,
+  getRetroGroundTexture,
+  getRetroStorefrontSignTexture,
+  getSidewalkTexture,
   getSkyDomeTexture,
 } from './textures';
 import type { DistrictId } from './types';
@@ -396,55 +400,55 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   skyDome.position.y = -140;
   root.add(skyDome);
 
-  // 1. FOUR DISTINCT BIOME TERRAIN REGIONS + OCEAN & ROCKPORT RIVER (10 x 10 km!)
+  // 1. FOUR DISTINCT RETRO TWILIGHT BIOME TERRAIN REGIONS + REFLECTIVE SUNSET OCEAN (10 x 10 km!)
   const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x0f4c75,
-    roughness: 0.14,
-    metalness: 0.58,
+    color: 0x0b1b42,
+    roughness: 0.12,
+    metalness: 0.72,
   });
 
-  // Base vast ocean plane under the entire 10 km county
+  // Base vast twilight ocean plane under the entire 10 km county
   const oceanBase = new THREE.Mesh(new THREE.PlaneGeometry(24000, 24000), waterMat);
   oceanBase.rotation.x = -Math.PI / 2;
   oceanBase.position.y = -0.36;
   root.add(oceanBase);
 
-  // Biome A: ROSEWOOD AUTUMN HILLS (Top-Left)
+  // Biome A: ROSEWOOD RETRO SUNSET HILLS (Top-Left)
   const rosewoodGroundMat = new THREE.MeshStandardMaterial({
-    color: 0x3f4e2a,
-    roughness: 0.92,
-    metalness: 0.02,
+    map: getRetroGroundTexture('rosewood', maxAniso),
+    roughness: 0.86,
+    metalness: 0.08,
   });
   root.add(makeUvGroundSlab(-0.22, 0.565, -0.22, 0.575, -0.22, rosewoodGroundMat));
 
-  // Biome B: DOWNTOWN ROCKPORT METROPOLIS (Bottom-Left)
+  // Biome B: DOWNTOWN ROCKPORT NEON METROPOLIS (Bottom-Left)
   const downtownGroundMat = new THREE.MeshStandardMaterial({
-    color: 0x2a2f38,
-    roughness: 0.85,
-    metalness: 0.08,
+    map: getRetroGroundTexture('downtown', maxAniso),
+    roughness: 0.78,
+    metalness: 0.18,
   });
   root.add(makeUvGroundSlab(-0.22, 0.575, 0.57, 1.22, -0.22, downtownGroundMat));
 
-  // Biome C: GRAY POINT RED-ROCK CANYON (Top-Right)
+  // Biome C: GRAY POINT RETRO SUNSET CANYON (Top-Right)
   const canyonGroundMat = new THREE.MeshStandardMaterial({
-    color: 0x8a5132,
-    roughness: 0.94,
-    metalness: 0.03,
+    map: getRetroGroundTexture('graypoint', maxAniso),
+    roughness: 0.88,
+    metalness: 0.06,
   });
   root.add(makeUvGroundSlab(0.56, 0.9, -0.2, 0.535, -0.22, canyonGroundMat));
 
-  // Biome D: POINT CAMDEN INDUSTRIAL DOCKS & GOLDEN SAND BEACH (Bottom-Right)
+  // Biome D: POINT CAMDEN MIAMI BOARDWALK & RETRO HARBOR (Bottom-Right)
   const camdenDockGroundMat = new THREE.MeshStandardMaterial({
-    color: 0x434a54,
-    roughness: 0.86,
-    metalness: 0.1,
+    map: getRetroGroundTexture('camden', maxAniso),
+    roughness: 0.82,
+    metalness: 0.14,
   });
   root.add(makeUvGroundSlab(0.57, 0.86, 0.53, 0.885, -0.22, camdenDockGroundMat));
 
   const beachSandMat = new THREE.MeshStandardMaterial({
-    color: 0xd9b87c,
-    roughness: 0.92,
-    metalness: 0.02,
+    color: 0xc2707a,
+    roughness: 0.88,
+    metalness: 0.06,
   });
   root.add(makeUvGroundSlab(0.835, 0.945, 0.51, 0.865, -0.19, beachSandMat));
 
@@ -468,8 +472,12 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   const riverGeo = createRoadRibbonGeometry(riverPts, 130, -0.09, 0.012);
   root.add(new THREE.Mesh(riverGeo, waterMat));
 
-  // Rolling Autumn Mountains framing Rosewood's inland west/north horizon
-  const autumnHillMat = new THREE.MeshStandardMaterial({ color: 0x4b532c, roughness: 0.95 });
+  // Retro Synthwave Twilight Mountains framing Rosewood's inland horizon
+  const autumnHillMat = new THREE.MeshStandardMaterial({
+    color: 0x291542,
+    roughness: 0.9,
+    metalness: 0.08,
+  });
   const rwHills = [
     [-0.14, -0.08, 1250, 380],
     [0.14, -0.14, 1400, 420],
@@ -479,14 +487,14 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   ];
   for (const [hu, hv, hr, hh] of rwHills) {
     const pt = uvToWorld(hu, hv);
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(hr, hh, 10), autumnHillMat);
+    const hill = new THREE.Mesh(new THREE.ConeGeometry(hr, hh, 8), autumnHillMat);
     hill.position.set(pt.x, hh * 0.42, pt.z);
     root.add(hill);
   }
 
-  // Towering Red-Rock Canyon Mesas framing Gray Point!
-  const mesaMat = new THREE.MeshStandardMaterial({ color: 0x9b5533, roughness: 0.92 });
-  const mesaCapMat = new THREE.MeshStandardMaterial({ color: 0xb86f44, roughness: 0.9 });
+  // Stylized Retro Sunset Canyon Mesas framing Gray Point!
+  const mesaMat = new THREE.MeshStandardMaterial({ color: 0x7a2b46, roughness: 0.88 });
+  const mesaCapMat = new THREE.MeshStandardMaterial({ color: 0xb84a5c, roughness: 0.84 });
   const canyonMesas = [
     [0.62, -0.06, 620, 320],
     [0.78, -0.05, 680, 350],
@@ -506,7 +514,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     root.add(base, cap);
   }
 
-  // 2. Curved 3D Asphalt Roads + Illuminated 3D Tunnels + Cable-Stayed Suspension Bridges!
+  // 2. Curved 3D Retro Asphalt Roads + Paved Sidewalks + Neon Tunnels + Suspension Bridges!
   const asphaltTex = getAsphaltTexture(maxAniso).clone();
   asphaltTex.needsUpdate = true;
   asphaltTex.wrapS = THREE.RepeatWrapping;
@@ -514,90 +522,95 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
   const roadMat = new THREE.MeshStandardMaterial({
     map: asphaltTex,
-    roughness: 0.36,
-    metalness: 0.22,
+    roughness: 0.28,
+    metalness: 0.28,
   });
 
+  const sidewalkTex = getSidewalkTexture(maxAniso).clone();
+  sidewalkTex.needsUpdate = true;
+  sidewalkTex.wrapS = THREE.RepeatWrapping;
+  sidewalkTex.wrapT = THREE.RepeatWrapping;
+
   const concreteMat = new THREE.MeshStandardMaterial({
-    color: 0x76736c,
-    roughness: 0.8,
-    metalness: 0.12,
+    map: sidewalkTex,
+    roughness: 0.68,
+    metalness: 0.16,
   });
   const tunnelWallMat = new THREE.MeshStandardMaterial({
-    color: 0x2c313a,
-    roughness: 0.78,
-    metalness: 0.14,
+    color: 0x171830,
+    roughness: 0.72,
+    metalness: 0.22,
     side: THREE.DoubleSide,
   });
   const tunnelPortalMat = new THREE.MeshStandardMaterial({
-    color: 0x565c66,
-    roughness: 0.7,
-    metalness: 0.2,
+    color: 0x262445,
+    roughness: 0.62,
+    metalness: 0.3,
   });
-  const tunnelCeilingLightMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
-  const tunnelSideGlowMat = new THREE.MeshBasicMaterial({ color: 0xf97316, side: THREE.DoubleSide });
+  const tunnelCeilingLightMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
+  const tunnelSideGlowMat = new THREE.MeshBasicMaterial({ color: 0xff2e88, side: THREE.DoubleSide });
 
   const curbTex = getCurbStripeTexture(maxAniso);
   const curbStripeMat = new THREE.MeshStandardMaterial({
     map: curbTex,
-    roughness: 0.42,
-    metalness: 0.15,
-    emissive: 0x5c3605,
-    emissiveIntensity: 0.35,
+    roughness: 0.36,
+    metalness: 0.14,
+    emissive: 0x6b0b26,
+    emissiveIntensity: 0.42,
     side: THREE.DoubleSide,
   });
   const metalRailMat = new THREE.MeshStandardMaterial({
-    color: 0xb5bec7,
-    roughness: 0.3,
-    metalness: 0.8,
+    color: 0x9aa8cc,
+    roughness: 0.28,
+    metalness: 0.82,
     side: THREE.DoubleSide,
   });
   const bridgeSteelMat = new THREE.MeshStandardMaterial({
-    color: 0x2c3b4f,
-    roughness: 0.38,
-    metalness: 0.78,
+    color: 0x1d2345,
+    roughness: 0.34,
+    metalness: 0.82,
   });
   const cableSteelMat = new THREE.MeshStandardMaterial({
-    color: 0xdbe4f0,
-    roughness: 0.28,
-    metalness: 0.85,
+    color: 0xcbe4ff,
+    roughness: 0.25,
+    metalness: 0.88,
   });
   const rustSteelMat = new THREE.MeshStandardMaterial({
-    color: 0x6f432c,
-    roughness: 0.65,
-    metalness: 0.55,
+    color: 0x6f3940,
+    roughness: 0.62,
+    metalness: 0.52,
   });
 
   const biomeTrimMats: Record<BiomeId, THREE.MeshStandardMaterial> = {
     rosewood: new THREE.MeshStandardMaterial({
-      color: 0xfbbf24,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 1.65,
+      color: 0xffbe0b,
+      emissive: 0xff9f1c,
+      emissiveIntensity: 1.85,
       side: THREE.DoubleSide,
     }),
     downtown: new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 1.7,
+      color: 0x22d3ee,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 1.9,
       side: THREE.DoubleSide,
     }),
     graypoint: new THREE.MeshStandardMaterial({
-      color: 0xfb923c,
-      emissive: 0xea580c,
-      emissiveIntensity: 1.65,
+      color: 0xff6b3d,
+      emissive: 0xf94144,
+      emissiveIntensity: 1.8,
       side: THREE.DoubleSide,
     }),
     camden: new THREE.MeshStandardMaterial({
-      color: 0x34d399,
-      emissive: 0x10b981,
-      emissiveIntensity: 1.6,
+      color: 0xff2e88,
+      emissive: 0xec4899,
+      emissiveIntensity: 1.85,
       side: THREE.DoubleSide,
     }),
   };
 
-  const streetLampPositions: Array<{ x: number; z: number; yaw: number; biome: BiomeId }> = [];
+  const streetLampPositions: Array<{ x: number; z: number; yaw: number; side: number; biome: BiomeId }> = [];
   const tunnelLightPositions: Array<{ x: number; z: number; yaw: number }> = [];
-  const gantryCandidates: Array<{ x: number; z: number; rotY: number; top: string; bottom: string }> = [];
+  const gantryCandidates: Array<{ x: number; z: number; rotY: number; top: string; bottom: string; biome: BiomeId }> = [];
   const billboardCandidates: Array<{ x: number; z: number; rotY: number }> = [];
 
   for (const edge of EDGE_POLYLINES) {
@@ -616,8 +629,8 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     ribbon.receiveShadow = true;
     root.add(ribbon);
 
-    // Concrete raised shoulders outside road lanes
-    const shoulderGeo = createRoadRibbonGeometry(edge.points, ROAD_HALF_WIDTH + 2.8, -0.03, 0.02, elevFn);
+    // Wide retro tiled boulevard sidewalks outside road lanes
+    const shoulderGeo = createRoadRibbonGeometry(edge.points, ROAD_HALF_WIDTH + 4.8, -0.025, 0.06, elevFn);
     const shoulder = new THREE.Mesh(shoulderGeo, concreteMat);
     shoulder.receiveShadow = true;
     root.add(shoulder);
@@ -773,14 +786,14 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           }
         }
 
-        // Place Street Lamps spaced nicely (~110m apart) so 10 km stays fast & crisp
+        // Place Retro Boulevard Street Lamps spaced cleanly (~88m apart) on alternating curbs
         let lampAcc = 0;
         for (let i = 2; i < edge.points.length - 2; i++) {
           const p = edge.points[i];
           const prev = edge.points[i - 1];
           const next = edge.points[i + 1];
           lampAcc += Math.hypot(p.x - prev.x, p.z - prev.z);
-          if (lampAcc < 115) continue;
+          if (lampAcc < 88) continue;
           lampAcc = 0;
 
           let tx = next.x - prev.x;
@@ -789,16 +802,16 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           tx /= tl;
           tz /= tl;
           const side = i % 2 === 0 ? 1 : -1;
-          const lx = p.x + -tz * side * (ROAD_HALF_WIDTH + 2.4);
-          const lz = p.z + tx * side * (ROAD_HALF_WIDTH + 2.4);
+          const lx = p.x + -tz * side * (ROAD_HALF_WIDTH + 2.6);
+          const lz = p.z + tx * side * (ROAD_HALF_WIDTH + 2.6);
           if (projectOntoRoadNetwork(lx, lz, true).dist > ROAD_HALF_WIDTH + 0.6) {
-            streetLampPositions.push({ x: lx, z: lz, yaw: Math.atan2(tx, tz), biome: getBiomeAt(lx, lz) });
+            streetLampPositions.push({ x: lx, z: lz, yaw: Math.atan2(tx, tz), side, biome: getBiomeAt(lx, lz) });
           }
         }
       }
     }
 
-    // Overhead Interstate Gantry Signs on major non-tunnel highways
+    // Overhead Retro Highway Gantry & Neon Boulevard Arch sites on major non-tunnel highways
     if (edge.isHighway && !edge.isEscapeBridge && !edge.isTunnel && edge.points.length >= 6) {
       const mid = Math.floor(edge.points.length / 2);
       const p0 = edge.points[mid - 1];
@@ -812,7 +825,8 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         z: p.z,
         rotY,
         top: toN.areaName.toUpperCase(),
-        bottom: `${fromN.areaName.toUpperCase()}  ·  ROCKPORT 10KM`,
+        bottom: `${fromN.areaName.toUpperCase()}  ·  RETRO BLVD`,
+        biome: edgeBiome,
       });
     }
 
@@ -947,38 +961,57 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // 3. Green Overhead Highway Gantry Signs (18 spread across the 10 km network)
+  // 3. Retro Highway Gantry Signs & Glowing Neon Boulevard Arches (18 spread across 10 km)
   const gantryStride = Math.max(1, Math.floor(gantryCandidates.length / 18));
+  let archCounter = 0;
   for (let i = 0; i < gantryCandidates.length; i += gantryStride) {
     const gs = gantryCandidates[i];
     const gGroup = new THREE.Group();
     gGroup.position.set(gs.x, 0, gs.z);
     gGroup.rotation.y = gs.rotY;
 
-    for (const side of [-1, 1]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.95, 11.2, 0.95), metalRailMat);
-      post.position.set(side * (ROAD_HALF_WIDTH + 1.5), 5.6, 0);
-      gGroup.add(post);
-    }
-    const crossTruss = new THREE.Mesh(new THREE.BoxGeometry(ROAD_WIDTH + 4.0, 0.78, 0.78), metalRailMat);
-    crossTruss.position.set(0, 10.2, 0);
-    gGroup.add(crossTruss);
+    const archNeonMat = biomeTrimMats[gs.biome];
 
-    const signMat = new THREE.MeshStandardMaterial({
+    for (const side of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(1.05, 11.8, 1.05), bridgeSteelMat);
+      post.position.set(side * (ROAD_HALF_WIDTH + 1.6), 5.9, 0);
+      gGroup.add(post);
+
+      // Vertical retro neon tube accent running up each arch pillar
+      const pillarNeon = new THREE.Mesh(new THREE.BoxGeometry(0.32, 10.6, 1.25), archNeonMat);
+      pillarNeon.position.set(side * (ROAD_HALF_WIDTH + 1.05), 5.6, 0);
+      gGroup.add(pillarNeon);
+    }
+    const crossTruss = new THREE.Mesh(new THREE.BoxGeometry(ROAD_WIDTH + 4.4, 0.9, 0.9), bridgeSteelMat);
+    crossTruss.position.set(0, 11.2, 0);
+    const crossNeon = new THREE.Mesh(new THREE.BoxGeometry(ROAD_WIDTH + 3.6, 0.34, 1.05), archNeonMat);
+    crossNeon.position.set(0, 11.85, 0);
+    gGroup.add(crossTruss, crossNeon);
+
+    const signMat = new THREE.MeshBasicMaterial({
       map: getHighwaySignTexture(gs.top, gs.bottom, maxAniso),
-      roughness: 0.42,
-      metalness: 0.15,
     });
-    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(16.8, 3.9, 0.28), [
-      metalRailMat,
-      metalRailMat,
-      metalRailMat,
-      metalRailMat,
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(17.2, 4.0, 0.32), [
+      bridgeSteelMat,
+      bridgeSteelMat,
+      bridgeSteelMat,
+      bridgeSteelMat,
       signMat,
       signMat,
     ]);
-    signBoard.position.set(0, 9.8, 0);
+    signBoard.position.set(0, 9.6, 0);
     gGroup.add(signBoard);
+
+    // Every 2nd highway gantry gets a dramatic curved retro neon crown arch overhead!
+    if (archCounter % 2 === 0) {
+      const crownArch = new THREE.Mesh(
+        new THREE.TorusGeometry(ROAD_HALF_WIDTH + 1.6, 0.34, 6, 20, Math.PI),
+        archNeonMat,
+      );
+      crownArch.position.set(0, 11.2, 0);
+      gGroup.add(crownArch);
+    }
+    archCounter++;
     root.add(gGroup);
   }
 
@@ -1243,9 +1276,9 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // 6. HIGH-FPS CORRIDOR-DRIVEN BUILDINGS & INSTANCED BIOME FOLIAGE ACROSS ALL 10 x 10 KM!
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x353432, roughness: 0.88, metalness: 0.12 });
-  const chimneyRedMat = new THREE.MeshStandardMaterial({ color: 0x8a3b2a, roughness: 0.78 });
+  // 6. RETRO STREET-VIEW ARCHITECTURE, NEON STOREFRONTS, AWNINGS & INSTANCED PALM BOULEVARDS!
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x1d1a33, roughness: 0.85, metalness: 0.18 });
+  const chimneyRedMat = new THREE.MeshStandardMaterial({ color: 0x7c2d48, roughness: 0.72 });
   const fenceMat = new THREE.MeshStandardMaterial({
     map: getChainLinkFenceTexture(maxAniso),
     transparent: true,
@@ -1263,20 +1296,60 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   };
   for (const distKey of ['rosewood', 'downtown', 'camden', 'graypoint'] as const) {
     for (let v = 0; v < 4; v++) {
+      const tex = getBuildingFacadeTexture(distKey, v, maxAniso);
       facadeMats[distKey].push(
         new THREE.MeshStandardMaterial({
-          map: getBuildingFacadeTexture(distKey, v, maxAniso),
-          roughness: distKey === 'downtown' ? 0.28 : 0.74,
-          metalness: distKey === 'downtown' ? 0.5 : 0.1,
+          map: tex,
+          emissiveMap: tex,
+          emissive: new THREE.Color(distKey === 'downtown' ? 0x6b7fd7 : 0x5c466b),
+          emissiveIntensity: distKey === 'downtown' ? 0.55 : 0.36,
+          roughness: distKey === 'downtown' ? 0.28 : 0.62,
+          metalness: distKey === 'downtown' ? 0.48 : 0.14,
         }),
       );
     }
   }
 
+  // Reusable striped retro shopfront awning materials & projecting neon storefront sign materials
+  const awningMats = ['#ff2e63', '#0ea5e9', '#f59e0b', '#14b8a6'].map(
+    (hex) =>
+      new THREE.MeshStandardMaterial({
+        map: getRetroAwningTexture(hex, maxAniso),
+        roughness: 0.55,
+        metalness: 0.08,
+      }),
+  );
+
+  const retroSignSpecs: Array<[string, string, string]> = [
+    ['ARCADE 88', '#ff2a85', '#38bdf8'],
+    ['MIDNIGHT DINER', '#ffbe0b', '#ff2e63'],
+    ['TURBO GARAGE', '#22d3ee', '#fde047'],
+    ['PALM MOTEL', '#ff5c93', '#2dd4bf'],
+    ['VINYL CLUB', '#a855f7', '#38bdf8'],
+    ['SUNSET CAFE', '#fb923c', '#fde047'],
+    ['STAR CINEMA', '#ff2e63', '#ffd166'],
+    ['NEON BOWL', '#38bdf8', '#ff2a85'],
+    ['SYNTH HOTEL', '#2dd4bf', '#ff5c93'],
+    ['DRIVE-IN 84', '#facc15', '#ff4d6d'],
+  ];
+  const retroSignMats = retroSignSpecs.map(
+    ([label, pHex, sHex]) =>
+      new THREE.MeshBasicMaterial({
+        map: getRetroStorefrontSignTexture(label, pHex, sHex, maxAniso),
+      }),
+  );
+  const signCaseMat = new THREE.MeshStandardMaterial({ color: 0x151329, roughness: 0.4, metalness: 0.65 });
+  const roofNeonMats = [
+    new THREE.MeshBasicMaterial({ color: 0x22d3ee }),
+    new THREE.MeshBasicMaterial({ color: 0xff2e88 }),
+    new THREE.MeshBasicMaterial({ color: 0xffbe0b }),
+    new THREE.MeshBasicMaterial({ color: 0x2dd4bf }),
+  ];
+
   const autumnTrees: Array<{ x: number; z: number; scale: number; color: number }> = [];
   const pineTrees: Array<{ x: number; z: number; scale: number }> = [];
   const palmTrees: Array<{ x: number; z: number; scale: number; yaw: number }> = [];
-  const autumnColors = [0xd95b26, 0xe08e24, 0xa83219, 0x6f7a2d, 0xf2b438];
+  const autumnColors = [0xff5e5b, 0xff9f1c, 0xd8315b, 0xffbe0b, 0xc77dff];
 
   // Track placed building centers to avoid overlapping structures along junctions
   const placedBuildings: Array<{ x: number; z: number; r: number }> = [];
@@ -1304,45 +1377,59 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       const rx = -tz;
       const rz = tx;
 
-      // Dense roadside biome foliage every ~68m along every open road!
-      if (treeAcc >= 68) {
+      // Iconic retro boulevard palms & sunset foliage every ~56m right beside the sidewalk!
+      if (treeAcc >= 56) {
         treeAcc = 0;
         for (const side of [-1, 1]) {
           plotSeed++;
           const r1 = seededRand(plotSeed * 11);
           const r2 = seededRand(plotSeed * 17);
-          const fx = p.x + rx * side * (ROAD_HALF_WIDTH + 10.5 + r1 * 12);
-          const fz = p.z + rz * side * (ROAD_HALF_WIDTH + 10.5 + r1 * 12);
+          const fx = p.x + rx * side * (ROAD_HALF_WIDTH + 6.4 + r1 * 5.2);
+          const fz = p.z + rz * side * (ROAD_HALF_WIDTH + 6.4 + r1 * 5.2);
           const uvX = fx / WORLD_SIZE + 0.5;
           const uvZ = fz / WORLD_SIZE + 0.5;
-          if (uvX > 0.91 || (uvZ > 0.89 && uvX > 0.55)) continue;
-          if (projectOntoRoadNetwork(fx, fz, true).dist < ROAD_HALF_WIDTH + 6.5) continue;
+          if (uvX > 0.92 || (uvZ > 0.89 && uvX > 0.55)) continue;
+          if (projectOntoRoadNetwork(fx, fz, true).dist < ROAD_HALF_WIDTH + 5.2) continue;
 
           const biome = getBiomeAt(fx, fz);
           if (biome === 'rosewood') {
-            autumnTrees.push({
-              x: fx,
-              z: fz,
-              scale: 1.1 + r2 * 0.65,
-              color: autumnColors[plotSeed % autumnColors.length],
-            });
+            if (plotSeed % 3 === 0) {
+              palmTrees.push({ x: fx, z: fz, scale: 0.95 + r2 * 0.35, yaw: r1 * Math.PI * 2 });
+            } else {
+              autumnTrees.push({
+                x: fx,
+                z: fz,
+                scale: 1.05 + r2 * 0.55,
+                color: autumnColors[plotSeed % autumnColors.length],
+              });
+            }
           } else if (biome === 'graypoint') {
-            pineTrees.push({ x: fx, z: fz, scale: 1.1 + r2 * 0.7 });
-          } else if (biome === 'camden') {
-            palmTrees.push({ x: fx, z: fz, scale: 1.05 + r2 * 0.45, yaw: r1 * Math.PI * 2 });
+            if (plotSeed % 2 === 0) {
+              palmTrees.push({ x: fx, z: fz, scale: 1.0 + r2 * 0.35, yaw: r1 * Math.PI * 2 });
+            } else {
+              pineTrees.push({ x: fx, z: fz, scale: 1.05 + r2 * 0.6 });
+            }
+          } else {
+            // Iconic OutRun Palm Boulevards in both Downtown & Point Camden!
+            palmTrees.push({ x: fx, z: fz, scale: 1.05 + r2 * 0.48, yaw: r1 * Math.PI * 2 });
           }
         }
       }
 
-      // Corridor buildings & canyon boulders every ~145m along every non-tunnel road (capped at 360 for 60 FPS!)
-      if (bldgAcc >= 145 && buildingCount < 360) {
+      // Lively Retro Street-Front Buildings placed close to the boulevard sidewalk (up to 440 buildings!)
+      if (bldgAcc >= 98 && buildingCount < 440) {
         bldgAcc = 0;
         for (const side of [-1, 1]) {
-          if (buildingCount >= 360) break;
+          if (buildingCount >= 440) break;
           plotSeed++;
           const r1 = seededRand(plotSeed * 7);
           const r2 = seededRand(plotSeed * 13 + 3);
-          const distOff = ROAD_HALF_WIDTH + 34 + r1 * 24;
+
+          const biomePre = getBiomeAt(p.x + rx * side * (ROAD_HALF_WIDTH + 22), p.z + rz * side * (ROAD_HALF_WIDTH + 22));
+          const bw = biomePre === 'downtown' ? 24 + r1 * 18 : 20 + r1 * 16;
+          const bd = biomePre === 'downtown' ? 26 + r2 * 20 : 22 + r2 * 18;
+          // Bring storefronts right up along the boulevard sidewalk so it feels like a real retro street!
+          const distOff = ROAD_HALF_WIDTH + 7.5 + bw * 0.5 + r1 * 6.5;
           const px = p.x + rx * side * distOff;
           const pz = p.z + rz * side * distOff;
 
@@ -1353,11 +1440,9 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           if (uvX < 0.59 && Math.abs(uvZ - 0.585) < 0.035) continue;
 
           const biome = getBiomeAt(px, pz);
-          if (biome === 'camden' && uvX > 0.84) continue; // Keep sandy beach open for palms!
+          if (biome === 'camden' && uvX > 0.845) continue; // Keep sandy palm beach open!
 
-          const bw = biome === 'downtown' ? 32 + r1 * 24 : 26 + r1 * 22;
-          const bd = biome === 'downtown' ? 32 + r2 * 24 : 26 + r2 * 22;
-          const footprintR = Math.hypot(bw * 0.5, bd * 0.5) + 7;
+          const footprintR = Math.hypot(bw * 0.5, bd * 0.5) + 3.2;
 
           if (projectOntoRoadNetwork(px, pz, true).dist < ROAD_HALF_WIDTH + footprintR) continue;
 
@@ -1373,10 +1458,10 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           placedBuildings.push({ x: px, z: pz, r: footprintR });
           buildingCount++;
 
-          // Gray Point Canyon -> massive red-rock sandstone outcrops along canyon roads!
-          if (biome === 'graypoint' && r1 < 0.68) {
-            const rockR = 14 + r1 * 22;
-            const rockH = 18 + r2 * 36;
+          // Gray Point Canyon -> mix of stylized retro sunset sandstone outcrops & Route-66 retro motels!
+          if (biome === 'graypoint' && r1 < 0.45) {
+            const rockR = 13 + r1 * 20;
+            const rockH = 18 + r2 * 34;
             const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rockR, 0), mesaMat);
             rock.scale.set(1.25, rockH / rockR, 0.92);
             rock.position.set(px, rockH * 0.4, pz);
@@ -1387,12 +1472,12 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
           const bh =
             biome === 'downtown'
-              ? 78 + r1 * 118
+              ? 64 + r1 * 105
               : biome === 'camden'
-                ? 18 + r1 * 26
+                ? 22 + r1 * 28
                 : biome === 'graypoint'
-                  ? 16 + r1 * 20
-                  : 20 + r1 * 32;
+                  ? 16 + r1 * 18
+                  : 22 + r1 * 26;
 
           const matPool = facadeMats[biome];
           const wallMat = matPool[plotSeed % matPool.length];
@@ -1410,25 +1495,66 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           body.receiveShadow = true;
           bGroup.add(body);
 
-          const topH = biome === 'downtown' ? 10 + r2 * 16 : 4;
+          // Rooftop mechanical crown + glowing retro neon parapet band!
+          const topH = biome === 'downtown' ? 9 + r2 * 14 : 3.5;
           const crown = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.58, topH, bd * 0.58), roofMat);
           crown.position.y = bh + topH * 0.5;
           bGroup.add(crown);
 
-          if (biome === 'downtown' && r1 > 0.32) {
-            const neonHex = plotSeed % 2 === 0 ? 0x38bdf8 : 0xfbbf24;
-            const trimBand = new THREE.Mesh(
-              new THREE.BoxGeometry(bw + 0.5, 1.0, bd + 0.5),
-              new THREE.MeshBasicMaterial({ color: neonHex }),
-            );
-            trimBand.position.y = bh - 1.6;
-            bGroup.add(trimBand);
+          const trimMat =
+            biome === 'downtown'
+              ? roofNeonMats[plotSeed % 2]
+              : biome === 'camden'
+                ? roofNeonMats[plotSeed % 2 === 0 ? 1 : 3]
+                : biome === 'rosewood'
+                  ? roofNeonMats[plotSeed % 2 === 0 ? 2 : 1]
+                  : roofNeonMats[plotSeed % 2 === 0 ? 3 : 2];
+          const trimBand = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.55, 0.85, bd + 0.55), trimMat);
+          trimBand.position.y = bh - 1.1;
+          bGroup.add(trimBand);
+
+          // Street-facing retro shopfront awning (local +side*X faces directly toward the boulevard!)
+          const streetFaceX = side * (bw * 0.5 + 1.45);
+          const awning = new THREE.Mesh(
+            new THREE.BoxGeometry(3.1, 0.75, bd * 0.86),
+            awningMats[plotSeed % awningMats.length],
+          );
+          awning.position.set(streetFaceX, 5.2, 0);
+          awning.rotation.z = side * -0.26;
+          bGroup.add(awning);
+
+          // Glowing Retro Neon Storefront Sign (alternating projecting blade sign + wide storefront marquee!)
+          const signMat = retroSignMats[plotSeed % retroSignMats.length];
+          if (plotSeed % 2 === 0) {
+            // Projecting perpendicular neon blade sign over the sidewalk (visible from down the street!)
+            const bladeSign = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 0.38), [
+              signCaseMat,
+              signCaseMat,
+              signCaseMat,
+              signCaseMat,
+              signMat,
+              signMat,
+            ]);
+            bladeSign.position.set(side * (bw * 0.5 + 2.5), 8.6 + (r2 * 3.0), (r1 - 0.5) * bd * 0.35);
+            bGroup.add(bladeSign);
+          } else {
+            // Wide glowing retro marquee sign mounted above the shopfront awning!
+            const marqueeSign = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.5, Math.min(11.5, bd * 0.74)), [
+              signMat,
+              signMat,
+              signCaseMat,
+              signCaseMat,
+              signCaseMat,
+              signCaseMat,
+            ]);
+            marqueeSign.position.set(side * (bw * 0.5 + 0.35), 7.6, 0);
+            bGroup.add(marqueeSign);
           }
 
-          if (r1 > 0.55 && (biome === 'rosewood' || biome === 'camden')) {
-            const stackH = 18 + r2 * 20;
-            const stack = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.9, stackH, 7), chimneyRedMat);
-            stack.position.set(bw * 0.24, bh + stackH * 0.5, -bd * 0.24);
+          if (r1 > 0.65 && (biome === 'rosewood' || biome === 'camden')) {
+            const stackH = 14 + r2 * 16;
+            const stack = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.6, stackH, 7), chimneyRedMat);
+            stack.position.set(-side * bw * 0.24, bh + stackH * 0.5, -bd * 0.24);
             bGroup.add(stack);
           }
 
@@ -1436,9 +1562,9 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           bGroup.rotation.y = Math.atan2(tx, tz);
           root.add(bGroup);
 
-          if (r2 < 0.26 && biome === 'camden') {
-            const fence = new THREE.Mesh(new THREE.PlaneGeometry(bw * 1.15, 3.8), fenceMat);
-            fence.position.set(px - rx * side * (bw * 0.55), 1.9, pz - rz * side * (bw * 0.55));
+          if (r2 < 0.22 && biome === 'camden') {
+            const fence = new THREE.Mesh(new THREE.PlaneGeometry(bw * 1.1, 3.6), fenceMat);
+            fence.position.set(px - rx * side * (bw * 0.55), 1.8, pz - rz * side * (bw * 0.55));
             fence.rotation.y = Math.atan2(tx, tz);
             root.add(fence);
           }
@@ -1447,16 +1573,16 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // Instanced Autumn Maple Trees (Rosewood)
+  // Instanced Retro Twilight Autumn Trees (Rosewood)
   if (autumnTrees.length > 0) {
     const trunkInst = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.45, 0.78, 6.2, 6),
-      new THREE.MeshStandardMaterial({ color: 0x3f3124, roughness: 0.94 }),
+      new THREE.CylinderGeometry(0.42, 0.72, 6.2, 6),
+      new THREE.MeshStandardMaterial({ color: 0x2d1e33, roughness: 0.92 }),
       autumnTrees.length,
     );
     const canopyInst = new THREE.InstancedMesh(
-      new THREE.DodecahedronGeometry(4.6, 1),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 }),
+      new THREE.DodecahedronGeometry(4.4, 1),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 }),
       autumnTrees.length,
     );
     for (let i = 0; i < autumnTrees.length; i++) {
@@ -1480,16 +1606,16 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     root.add(trunkInst, canopyInst);
   }
 
-  // Instanced Canyon Evergreen Pines (Gray Point)
+  // Instanced Twilight Canyon Pines (Gray Point)
   if (pineTrees.length > 0) {
     const trunkInst = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.38, 0.65, 5.5, 6),
-      new THREE.MeshStandardMaterial({ color: 0x423023, roughness: 0.94 }),
+      new THREE.MeshStandardMaterial({ color: 0x331f2e, roughness: 0.92 }),
       pineTrees.length,
     );
     const coneInst = new THREE.InstancedMesh(
       new THREE.ConeGeometry(3.8, 12.5, 7),
-      new THREE.MeshStandardMaterial({ color: 0x264d36, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ color: 0x1c4a4f, roughness: 0.84 }),
       pineTrees.length,
     );
     for (let i = 0; i < pineTrees.length; i++) {
@@ -1509,76 +1635,107 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     root.add(trunkInst, coneInst);
   }
 
-  // Instanced Coastal Palm Trees (Point Camden Beach & Promenade!)
+  // Instanced Iconic OutRun Retro Boulevard Palm Trees (multi-frond layered silhouettes!)
   if (palmTrees.length > 0) {
     const trunkInst = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.28, 0.56, 12.5, 6),
-      new THREE.MeshStandardMaterial({ color: 0x7c5c3c, roughness: 0.9 }),
+      new THREE.CylinderGeometry(0.24, 0.56, 13.4, 6),
+      new THREE.MeshStandardMaterial({ color: 0x3b2438, roughness: 0.86 }),
       palmTrees.length,
     );
-    const crownInst = new THREE.InstancedMesh(
-      new THREE.ConeGeometry(5.6, 2.8, 7),
-      new THREE.MeshStandardMaterial({ color: 0x2e8b44, roughness: 0.78 }),
-      palmTrees.length,
-    );
+    const crownMat = new THREE.MeshStandardMaterial({
+      color: 0x155e63,
+      emissive: 0x0b2e3b,
+      emissiveIntensity: 0.35,
+      roughness: 0.72,
+    });
+    const frondGeo = new THREE.BoxGeometry(0.95, 0.22, 6.2);
+    const frondsPerPalm = 5;
+    const frondInst = new THREE.InstancedMesh(frondGeo, crownMat, palmTrees.length * frondsPerPalm);
+
+    let fIdx = 0;
     for (let i = 0; i < palmTrees.length; i++) {
       const tp = palmTrees[i];
-      dummy.position.set(tp.x, 6.2 * tp.scale, tp.z);
+      dummy.position.set(tp.x, 6.6 * tp.scale, tp.z);
       dummy.scale.setScalar(tp.scale);
-      dummy.rotation.set(0.08, tp.yaw, 0.06);
+      dummy.rotation.set(0.08, tp.yaw, 0.05);
       dummy.updateMatrix();
       trunkInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(tp.x + Math.sin(tp.yaw) * 0.7, 12.4 * tp.scale, tp.z + Math.cos(tp.yaw) * 0.7);
-      dummy.scale.set(tp.scale * 1.15, tp.scale * 0.9, tp.scale * 1.15);
-      dummy.rotation.set(0, tp.yaw, 0);
-      dummy.updateMatrix();
-      crownInst.setMatrixAt(i, dummy.matrix);
+      const topX = tp.x + Math.sin(tp.yaw) * 0.85 * tp.scale;
+      const topY = 13.0 * tp.scale;
+      const topZ = tp.z + Math.cos(tp.yaw) * 0.85 * tp.scale;
+      for (let f = 0; f < frondsPerPalm; f++) {
+        const ang = tp.yaw + (f / frondsPerPalm) * Math.PI * 2;
+        dummy.position.set(
+          topX + Math.sin(ang) * 2.5 * tp.scale,
+          topY - 0.35 * tp.scale,
+          topZ + Math.cos(ang) * 2.5 * tp.scale,
+        );
+        dummy.rotation.set(0.32, ang, 0);
+        dummy.scale.setScalar(tp.scale);
+        dummy.updateMatrix();
+        frondInst.setMatrixAt(fIdx++, dummy.matrix);
+      }
     }
     trunkInst.instanceMatrix.needsUpdate = true;
-    crownInst.instanceMatrix.needsUpdate = true;
-    root.add(trunkInst, crownInst);
+    frondInst.instanceMatrix.needsUpdate = true;
+    root.add(trunkInst, frondInst);
   }
 
-  // Instanced Street Lamps with Biome-Tinted Bulbs!
+  // Instanced Retro Boulevard Street Lamps with Cantilever Arm & Vibrant Glowing Globes!
   if (streetLampPositions.length > 0) {
     const lampCount = streetLampPositions.length;
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x252842, roughness: 0.42, metalness: 0.78 });
     const poleInst = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.16, 0.22, 10.2, 6),
-      new THREE.MeshStandardMaterial({ color: 0x3b3e44, roughness: 0.5, metalness: 0.72 }),
+      new THREE.CylinderGeometry(0.16, 0.24, 10.6, 6),
+      poleMat,
       lampCount,
     );
+    const armInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.2, 0.22, 0.22), poleMat, lampCount);
     const bulbInst = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(1.3, 0.3, 0.56),
+      new THREE.SphereGeometry(0.62, 8, 8),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
       lampCount,
     );
     for (let i = 0; i < lampCount; i++) {
       const lp = streetLampPositions[i];
-      dummy.position.set(lp.x, 5.1, lp.z);
+      dummy.position.set(lp.x, 5.3, lp.z);
       dummy.scale.set(1, 1, 1);
       dummy.rotation.set(0, lp.yaw, 0);
       dummy.updateMatrix();
       poleInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(lp.x, 10.1, lp.z);
+      // Cantilever arm reaching back over the street curb
+      const armDirX = Math.cos(lp.yaw) * lp.side;
+      const armDirZ = -Math.sin(lp.yaw) * lp.side;
+      dummy.position.set(lp.x + armDirX * 1.45, 10.45, lp.z + armDirZ * 1.45);
+      dummy.rotation.set(0, lp.yaw, 0);
+      dummy.updateMatrix();
+      armInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(lp.x + armDirX * 2.85, 10.15, lp.z + armDirZ * 2.85);
       dummy.updateMatrix();
       bulbInst.setMatrixAt(i, dummy.matrix);
       tempColor.setHex(
         lp.biome === 'downtown'
-          ? 0x7dd3fc
+          ? i % 2 === 0
+            ? 0x38bdf8
+            : 0xf472b6
           : lp.biome === 'camden'
-            ? 0xa7f3d0
+            ? i % 2 === 0
+              ? 0xff5c93
+              : 0x2dd4bf
             : lp.biome === 'graypoint'
-              ? 0xfdba74
-              : 0xfde68a,
+              ? 0xff9f43
+              : 0xffd166,
       );
       bulbInst.setColorAt(i, tempColor);
     }
     poleInst.instanceMatrix.needsUpdate = true;
+    armInst.instanceMatrix.needsUpdate = true;
     bulbInst.instanceMatrix.needsUpdate = true;
     if (bulbInst.instanceColor) bulbInst.instanceColor.needsUpdate = true;
-    root.add(poleInst, bulbInst);
+    root.add(poleInst, armInst, bulbInst);
   }
 
   // 7. Pursuit Breakers placed directly on 10 key Rockport road junctions!
@@ -1766,15 +1923,15 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     });
   }
 
-  // 10. Illuminated Street-Racing Roadside Billboards (24 vibrant signs across all 10 km!)
+  // 10. Illuminated 80s/90s Retro Street-Racing Roadside Billboards (24 vibrant signs across all 10 km!)
   const billboardDesigns: Array<[string, string, string]> = [
-    ['ROCKPORT 10KM EXPRESSWAY', 'BLACKLIST TOP 15 · NO LIMITS', '#f59e0b'],
-    ['NITROUS LAB · N2O', 'MAX BOOST INJECTION SYSTEMS', '#a3e635'],
-    ['DOWNTOWN SKYLINE', 'MIDNIGHT FINANCIAL CIRCUIT', '#38bdf8'],
-    ['PALM COAST BEACH', 'CAMDEN OCEANFRONT SPRINTS', '#34d399'],
-    ['RED ROCK TUNNELS', 'GRAY POINT CLIFF SWITCHBACKS', '#fb923c'],
-    ['MOST WANTED HEAT 5', 'OUTRUN ROCKPORT PD INTERCEPTORS', '#ef4444'],
-    ['ROSEWOOD STADIUM', 'FULL THROTTLE HIGHWAY 99', '#fbbf24'],
+    ['OUTRUN ROCKPORT', 'BLACKLIST TOP 15 · NO LIMITS', '#ff2a85'],
+    ['TURBO NITROUS 88', 'MAX BOOST INJECTION LAB', '#22d3ee'],
+    ['NEON DOWNTOWN', 'MIDNIGHT ARCADE CIRCUIT', '#a855f7'],
+    ['MIAMI PALM STRIP', 'CAMDEN SUNSET CRUISE', '#ff5c93'],
+    ['SUNSET CANYON', 'GRAY POINT TUNNEL RUN', '#ff8a5b'],
+    ['MOST WANTED HEAT 5', 'OUTRUN ROCKPORT PD', '#ff2e63'],
+    ['ROSEWOOD DRIVE-IN', 'RETRO BOULEVARD 99', '#ffbe0b'],
   ];
   const bbStride = Math.max(1, Math.floor(billboardCandidates.length / 24));
   let bbCount = 0;
