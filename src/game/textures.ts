@@ -15,7 +15,7 @@ function finalizeTexture(canvas: HTMLCanvasElement, repeatX = 1, repeatY = 1, ma
 }
 
 export function getAsphaltTexture(maxAniso = 8): THREE.CanvasTexture {
-  const key = 'asphalt_retro_street_v4';
+  const key = 'asphalt_charcoal_street_v5';
   if (textureCache.has(key)) return textureCache.get(key)!;
 
   const canvas = document.createElement('canvas');
@@ -23,66 +23,75 @@ export function getAsphaltTexture(maxAniso = 8): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  // Rain-slicked midnight-indigo retro boulevard tarmac
-  ctx.fillStyle = '#151626';
+  // Rich dark charcoal asphalt tarmac
+  ctx.fillStyle = '#181a20';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle retro asphalt aggregate grain with cool violet-blue twilight sheen
-  for (let i = 0; i < 8500; i++) {
+  // Realistic fine mineral aggregate grain (subtle charcoal variation)
+  for (let i = 0; i < 9500; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    const v = 18 + Math.floor(Math.random() * 24);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 16})`;
+    const v = 19 + Math.floor(Math.random() * 24);
+    ctx.fillStyle = `rgb(${v},${v + 1},${v + 4})`;
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Glossy wet twilight sheen & subtle dark rubber tire tracks in all 4 lanes
-  const laneTracks = [90, 168, 344, 422];
+  // Subtle dark rubber-worn wheel tracks in all 4 lanes
+  const laneTracks = [92, 168, 344, 420];
   for (const tx of laneTracks) {
-    const grad = ctx.createLinearGradient(tx - 26, 0, tx + 26, 0);
-    grad.addColorStop(0, 'rgba(12,14,28,0)');
-    grad.addColorStop(0.45, 'rgba(6,7,16,0.62)');
-    grad.addColorStop(0.55, 'rgba(84,118,210,0.09)');
-    grad.addColorStop(1, 'rgba(12,14,28,0)');
+    const grad = ctx.createLinearGradient(tx - 24, 0, tx + 24, 0);
+    grad.addColorStop(0, 'rgba(10,11,15,0)');
+    grad.addColorStop(0.5, 'rgba(7,8,12,0.52)');
+    grad.addColorStop(1, 'rgba(10,11,15,0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(tx - 26, 0, 52, 512);
+    ctx.fillRect(tx - 24, 0, 48, 512);
   }
 
-  // Subtle horizontal street expansion seams (classic arcade sense of speed!)
-  ctx.fillStyle = 'rgba(7, 8, 18, 0.42)';
+  // Subtle shoulder rumble strip groove outside the solid edge lines
+  ctx.fillStyle = 'rgba(11, 13, 18, 0.72)';
+  ctx.fillRect(0, 0, 14, 512);
+  ctx.fillRect(498, 0, 14, 512);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  for (let y = 0; y < 512; y += 16) {
+    ctx.fillRect(2, y, 9, 6);
+    ctx.fillRect(501, y, 9, 6);
+  }
+
+  // Subtle asphalt expansion joints for tactile speed perception
+  ctx.fillStyle = 'rgba(8, 9, 13, 0.45)';
   for (let y = 0; y < 512; y += 128) {
-    ctx.fillRect(0, y, 512, 3);
+    ctx.fillRect(14, y, 484, 3);
   }
 
-  // Crisp glowing retro cyan-tinted white outer shoulder lines
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
-  ctx.fillRect(8, 0, 22, 512);
-  ctx.fillRect(482, 0, 22, 512);
-  ctx.fillStyle = '#e0f7ff';
-  ctx.fillRect(14, 0, 10, 512);
-  ctx.fillRect(488, 0, 10, 512);
+  // Crisp solid high-visibility off-white outer edge lines
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.18)';
+  ctx.fillRect(13, 0, 15, 512);
+  ctx.fillRect(484, 0, 15, 512);
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(16, 0, 9, 512);
+  ctx.fillRect(487, 0, 9, 512);
 
-  // Luminous OutRun warm sunset-gold double center stripes with warm glow halo
-  ctx.fillStyle = 'rgba(255, 166, 43, 0.28)';
-  ctx.fillRect(234, 0, 44, 512);
-  ctx.fillStyle = '#ffbe3b';
-  ctx.fillRect(243, 0, 9, 512);
-  ctx.fillRect(260, 0, 9, 512);
+  // Crisp double amber-gold center divider stripes
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+  ctx.fillRect(236, 0, 40, 512);
+  ctx.fillStyle = '#fbbf24';
+  ctx.fillRect(243, 0, 8, 512);
+  ctx.fillRect(261, 0, 8, 512);
 
-  // Crisp bright ice-white dashed lane dividers
-  ctx.fillStyle = 'rgba(241, 245, 255, 0.92)';
-  for (let y = 14; y < 512; y += 64) {
+  // Crisp bright white dashed lane dividers
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+  for (let y = 12; y < 512; y += 64) {
     ctx.fillRect(128, y, 7, 34);
     ctx.fillRect(377, y, 7, 34);
   }
 
-  // Glowing retro reflective cat's-eye road studs (amber center + neon cyan edges)
+  // Reflective road cat's-eye studs (amber center + cool white/cyan edge markers)
   for (let y = 32; y < 512; y += 128) {
-    ctx.fillStyle = '#fff3b0';
+    ctx.fillStyle = '#fde68a';
     ctx.fillRect(253, y, 6, 9);
     ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(26, y + 60, 5, 8);
-    ctx.fillRect(481, y + 60, 5, 8);
+    ctx.fillRect(27, y + 60, 5, 8);
+    ctx.fillRect(480, y + 60, 5, 8);
   }
 
   const tex = finalizeTexture(canvas, 1, 1, maxAniso);

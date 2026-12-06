@@ -318,6 +318,13 @@ export interface HudSnapshot {
   speedbreaker: number; // 0..1
   speedbreakerActive: boolean;
   drifting: boolean;
+  driftScore: number;
+  driftMultiplier: number;
+  airTimeSec: number;
+  stuntCallout: string | null;
+  stuntCalloutPoints: number;
+  totalStuntScore: number;
+  onShoulder: boolean;
   district: DistrictId;
   districtName: string;
   areaName: string;

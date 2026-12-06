@@ -27,6 +27,7 @@ export interface BuiltCarRig {
   aeroMat: THREE.MeshPhysicalMaterial;
   rimMat: THREE.MeshStandardMaterial;
   caliperMat: THREE.MeshStandardMaterial;
+  brakeDiscMat: THREE.MeshStandardMaterial;
   exhaustGlowMat?: THREE.MeshStandardMaterial;
   underglowMat?: THREE.MeshBasicMaterial;
   lightBarRed?: THREE.MeshStandardMaterial;
@@ -1907,6 +1908,8 @@ export function buildVehicleMesh(
     roughness: 0.26,
     metalness: 0.88,
     envMapIntensity: 1.2,
+    emissive: new THREE.Color(0xff3d00),
+    emissiveIntensity: 0,
   });
 
   const caliperMat = new THREE.MeshStandardMaterial({
@@ -2191,6 +2194,7 @@ export function buildVehicleMesh(
     aeroMat: carbonMat,
     rimMat,
     caliperMat,
+    brakeDiscMat: rotorMat,
     exhaustGlowMat,
     underglowMat,
     lightBarRed,

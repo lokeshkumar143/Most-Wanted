@@ -1321,6 +1321,18 @@ export interface RoadProjection {
   edgeId: string;
   pointIndex: number;
   segT: number;
+  edgeHalfWidth: number;
+  nearIntersection: boolean;
+}
+
+// Single Source of Truth for drivable asphalt half-width on any Rockport road edge.
+// Shared identically by 3D road ribbons, raised curbs, guardrails, and collision boundaries.
+export function getRoadEdgeHalfWidth(edgeId: string): number {
+  const edge = EDGE_BY_ID[edgeId];
+  if (edge && edge.isHighway && !edge.isTunnel && !edge.isEscapeBridge) {
+    return ROAD_HALF_WIDTH + 1.6;
+  }
+  return ROAD_HALF_WIDTH;
 }
 
 // Ultra-fast O(1) spatial-grid projection onto the 10 km x 10 km Rockport road network!
@@ -1377,6 +1389,17 @@ export function projectOntoRoadNetwork(
     }
   }
 
+  const edge = EDGE_BY_ID[bestEdgeId];
+  const edgeHalfWidth = getRoadEdgeHalfWidth(bestEdgeId);
+  let nearIntersection = false;
+  if (edge && edge.points.length >= 2) {
+    const segBase = edge.cumDist[bestPointIndex] ?? 0;
+    const segNext = edge.cumDist[bestPointIndex + 1] ?? edge.length;
+    const distAlong = segBase + (segNext - segBase) * bestSegT;
+    const junctionMargin = edgeHalfWidth + 8;
+    nearIntersection = distAlong <= junctionMargin || edge.length - distAlong <= junctionMargin;
+  }
+
   return {
     closestX: bestX,
     closestZ: bestZ,
@@ -1387,6 +1410,8 @@ export function projectOntoRoadNetwork(
     edgeId: bestEdgeId,
     pointIndex: bestPointIndex,
     segT: bestSegT,
+    edgeHalfWidth,
+    nearIntersection,
   };
 }
 
