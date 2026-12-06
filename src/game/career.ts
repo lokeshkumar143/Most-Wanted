@@ -1,0 +1,185 @@
+import { BLACKLIST_RIVALS, DEFAULT_UPGRADES, getCarSpec } from './data';
+import type {
+  BlacklistRival,
+  CareerState,
+  OwnedCar,
+  RewardMarkerOption,
+} from './types';
+
+const STORAGE_KEY = 'nfs_mw_rockport_career_v1';
+
+export function createOwnedCar(specId: string, customVisuals?: OwnedCar['visuals'], maxed = false): OwnedCar {
+  const spec = getCarSpec(specId);
+  return {
+    instanceId: `${specId}_${Math.random().toString(36).slice(2, 8)}`,
+    specId,
+    upgrades: maxed
+      ? {
+          engine: 4,
+          transmission: 4,
+          turbo: 4,
+          suspension: 4,
+          brakes: 4,
+          tyres: 4,
+          nitrous: 4,
+        }
+      : { ...DEFAULT_UPGRADES },
+    visuals: customVisuals ? { ...customVisuals } : { ...spec.defaultVisuals },
+    impoundStrikes: 0,
+    heatLevel: 1,
+  };
+}
+
+export function createInitialCareer(): CareerState {
+  const m3 = createOwnedCar('bmw_m3_gtr', undefined, true);
+  return {
+    started: false,
+    prologueDone: false,
+    storyChapter: 'ch1_arrival',
+    cash: 25000,
+    bounty: 0,
+    currentTargetRank: 15,
+    finalEscapeActive: false,
+    finalEscapeDone: false,
+    ownedCars: [m3],
+    activeCarId: m3.instanceId,
+    completedEventIds: [],
+    completedMilestoneIds: [],
+    defeatedRanks: [],
+    completedChallengeIds: [],
+    getOutOfJailPasses: 1,
+    uniquePerfTokens: 0,
+    rapSheet: {
+      totalBounty: 0,
+      highestSingleBounty: 0,
+      totalCostToState: 0,
+      totalInfractions: 0,
+      pursuitsEvaded: 0,
+      timesBusted: 0,
+      copsDisabled: 0,
+      roadblocksDodged: 0,
+      spikeStripsEvaded: 0,
+      longestPursuitSec: 0,
+      racesWon: 0,
+      racesEntered: 0,
+      topSpeedMph: 0,
+    },
+  };
+}
+
+export function loadCareer(): CareerState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createInitialCareer();
+    const parsed = JSON.parse(raw) as CareerState;
+    if (!parsed || !Array.isArray(parsed.ownedCars) || parsed.ownedCars.length === 0) {
+      return createInitialCareer();
+    }
+    return parsed;
+  } catch {
+    return createInitialCareer();
+  }
+}
+
+export function saveCareer(career: CareerState) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(career));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function resetCareer(): CareerState {
+  const fresh = createInitialCareer();
+  saveCareer(fresh);
+  return fresh;
+}
+
+export function getActiveCar(career: CareerState): OwnedCar {
+  return career.ownedCars.find((c) => c.instanceId === career.activeCarId) || career.ownedCars[0];
+}
+
+export function getCurrentRival(career: CareerState): BlacklistRival | null {
+  if (career.currentTargetRank <= 0) return null;
+  return BLACKLIST_RIVALS.find((r) => r.rank === career.currentTargetRank) || null;
+}
+
+export function getRivalProgress(career: CareerState, rival: BlacklistRival) {
+  // Count non-boss races won since previous rival or overall scaled progression
+  const defeatedCount = career.defeatedRanks.length;
+  const totalWins = career.rapSheet.racesWon;
+  const winsNeededCumulative = Math.max(rival.requiredWins, (defeatedCount + 1) * 2);
+  const winsCurrent = Math.min(rival.requiredWins, Math.max(0, totalWins - defeatedCount * 2));
+  const winsMet = totalWins >= winsNeededCumulative || winsCurrent >= rival.requiredWins;
+
+  const milestonesDone = rival.milestones.filter((m) =>
+    career.completedMilestoneIds.includes(m.id),
+  ).length;
+  const milestonesMet = milestonesDone >= rival.requiredMilestones;
+  const bountyMet = career.bounty >= rival.requiredBounty;
+
+  return {
+    winsCurrent: winsMet ? rival.requiredWins : winsCurrent,
+    winsRequired: rival.requiredWins,
+    winsMet,
+    milestonesDone,
+    milestonesRequired: rival.requiredMilestones,
+    milestonesMet,
+    bountyCurrent: career.bounty,
+    bountyRequired: rival.requiredBounty,
+    bountyMet,
+    canChallenge: winsMet && milestonesMet && bountyMet,
+  };
+}
+
+export function generateRewardMarkers(rival: BlacklistRival): RewardMarkerOption[] {
+  const spec = getCarSpec(rival.carSpecId);
+  const cashBonus = Math.round((17 - rival.rank) * 9000);
+  const options: RewardMarkerOption[] = [
+    {
+      id: 'pink_slip',
+      type: 'pinkSlip',
+      title: `Pink Slip: ${spec.brand} ${spec.name}`,
+      detail: `Claim ${rival.name}'s custom ${spec.name} directly into your Safehouse.`,
+    },
+    {
+      id: 'cash_bonus',
+      type: 'cash',
+      title: `Bonus Cash: $${cashBonus.toLocaleString()}`,
+      detail: 'Underground syndicate payout straight to your career bankroll.',
+      cashAmount: cashBonus,
+    },
+    {
+      id: 'unique_perf',
+      type: 'uniquePerf',
+      title: 'Junkman Performance Token',
+      detail: 'Free top-tier upgrade install on any performance category.',
+    },
+    {
+      id: 'unique_visual',
+      type: 'uniqueVisual',
+      title: 'Unique Blacklist Visual Kit',
+      detail: 'Unlocks custom metallic finish & bonus $6,500 cash.',
+      cashAmount: 6500,
+    },
+    {
+      id: 'out_of_jail',
+      type: 'outOfJail',
+      title: 'Get Out of Jail Free Marker',
+      detail: 'Automatically waives arrest fine and impound strike once.',
+    },
+    {
+      id: 'impound_clear',
+      type: 'impoundPass',
+      title: 'Impound Strike Release',
+      detail: 'Clears all impound strikes on your active car + $5,000 cash.',
+      cashAmount: 5000,
+    },
+  ];
+  // Shuffle deterministically-ish with random order so player genuinely picks 2 hidden markers
+  for (let i = options.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [options[i], options[j]] = [options[j], options[i]];
+  }
+  return options;
+}

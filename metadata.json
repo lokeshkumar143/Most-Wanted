@@ -1,0 +1,6 @@
+{
+  "name": "Most Wanted: Rockport",
+  "description": "An open-world 3D street racing and police pursuit game set in Rockport City. Climb the 15-racer Blacklist, customize iconic vehicles, evade Heat 6 pursuits, and reclaim your stolen BMW M3 GTR.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

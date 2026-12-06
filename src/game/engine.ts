@@ -1,0 +1,3412 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { SoundEngine } from './audio';
+import { buildPoliceHelicopter, buildVehicleMesh, type BuiltCarRig } from './carBuilder';
+import {
+  BLACKLIST_RIVALS,
+  BROKEN_BRIDGE_POS,
+  CAR_SPECS,
+  CHALLENGE_SERIES,
+  getCarSpec,
+  getComputedCarStats,
+  RACE_EVENTS,
+  SAFEHOUSE_POS,
+} from './data';
+import type {
+  ActivePursuitHud,
+  ActiveRaceHud,
+  ChallengeMission,
+  HudSnapshot,
+  MinimapEntity,
+  OwnedCar,
+  PursuitEndResult,
+  PursuitStage,
+  RaceEvent,
+  RaceFinishResult,
+} from './types';
+import {
+  ADJACENCY,
+  buildRouteFromNodeIds,
+  EDGE_POLYLINES,
+  findShortestNodePath,
+  getBiomeAt,
+  getBiomeDisplayName,
+  getEscapeBridgeProgress,
+  getNearestRoadNode,
+  getOutgoingHeadingFromNode,
+  NODE_BY_ID,
+  projectOntoRoadNetwork,
+  ROAD_HALF_WIDTH,
+  type BiomeId,
+  type RoadEdgePolyline,
+} from './rockportGraph';
+import {
+  buildRockportWorld,
+  getDistrictAt,
+  getRockportGroundHeight,
+  type RockportWorld,
+} from './world';
+
+// Module-level reusable math helpers (zero GC inside animation loop)
+const _v3A = new THREE.Vector3();
+const _v3B = new THREE.Vector3();
+const _v3C = new THREE.Vector3();
+const _dummy = new THREE.Object3D();
+
+interface InputState {
+  forward: boolean;
+  backward: boolean;
+  left: boolean;
+  right: boolean;
+  handbrake: boolean;
+  nitrous: boolean;
+  speedbreaker: boolean;
+}
+
+interface AiRacer {
+  id: string;
+  name: string;
+  rig: BuiltCarRig;
+  x: number;
+  z: number;
+  heading: number;
+  speed: number; // m/s
+  maxSpeed: number;
+  accel: number;
+  waypointIdx: number;
+  lap: number;
+  finished: boolean;
+  eliminated: boolean;
+  speedtrapTotal: number;
+  laneOffset: number;
+}
+
+interface PoliceUnit {
+  id: string;
+  kind: 'civic' | 'state' | 'corvette' | 'cross' | 'rhino';
+  rig: BuiltCarRig;
+  x: number;
+  z: number;
+  heading: number;
+  speed: number;
+  maxSpeed: number;
+  disabled: boolean;
+  disableTimer: number;
+  hitCooldown: number;
+}
+
+interface RoadblockEntity {
+  id: string;
+  x: number;
+  z: number;
+  heading: number;
+  hasSpikes: boolean;
+  passed: boolean;
+  hitSpikes: boolean;
+  group: THREE.Group;
+  barricadeMesh?: THREE.Mesh;
+}
+
+interface TrafficCar {
+  rig: BuiltCarRig;
+  edge: RoadEdgePolyline;
+  reversed: boolean;
+  segIdx: number;
+  segT: number;
+  laneOffset: number;
+  speed: number;
+  x: number;
+  z: number;
+  heading: number;
+  nearMissCooldown: number;
+  spinoutTimer: number;
+}
+
+interface AccidentScene {
+  id: string;
+  x: number;
+  z: number;
+  heading: number;
+  group: THREE.Group;
+  copRig: BuiltCarRig;
+  hazardMat: THREE.MeshBasicMaterial;
+  flareMat: THREE.MeshBasicMaterial;
+  smokeTimer: number;
+  dodgeCooldown: number;
+  hitCooldown: number;
+}
+
+interface Particle {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+  scale: number;
+  color: THREE.Color;
+}
+
+export interface EngineCallbacks {
+  onHudUpdate: (hud: HudSnapshot) => void;
+  onRaceFinish: (result: RaceFinishResult) => void;
+  onPursuitEnd: (result: PursuitEndResult) => void;
+  onInteractPrompt: (prompt: NonNullable<HudSnapshot['nearbyPrompt']>) => void;
+  onSpeedCameraHit: (speedMph: number) => void;
+  onOpenPause: () => void;
+}
+
+export type EngineViewMode = 'title' | 'playing' | 'garage' | 'paused';
+
+const RADIO_LINES = [
+  'Dispatch: All units, suspect vehicle spotted exceeding speed limit in Rockport.',
+  'Unit 4: Visual on suspect! Requesting backup and rolling roadblocks ahead.',
+  'Dispatch: Heat elevated — deploying State Pursuit cruisers and Heavy Rhino SUVs.',
+  'Sgt. Cross: Box that racer in! Deploy spike strips on the next arterial!',
+  'Air-1 Helicopter: Overhead visual locked on suspect. Maintaining spotlight tracking.',
+  'Dispatch: Federal Corvette interceptors cleared for high-speed pursuit!',
+];
+
+export class MostWantedEngine {
+  private container: HTMLDivElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private isSoftwareGl: boolean;
+  private maxAniso: number;
+  private world: RockportWorld;
+  public sound: SoundEngine;
+  private callbacks: EngineCallbacks;
+
+  private frameId = 0;
+  private disposed = false;
+  private lastTime = 0;
+  private hudThrottle = 0;
+
+  private viewMode: EngineViewMode = 'title';
+  private cameraMode: 'chase' | 'hood' | 'far' = 'chase';
+  private titleOrbitAngle = 0.6;
+  private garageOrbitAngle = 0.85;
+
+  // Player vehicle state
+  private activeCar: OwnedCar;
+  private playerRig!: BuiltCarRig;
+  private px = SAFEHOUSE_POS.x;
+  private py = 0;
+  private pz = SAFEHOUSE_POS.z;
+  private pVy = 0;
+  private pHeading = getOutgoingHeadingFromNode('rw_safehouse');
+  private pSpeed = 0; // m/s (1 m/s ≈ 2.237 mph)
+  private pSteerVisual = 0;
+  private pDriftSlip = 0;
+  private pNitrous = 1.0;
+  private pSpeedbreaker = 1.0;
+  private pGear = 1;
+  private pPrevGear = 1;
+  private pRpm = 1150;
+  private pShiftTimer = 0;
+  private pShiftCooldown = 0;
+  private pShiftFlash = 0;
+  private pShiftPitchKick = 0;
+  private pShiftCamKick = 0;
+  private pAirflowIntensity = 0;
+  private pAeroForceKn = 0;
+  private pTirePunctureSec = 0;
+  private pMaxSpeedMs = 68;
+  private pAccelMs2 = 16;
+  private pHandlingFactor = 1.0;
+
+  // Game feel
+  private hitstopSec = 0;
+  private shakeIntensity = 0;
+  private bannerText: string | null = null;
+  private bannerTone: HudSnapshot['bannerTone'] = 'amber';
+  private bannerTimer = 0;
+
+  // Dynamic camera smoothing
+  private camPos = new THREE.Vector3(SAFEHOUSE_POS.x - 10, 6, SAFEHOUSE_POS.z - 10);
+  private camLook = new THREE.Vector3(SAFEHOUSE_POS.x, 1, SAFEHOUSE_POS.z);
+  private currentFov = 62;
+
+  // Input state
+  private keys: InputState = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    handbrake: false,
+    nitrous: false,
+    speedbreaker: false,
+  };
+
+  // Race / Event state
+  private currentRace: RaceEvent | null = null;
+  private currentChallenge: ChallengeMission | null = null;
+  private isFinalEscape = false;
+  private raceElapsed = 0;
+  private raceLap = 1;
+  private raceWpIdx = 1;
+  private raceTimeRemaining = 0;
+  private raceSpeedtrapTotal = 0;
+  private dragShiftFeedback = '';
+  private dragShiftFeedbackTimer = 0;
+  private sabotageTriggered = false;
+  private aiRacers: AiRacer[] = [];
+  private checkpointGateMesh: THREE.Group;
+  private nextChevronWallMesh: THREE.Group;
+  private chevronTexture: THREE.CanvasTexture;
+  private headlightGlowMesh: THREE.Mesh;
+  private gpsTarget: { x: number; z: number; label: string } | null = null;
+  private cachedRoutePoints: Array<{ x: number; z: number }> = [];
+  private lastRouteNodeId = '';
+
+  // Police Pursuit state
+  private pursuitStage: PursuitStage = 'none';
+  private heatLevel = 1;
+  private heatProgress = 0;
+  private pursuitBounty = 0;
+  private pursuitCost = 0;
+  private pursuitDuration = 0;
+  private copsDisabled = 0;
+  private roadblocksPassed = 0;
+  private spikeStripsEvaded = 0;
+  private infractions = 0;
+  private evadeProgress = 0;
+  private bustedProgress = 0;
+  private cooldownProgress = 0;
+  private inHidingSpot = false;
+  private radioMessage = '';
+  private radioTimer = 0;
+  private policeUnits: PoliceUnit[] = [];
+  private roadblocks: RoadblockEntity[] = [];
+  private roadblockSpawnTimer = 14;
+  private helicopter: ReturnType<typeof buildPoliceHelicopter>;
+  private heliActive = false;
+
+  // Civilian traffic, roaming Rockport PD Patrols & Live Road Accident Scenes
+  private traffic: TrafficCar[] = [];
+  private patrolCops: TrafficCar[] = [];
+  private accidents: AccidentScene[] = [];
+  private nearMissStreak = 0;
+  private nearMissStreakTimer = 0;
+
+  // Dynamic Biome Atmosphere, Tunnels & Traffic Signals
+  private currentBiome: BiomeId = 'rosewood';
+  private biomeColorCurrent = new THREE.Color(0xd6a777);
+  private biomeColorTarget = new THREE.Color(0xd6a777);
+  private inTunnel = false;
+  private nearbySignal: 'red' | 'yellow' | 'green' | null = null;
+  private signalByNodeId: Map<string, RockportWorld['trafficSignals'][number]> = new Map();
+
+  // Pooled particle system (smoke + sparks)
+  private particles: Particle[] = [];
+  private particleMesh: THREE.InstancedMesh;
+  private readonly maxParticles = 96;
+
+  // Pooled 3D High-Speed Aerodynamic Airflow / Wind Streaks ("Speed Air Force")
+  private airflowMesh: THREE.InstancedMesh;
+  private airflowMat: THREE.MeshBasicMaterial;
+  private readonly maxAirflowStreaks = 48;
+  private airflowOffsets: Array<{
+    lateral: number;
+    height: number;
+    phase: number;
+    speedMul: number;
+    wingtip: boolean;
+  }> = [];
+
+  // Key lights
+  private sunLight: THREE.DirectionalLight;
+
+  constructor(container: HTMLDivElement, initialCar: OwnedCar, callbacks: EngineCallbacks) {
+    this.container = container;
+    this.activeCar = initialCar;
+    this.callbacks = callbacks;
+    this.sound = new SoundEngine();
+
+    // Detect Software WebGL strictly from renderer string
+    this.isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement('canvas').getContext('webgl2');
+        if (!probe) return true;
+        const ext = probe.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+        const gpu = String(probe.getParameter(param));
+        probe.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.16;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+
+    this.maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    container.appendChild(this.renderer.domElement);
+
+    // WebGL context safety
+    this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+    });
+
+    // Crisp Golden-Hour Sunset Street-Racing Atmosphere tuned for 10 x 10 km long-range clarity
+    this.scene = new THREE.Scene();
+    const horizonHex = 0xd6a777;
+    this.scene.background = new THREE.Color(horizonHex);
+    this.scene.fog = new THREE.FogExp2(horizonHex, 0.00022);
+
+    // Procedural Studio Environment Map for glossy PBR car paint reflections
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    // Camera (far plane 4800m so towering landmarks, bridges & mountains across 10 km stay visible!)
+    this.camera = new THREE.PerspectiveCamera(
+      64,
+      (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight),
+      0.3,
+      4800,
+    );
+
+    // Vivid golden-hour sunset key + cool twilight sky fill so streets & curves pop cleanly
+    const hemi = new THREE.HemisphereLight(0xaad0f5, 0x3b332b, 1.05);
+    this.scene.add(hemi);
+
+    this.sunLight = new THREE.DirectionalLight(0xffe4b0, 2.55);
+    this.sunLight.position.set(95, 130, 75);
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 320;
+    const sd = 85;
+    this.sunLight.shadow.camera.left = -sd;
+    this.sunLight.shadow.camera.right = sd;
+    this.sunLight.shadow.camera.top = sd;
+    this.sunLight.shadow.camera.bottom = -sd;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.02;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    const rimLight = new THREE.DirectionalLight(0x7cc4fa, 0.65);
+    rimLight.position.set(-80, 60, -90);
+    this.scene.add(rimLight);
+
+    // Build Open-World Rockport City
+    this.world = buildRockportWorld(this.maxAniso);
+    this.scene.add(this.world.root);
+
+    // Build Street-Racing Scrolling Neon-Amber Chevron Texture
+    this.chevronTexture = this.createChevronTexture();
+
+    // Build Player Vehicle + Forward Headlight Road Glow Cone
+    this.headlightGlowMesh = this.createHeadlightGlowMesh();
+    this.scene.add(this.headlightGlowMesh);
+    this.rebuildPlayerCar(initialCar);
+
+    // Build Reusable Street-Racing Holographic Checkpoint Gate & Next-Corner Chevron Barrier
+    this.checkpointGateMesh = this.createCheckpointGate();
+    this.checkpointGateMesh.visible = false;
+    this.scene.add(this.checkpointGateMesh);
+
+    this.nextChevronWallMesh = this.createTurnChevronWall();
+    this.nextChevronWallMesh.visible = false;
+    this.scene.add(this.nextChevronWallMesh);
+
+    // Build Police Helicopter (hidden until Heat 4+)
+    this.helicopter = buildPoliceHelicopter();
+    this.helicopter.group.visible = false;
+    this.scene.add(this.helicopter.group);
+
+    // Index live 3D Traffic Signals by node ID for O(1) AI red-light stopping
+    for (const sig of this.world.trafficSignals) {
+      this.signalByNodeId.set(sig.nodeId, sig);
+    }
+
+    // Build Streaming Civilian Traffic, Free-Roam Police Patrols & Real-World Road Accident Scenes!
+    this.spawnTraffic();
+    this.spawnPatrolCops();
+    this.spawnAccidents();
+
+    // Build Pooled Instanced Particle System
+    const pGeo = new THREE.DodecahedronGeometry(0.42, 0);
+    const pMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+    });
+    this.particleMesh = new THREE.InstancedMesh(pGeo, pMat, this.maxParticles);
+    this.particleMesh.frustumCulled = false;
+    for (let i = 0; i < this.maxParticles; i++) {
+      this.particles.push({
+        active: false,
+        x: 0,
+        y: -50,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 1,
+        scale: 1,
+        color: new THREE.Color(0xd6d3d1),
+      });
+      _dummy.position.set(0, -100, 0);
+      _dummy.scale.set(0.01, 0.01, 0.01);
+      _dummy.updateMatrix();
+      this.particleMesh.setMatrixAt(i, _dummy.matrix);
+      this.particleMesh.setColorAt(i, this.particles[i].color);
+    }
+    this.particleMesh.instanceMatrix.needsUpdate = true;
+    if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+    this.scene.add(this.particleMesh);
+
+    // Build Pooled 3D Aerodynamic Speed Airflow Streaks (Slipstream & Wingtip Vortex Ribbons)
+    const airGeo = new THREE.BoxGeometry(0.032, 0.024, 1.0);
+    this.airflowMat = new THREE.MeshBasicMaterial({
+      color: 0xd8f3ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.airflowMesh = new THREE.InstancedMesh(airGeo, this.airflowMat, this.maxAirflowStreaks);
+    this.airflowMesh.frustumCulled = false;
+    for (let i = 0; i < this.maxAirflowStreaks; i++) {
+      const isWingtip = i < 12;
+      const side = i % 2 === 0 ? 1 : -1;
+      this.airflowOffsets.push({
+        lateral: isWingtip
+          ? side * (0.98 + (i % 4) * 0.08)
+          : side * (1.25 + Math.random() * 5.2),
+        height: isWingtip ? 0.65 + (i % 3) * 0.22 : 0.35 + Math.random() * 3.1,
+        phase: Math.random(),
+        speedMul: isWingtip ? 1.15 : 0.85 + Math.random() * 0.55,
+        wingtip: isWingtip,
+      });
+      _dummy.position.set(0, -100, 0);
+      _dummy.scale.set(0.01, 0.01, 0.01);
+      _dummy.updateMatrix();
+      this.airflowMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    this.airflowMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.airflowMesh);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    // Bind listeners
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleBlur);
+
+    this.lastTime = performance.now();
+    this.tick();
+  }
+
+  private createChevronTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 256, 128);
+
+    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    grad.addColorStop(0, 'rgba(245, 158, 11, 0.0)');
+    grad.addColorStop(0.5, 'rgba(245, 158, 11, 0.24)');
+    grad.addColorStop(1, 'rgba(245, 158, 11, 0.62)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 128);
+
+    // Crisp NFS-style glowing directional amber chevrons >>>
+    ctx.fillStyle = '#fbbf24';
+    for (let x = 16; x < 256; x += 64) {
+      ctx.beginPath();
+      ctx.moveTo(x, 22);
+      ctx.lineTo(x + 28, 64);
+      ctx.lineTo(x, 106);
+      ctx.lineTo(x + 18, 106);
+      ctx.lineTo(x + 46, 64);
+      ctx.lineTo(x + 18, 22);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.repeat.set(3, 1);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createHeadlightGlowMesh(): THREE.Mesh {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    const grad = ctx.createRadialGradient(64, 240, 8, 64, 120, 130);
+    grad.addColorStop(0, 'rgba(255, 248, 220, 0.42)');
+    grad.addColorStop(0.45, 'rgba(255, 236, 179, 0.16)');
+    grad.addColorStop(1, 'rgba(255, 236, 179, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 256);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 16), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = 0.09;
+    return mesh;
+  }
+
+  private createCheckpointGate(): THREE.Group {
+    const g = new THREE.Group();
+    const pillarMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.4,
+      roughness: 0.25,
+    });
+    const chevronMat = new THREE.MeshBasicMaterial({
+      map: this.chevronTexture,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    // Twin street-racing glowing flare pillars + overhead banner arch
+    for (const side of [-1, 1]) {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.9, 13.5, 0.9), pillarMat);
+      p.position.set(side * (ROAD_HALF_WIDTH + 0.5), 6.75, 0);
+      g.add(p);
+    }
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(ROAD_HALF_WIDTH * 2 + 2.2, 1.25, 1.1), pillarMat);
+    bar.position.set(0, 13.2, 0);
+    g.add(bar);
+
+    const curtain = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2, 5.2), chevronMat);
+    curtain.position.set(0, 10.2, 0);
+    g.add(curtain);
+
+    // Glowing ground finish/checkpoint strip
+    const groundStrip = new THREE.Mesh(
+      new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2, 2.2),
+      new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      }),
+    );
+    groundStrip.rotation.x = -Math.PI / 2;
+    groundStrip.position.y = 0.1;
+    g.add(groundStrip);
+    return g;
+  }
+
+  private createTurnChevronWall(): THREE.Group {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({
+      map: this.chevronTexture,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    // Wide translucent amber NFS street-racing corner barrier wall
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(28, 4.4), mat);
+    wall.position.set(0, 2.3, 0);
+    g.add(wall);
+    return g;
+  }
+
+  private relocateCruiserNearPlayer(t: TrafficCar, minDist: number, maxDist: number) {
+    const candidates = EDGE_POLYLINES.filter((e) => {
+      if (e.isEscapeBridge || e.points.length < 4) return false;
+      const mid = e.points[Math.floor(e.points.length / 2)];
+      const d = Math.hypot(mid.x - this.px, mid.z - this.pz);
+      return d >= minDist && d <= maxDist;
+    });
+    const pool =
+      candidates.length > 0
+        ? candidates
+        : EDGE_POLYLINES.filter((e) => !e.isEscapeBridge && e.points.length >= 4);
+    const edge = pool[Math.floor(Math.random() * pool.length)];
+    const reversed = Math.random() < 0.5;
+    const pts = reversed ? [...edge.points].reverse() : edge.points;
+    const segIdx = Math.min(pts.length - 2, Math.max(0, Math.floor((pts.length - 1) * 0.35)));
+    const a = pts[segIdx];
+    const b = pts[segIdx + 1];
+    const heading = Math.atan2(b.x - a.x, b.z - a.z);
+    t.edge = edge;
+    t.reversed = reversed;
+    t.segIdx = segIdx;
+    t.segT = 0.25;
+    t.x = a.x;
+    t.z = a.z;
+    t.heading = heading;
+    t.spinoutTimer = 0;
+    t.rig.group.position.set(a.x, 0, a.z);
+    t.rig.group.rotation.set(0, heading, 0);
+  }
+
+  private spawnTraffic() {
+    const civilianColors = [
+      '#eab308', // Rockport Yellow Cab
+      '#dc2626',
+      '#2563eb',
+      '#cbd5e1',
+      '#16a34a',
+      '#f97316',
+      '#64748b',
+      '#7c3aed',
+    ];
+    const specIds = ['golf_gti', 'cobalt_ss', 'lexus_is300', 'mustang_gt'];
+    const validEdges = EDGE_POLYLINES.filter((e) => !e.isEscapeBridge && e.points.length >= 3);
+
+    for (let i = 0; i < 32; i++) {
+      const edge = validEdges[(i * 2) % validEdges.length];
+      const reversed = i % 2 === 1;
+      const segIdx = Math.min(edge.points.length - 2, Math.floor((edge.points.length - 1) * 0.4));
+      const baseSpec = getCarSpec(specIds[i % specIds.length]);
+      const rig = buildVehicleMesh(
+        baseSpec,
+        {
+          ...baseSpec.defaultVisuals,
+          paintColor: civilianColors[i % civilianColors.length],
+          spoiler: 'none',
+          bodyKit: 'stock',
+          vinyl: 'none',
+        },
+        { maxAniso: this.maxAniso },
+      );
+      const pts = reversed ? [...edge.points].reverse() : edge.points;
+      const a = pts[segIdx];
+      const b = pts[segIdx + 1];
+      const heading = Math.atan2(b.x - a.x, b.z - a.z);
+      rig.group.position.set(a.x, 0, a.z);
+      rig.group.rotation.y = heading;
+      this.scene.add(rig.group);
+      const car: TrafficCar = {
+        rig,
+        edge,
+        reversed,
+        segIdx,
+        segT: 0.25,
+        laneOffset: 5.2,
+        speed: 15 + (i % 4) * 3.4,
+        x: a.x,
+        z: a.z,
+        heading,
+        nearMissCooldown: 0,
+        spinoutTimer: 0,
+      };
+      if (i < 16) {
+        this.relocateCruiserNearPlayer(car, 140, 1100);
+      }
+      this.traffic.push(car);
+    }
+  }
+
+  private spawnPatrolCops() {
+    const baseSpec = getCarSpec('cobalt_ss');
+    const validEdges = EDGE_POLYLINES.filter((e) => !e.isEscapeBridge && e.points.length >= 4);
+    for (let i = 0; i < 6; i++) {
+      const edge = validEdges[(i * 9 + 4) % validEdges.length];
+      const reversed = i % 2 === 0;
+      const segIdx = Math.min(edge.points.length - 2, 1);
+      const rig = buildVehicleMesh(baseSpec, baseSpec.defaultVisuals, {
+        policeVariant: 'civic',
+        maxAniso: this.maxAniso,
+      });
+      const pts = reversed ? [...edge.points].reverse() : edge.points;
+      const a = pts[segIdx];
+      const b = pts[segIdx + 1];
+      const heading = Math.atan2(b.x - a.x, b.z - a.z);
+      rig.group.position.set(a.x, 0, a.z);
+      rig.group.rotation.y = heading;
+      this.scene.add(rig.group);
+      const cop: TrafficCar = {
+        rig,
+        edge,
+        reversed,
+        segIdx,
+        segT: 0.3,
+        laneOffset: 5.2,
+        speed: 20 + i * 2.0,
+        x: a.x,
+        z: a.z,
+        heading,
+        nearMissCooldown: 0,
+        spinoutTimer: 0,
+      };
+      if (i < 4) {
+        this.relocateCruiserNearPlayer(cop, 220, 1150);
+      }
+      this.patrolCops.push(cop);
+    }
+  }
+
+  private placeAccidentNearPlayer(acc: AccidentScene, minDist: number, maxDist: number) {
+    const validEdges = EDGE_POLYLINES.filter((e) => {
+      if (e.isEscapeBridge || e.isTunnel || e.isBridge || e.points.length < 6) return false;
+      const mid = e.points[Math.floor(e.points.length * 0.52)];
+      const d = Math.hypot(mid.x - this.px, mid.z - this.pz);
+      return d >= minDist && d <= maxDist;
+    });
+    const fallback = EDGE_POLYLINES.filter(
+      (e) => !e.isEscapeBridge && !e.isTunnel && !e.isBridge && e.points.length >= 6,
+    );
+    const pool = validEdges.length > 0 ? validEdges : fallback;
+    const edge = pool[Math.floor(Math.random() * pool.length)];
+    const midIdx = Math.floor(edge.points.length * 0.52);
+    const pt = edge.points[midIdx];
+    const prev = edge.points[Math.max(0, midIdx - 1)];
+    const next = edge.points[Math.min(edge.points.length - 1, midIdx + 1)];
+    const dx = next.x - prev.x;
+    const dz = next.z - prev.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const rightX = -dz / len;
+    const rightZ = dx / len;
+    // Place wreck cleanly in the right lane so left/center lane stays drivable to dodge around!
+    const ax = pt.x + rightX * 5.8;
+    const az = pt.z + rightZ * 5.8;
+    const heading = Math.atan2(dx, dz);
+
+    acc.x = ax;
+    acc.z = az;
+    acc.heading = heading;
+    acc.group.position.set(ax, 0, az);
+    acc.group.rotation.y = heading;
+    acc.dodgeCooldown = 0;
+    acc.hitCooldown = 0;
+  }
+
+  private spawnAccidents() {
+    const wreckSpecA = getCarSpec('golf_gti');
+    const wreckSpecB = getCarSpec('lexus_is300');
+    const copSpec = getCarSpec('cobalt_ss');
+    const coneMat = new THREE.MeshStandardMaterial({
+      color: 0xff5a00,
+      emissive: 0x9a2c00,
+      emissiveIntensity: 0.45,
+      roughness: 0.45,
+    });
+    const coneGeo = new THREE.ConeGeometry(0.45, 1.3, 8);
+    const flareGeo = new THREE.CylinderGeometry(0.18, 0.22, 0.35, 6);
+
+    for (let i = 0; i < 4; i++) {
+      const group = new THREE.Group();
+      const hazardMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+      const flareMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+      // Wrecked Car #1 angled sideways in the right lane
+      const wreckA = buildVehicleMesh(
+        wreckSpecA,
+        { ...wreckSpecA.defaultVisuals, paintColor: i % 2 === 0 ? '#dc2626' : '#eab308', vinyl: 'none', spoiler: 'none' },
+        { maxAniso: this.maxAniso },
+      );
+      wreckA.group.position.set(0.4, 0, 1.5);
+      wreckA.group.rotation.set(0.06, 0.65, -0.09);
+      group.add(wreckA.group);
+
+      // Wrecked Car #2 rear-ended & tilted into Car #1
+      const wreckB = buildVehicleMesh(
+        wreckSpecB,
+        { ...wreckSpecB.defaultVisuals, paintColor: i % 2 === 0 ? '#cbd5e1' : '#2563eb', vinyl: 'none', spoiler: 'none' },
+        { maxAniso: this.maxAniso },
+      );
+      wreckB.group.position.set(-1.3, 0, -2.2);
+      wreckB.group.rotation.set(-0.08, -0.45, 0.06);
+      group.add(wreckB.group);
+
+      // Blinking amber hazard markers on both wrecked vehicles
+      for (const [hx, hz] of [
+        [1.1, 3.2],
+        [-1.8, -4.1],
+      ]) {
+        const hzBar = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.32, 0.28), hazardMat);
+        hzBar.position.set(hx, 0.9, hz);
+        group.add(hzBar);
+      }
+
+      // First-responder Rockport PD cruiser parked diagonally behind crash with flashing lightbar!
+      const copRig = buildVehicleMesh(copSpec, copSpec.defaultVisuals, {
+        policeVariant: 'civic',
+        maxAniso: this.maxAniso,
+      });
+      copRig.group.position.set(-0.6, 0, -9.2);
+      copRig.group.rotation.y = 0.42;
+      group.add(copRig.group);
+
+      // Emergency red road flares & orange warning cones warning oncoming racers!
+      for (let f = 0; f < 4; f++) {
+        const fx = -3.8 + f * 1.4;
+        const fz = -14.5 + f * 2.1;
+        const flare = new THREE.Mesh(flareGeo, flareMat);
+        flare.position.set(fx, 0.18, fz);
+        const cone = new THREE.Mesh(coneGeo, coneMat);
+        cone.position.set(fx - 1.1, 0.65, fz - 1.5);
+        group.add(flare, cone);
+      }
+
+      this.scene.add(group);
+      const sceneObj: AccidentScene = {
+        id: `acc_${i}`,
+        x: 0,
+        z: 0,
+        heading: 0,
+        group,
+        copRig,
+        hazardMat,
+        flareMat,
+        smokeTimer: i * 0.2,
+        dodgeCooldown: 0,
+        hitCooldown: 0,
+      };
+      this.placeAccidentNearPlayer(sceneObj, 260 + i * 240, 1450 + i * 350);
+      this.accidents.push(sceneObj);
+    }
+  }
+
+  public rebuildPlayerCar(car: OwnedCar) {
+    this.activeCar = car;
+    if (this.playerRig) {
+      this.scene.remove(this.playerRig.group);
+    }
+    const spec = getCarSpec(car.specId);
+    const stats = getComputedCarStats(spec, car.upgrades);
+    this.pMaxSpeedMs = stats.topSpeed / 2.237;
+    // Realistic progressive acceleration so gears 1..6 and RPM climb with authentic supercar weight
+    this.pAccelMs2 = 9.8 + (stats.accel / 100) * 11.4;
+    this.pHandlingFactor = 0.78 + (stats.handling / 100) * 0.55;
+    this.pGear = 1;
+    this.pPrevGear = 1;
+    this.pShiftTimer = 0;
+    this.pShiftCooldown = 0;
+
+    this.playerRig = buildVehicleMesh(spec, car.visuals, { maxAniso: this.maxAniso });
+    this.playerRig.group.position.set(this.px, this.py, this.pz);
+    this.playerRig.group.rotation.y = this.pHeading;
+    this.scene.add(this.playerRig.group);
+  }
+
+  public setViewMode(mode: EngineViewMode) {
+    this.viewMode = mode;
+    if (mode !== 'playing') {
+      this.clearKeys();
+    }
+  }
+
+  public setGpsTarget(target: { x: number; z: number; label: string } | null) {
+    this.gpsTarget = target;
+    this.lastRouteNodeId = '';
+    this.recomputeDynamicRoute();
+  }
+
+  private recomputeDynamicRoute() {
+    if (this.currentRace) {
+      this.cachedRoutePoints = this.currentRace.waypoints.map((w) => ({ x: w.x, z: w.z }));
+      return;
+    }
+    if (this.isFinalEscape) {
+      const nearest = getNearestRoadNode(this.px, this.pz, true);
+      const path = findShortestNodePath(nearest.id, 'old_bridge_end', true);
+      this.cachedRoutePoints = buildRouteFromNodeIds(path, { sampleStep: 2 }).map((w) => ({
+        x: w.x,
+        z: w.z,
+      }));
+      this.lastRouteNodeId = nearest.id;
+      return;
+    }
+    if (this.gpsTarget) {
+      const startN = getNearestRoadNode(this.px, this.pz, false);
+      const goalN = getNearestRoadNode(this.gpsTarget.x, this.gpsTarget.z, false);
+      const path = findShortestNodePath(startN.id, goalN.id, false);
+      this.cachedRoutePoints = buildRouteFromNodeIds(path, { sampleStep: 2 }).map((w) => ({
+        x: w.x,
+        z: w.z,
+      }));
+      this.lastRouteNodeId = startN.id;
+      return;
+    }
+    this.cachedRoutePoints = [];
+  }
+
+  public teleportTo(x: number, z: number, heading?: number) {
+    const proj = projectOntoRoadNetwork(x, z, this.world.isBridgeOpen());
+    const useX = proj.dist > ROAD_HALF_WIDTH ? proj.closestX : x;
+    const useZ = proj.dist > ROAD_HALF_WIDTH ? proj.closestZ : z;
+    this.px = useX;
+    this.pz = useZ;
+    this.py = getRockportGroundHeight(useX, useZ);
+    this.pVy = 0;
+    this.pHeading = heading !== undefined ? heading : Math.atan2(proj.dirX, proj.dirZ);
+    this.pSpeed = 0;
+    this.pDriftSlip = 0;
+    this.pGear = 1;
+    this.pPrevGear = 1;
+    this.pRpm = 1150;
+    this.pShiftTimer = 0;
+    this.pShiftCooldown = 0;
+    this.pShiftFlash = 0;
+    this.pAirflowIntensity = 0;
+    this.pAeroForceKn = 0;
+    this.playerRig.group.position.set(this.px, this.py, this.pz);
+    this.playerRig.group.rotation.set(0, this.pHeading, 0);
+  }
+
+  public showBanner(text: string, tone: HudSnapshot['bannerTone'] = 'amber', duration = 2.6) {
+    this.bannerText = text;
+    this.bannerTone = tone;
+    this.bannerTimer = duration;
+  }
+
+  public startRaceEvent(event: RaceEvent, activeCar: OwnedCar) {
+    this.clearActiveRace();
+    this.endPursuitSilently();
+    this.rebuildPlayerCar(activeCar);
+
+    this.currentRace = event;
+    this.currentChallenge = null;
+    this.isFinalEscape = false;
+    this.world.setBridgeOpen(false);
+    this.raceElapsed = 0;
+    this.raceLap = 1;
+    this.raceWpIdx = 1;
+    this.raceTimeRemaining = event.startTimeLimit ?? 0;
+    this.raceSpeedtrapTotal = 0;
+    this.sabotageTriggered = false;
+    this.pNitrous = 1.0;
+    this.pSpeedbreaker = 1.0;
+    this.pTirePunctureSec = 0;
+    this.pGear = 1;
+
+    const startWp = event.waypoints[0];
+    const nextWp = event.waypoints[1];
+    const startHeading = Math.atan2(nextWp.x - startWp.x, nextWp.z - startWp.z);
+    this.teleportTo(startWp.x, startWp.z, startHeading);
+
+    // Spawn AI opponents
+    const rightX = Math.cos(startHeading);
+    const rightZ = -Math.sin(startHeading);
+    const fwdX = Math.sin(startHeading);
+    const fwdZ = Math.cos(startHeading);
+
+    const bossRival = event.bossRank
+      ? BLACKLIST_RIVALS.find((r) => r.rank === event.bossRank)
+      : event.isPrologueRazor
+        ? BLACKLIST_RIVALS.find((r) => r.rank === 1)
+        : null;
+
+    for (let i = 0; i < event.opponentsCount; i++) {
+      const rivalSpec =
+        i === 0 && bossRival
+          ? getCarSpec(bossRival.carSpecId)
+          : CAR_SPECS[Math.min(CAR_SPECS.length - 2, Math.max(0, 17 - event.unlockRank + i))];
+      const rivalVisuals =
+        i === 0 && bossRival
+          ? bossRival.visuals
+          : {
+              ...rivalSpec.defaultVisuals,
+              paintColor: ['#b8252a', '#1d4ea8', '#d98a1b', '#7cb518'][i % 4],
+            };
+
+      // Prologue Razor drives a dark Mustang GT while player is in the BMW M3 GTR!
+      const usePrologueMustang = event.isPrologueRazor && i === 0;
+      const finalSpec = usePrologueMustang ? getCarSpec('mustang_gt') : rivalSpec;
+      const finalVis = usePrologueMustang
+        ? { ...finalSpec.defaultVisuals, paintColor: '#191b1f', secondaryColor: '#b8252a', vinyl: 'flames' as const }
+        : rivalVisuals;
+
+      const rig = buildVehicleMesh(finalSpec, finalVis, { maxAniso: this.maxAniso });
+      const laneOff = i % 2 === 0 ? 4.2 : -4.2;
+      const backOff = -7 * (Math.floor(i / 2) + 1);
+      const ax = startWp.x + rightX * laneOff + fwdX * backOff;
+      const az = startWp.z + rightZ * laneOff + fwdZ * backOff;
+      rig.group.position.set(ax, 0, az);
+      rig.group.rotation.y = startHeading;
+      this.scene.add(rig.group);
+
+      const playerMax = this.pMaxSpeedMs;
+      const diffScale = event.isPrologueRazor ? 0.94 : 0.78 + event.aiDifficulty * 0.25;
+      this.aiRacers.push({
+        id: `ai_${i}`,
+        name: i === 0 && bossRival ? bossRival.name : `Street Racer ${i + 1}`,
+        rig,
+        x: ax,
+        z: az,
+        heading: startHeading,
+        speed: 0,
+        maxSpeed: Math.max(46, playerMax * diffScale * (0.97 + i * 0.02)),
+        accel: 16 + event.aiDifficulty * 16,
+        waypointIdx: 1,
+        lap: 1,
+        finished: false,
+        eliminated: false,
+        speedtrapTotal: 0,
+        laneOffset: laneOff * 0.7,
+      });
+    }
+
+    this.recomputeDynamicRoute();
+    this.updateCheckpointGateMesh();
+    this.viewMode = 'playing';
+    this.sound.unlock();
+    this.showBanner(
+      event.type === 'drag'
+        ? 'DRAG RACE — SHIFT UP [E] IN GREEN RPM ZONE'
+        : `${event.name.toUpperCase()} — GO!`,
+      'amber',
+      3.0,
+    );
+  }
+
+  public startChallengeMission(mission: ChallengeMission) {
+    this.clearActiveRace();
+    this.endPursuitSilently();
+
+    const spec = getCarSpec(mission.carSpecId);
+    const challengeCar: OwnedCar = {
+      instanceId: 'challenge_loaner',
+      specId: spec.id,
+      upgrades: { engine: 2, transmission: 2, turbo: 2, suspension: 2, brakes: 2, tyres: 2, nitrous: 3 },
+      visuals: { ...spec.defaultVisuals },
+      impoundStrikes: 0,
+      heatLevel: mission.startHeat,
+    };
+    this.rebuildPlayerCar(challengeCar);
+
+    if (mission.objectiveType === 'tollbooth') {
+      const tollEv = RACE_EVENTS.find((e) => e.id === 'ev_rw_toll_1')!;
+      this.startRaceEvent(tollEv, challengeCar);
+      this.currentChallenge = mission;
+      return;
+    }
+
+    this.currentChallenge = mission;
+    this.isFinalEscape = mission.objectiveType === 'bridgeEscape';
+    this.world.setBridgeOpen(this.isFinalEscape);
+    this.raceElapsed = 0;
+
+    if (this.isFinalEscape) {
+      const startNode = NODE_BY_ID.rw_central;
+      this.teleportTo(startNode.x, startNode.z, getOutgoingHeadingFromNode('rw_central'));
+      this.gpsTarget = { x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, label: 'OLD ROCKPORT BRIDGE' };
+    } else if (mission.district === 'camden') {
+      const n = NODE_BY_ID.pc_coast_e;
+      this.teleportTo(n.x, n.z, getOutgoingHeadingFromNode('pc_coast_e'));
+    } else if (mission.district === 'downtown') {
+      const n = NODE_BY_ID.dt_center;
+      this.teleportTo(n.x, n.z, getOutgoingHeadingFromNode('dt_center'));
+    } else {
+      const n = NODE_BY_ID.rw_safehouse;
+      this.teleportTo(n.x, n.z, getOutgoingHeadingFromNode('rw_safehouse'));
+    }
+
+    this.recomputeDynamicRoute();
+    this.triggerPursuit(mission.startHeat);
+    this.viewMode = 'playing';
+    this.sound.unlock();
+    this.showBanner(`CHALLENGE #${mission.number}: ${mission.title.toUpperCase()}`, 'cyan', 3.4);
+  }
+
+  public startFinalEscape(m3Car: OwnedCar) {
+    this.clearActiveRace();
+    this.endPursuitSilently();
+    this.rebuildPlayerCar(m3Car);
+    this.isFinalEscape = true;
+    this.currentChallenge = null;
+    this.raceElapsed = 0;
+    this.world.setBridgeOpen(true);
+    const startNode = NODE_BY_ID.rw_bridge_jct;
+    this.teleportTo(startNode.x, startNode.z, getOutgoingHeadingFromNode('rw_bridge_jct'));
+    this.gpsTarget = { x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, label: 'OLD ROCKPORT BROKEN BRIDGE' };
+    this.recomputeDynamicRoute();
+    this.triggerPursuit(6);
+    this.viewMode = 'playing';
+    this.sound.unlock();
+    this.showBanner('MIA: FOLLOW THE ROUTE WEST TO THE OLD ROCKPORT BRIDGE!', 'red', 4.5);
+  }
+
+  public triggerPursuit(initialHeat = 1) {
+    if (this.pursuitStage === 'pursuit') {
+      this.heatLevel = Math.max(this.heatLevel, initialHeat);
+      return;
+    }
+    this.pursuitStage = 'pursuit';
+    this.heatLevel = Math.max(1, Math.min(6, initialHeat));
+    this.heatProgress = 0;
+    this.pursuitBounty = 0;
+    this.pursuitCost = 0;
+    this.pursuitDuration = 0;
+    this.copsDisabled = 0;
+    this.roadblocksPassed = 0;
+    this.spikeStripsEvaded = 0;
+    this.infractions = 1;
+    this.evadeProgress = 0;
+    this.bustedProgress = 0;
+    this.cooldownProgress = 0;
+    this.roadblockSpawnTimer = 11;
+    this.broadcastRadio(RADIO_LINES[Math.min(RADIO_LINES.length - 1, this.heatLevel - 1)]);
+    this.syncPoliceUnitCount();
+  }
+
+  public cancelCurrentActivity() {
+    this.clearActiveRace();
+    this.endPursuitSilently();
+    this.isFinalEscape = false;
+    this.world.setBridgeOpen(false);
+    this.gpsTarget = null;
+  }
+
+  private clearActiveRace() {
+    this.currentRace = null;
+    this.currentChallenge = null;
+    for (const ai of this.aiRacers) {
+      this.scene.remove(ai.rig.group);
+    }
+    this.aiRacers = [];
+    this.checkpointGateMesh.visible = false;
+    this.nextChevronWallMesh.visible = false;
+    this.cachedRoutePoints = [];
+  }
+
+  private endPursuitSilently() {
+    this.pursuitStage = 'none';
+    for (const cop of this.policeUnits) {
+      this.scene.remove(cop.rig.group);
+    }
+    this.policeUnits = [];
+    for (const rb of this.roadblocks) {
+      this.scene.remove(rb.group);
+    }
+    this.roadblocks = [];
+    this.heliActive = false;
+    this.helicopter.group.visible = false;
+    for (const hs of this.world.hidingSpots) {
+      hs.ringMesh.visible = false;
+    }
+  }
+
+  private broadcastRadio(msg: string) {
+    this.radioMessage = msg;
+    this.radioTimer = 6.0;
+    this.sound.playChime('radio');
+  }
+
+  private clearKeys() {
+    this.keys.forward = false;
+    this.keys.backward = false;
+    this.keys.left = false;
+    this.keys.right = false;
+    this.keys.handbrake = false;
+    this.keys.nitrous = false;
+    this.keys.speedbreaker = false;
+  }
+
+  private handleBlur = () => {
+    this.clearKeys();
+  };
+
+  private handleResize = () => {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private handleKeyDown = (e: KeyboardEvent) => {
+    if (this.viewMode !== 'playing') return;
+    this.sound.unlock();
+
+    const code = e.code;
+    if (code === 'KeyW' || code === 'ArrowUp') this.keys.forward = true;
+    if (code === 'KeyS' || code === 'ArrowDown') this.keys.backward = true;
+    if (code === 'KeyA' || code === 'ArrowLeft') this.keys.left = true;
+    if (code === 'KeyD' || code === 'ArrowRight') this.keys.right = true;
+    if (code === 'Space') {
+      e.preventDefault();
+      this.keys.handbrake = true;
+    }
+    if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyN') this.keys.nitrous = true;
+    if (code === 'KeyX' || code === 'ControlLeft') this.keys.speedbreaker = true;
+
+    // Edge-triggered actions
+    if (e.repeat) return;
+
+    if (code === 'KeyC') {
+      this.cameraMode =
+        this.cameraMode === 'chase' ? 'hood' : this.cameraMode === 'hood' ? 'far' : 'chase';
+    }
+    if (code === 'KeyR') {
+      // Quick unstuck reset onto nearest real Rockport road intersection
+      const nearest = getNearestRoadNode(this.px, this.pz, this.world.isBridgeOpen());
+      this.teleportTo(nearest.x, nearest.z, getOutgoingHeadingFromNode(nearest.id));
+      this.showBanner(`RESET ON ${nearest.areaName.toUpperCase()}`, 'cyan', 1.6);
+    }
+    if (code === 'KeyE') {
+      if (this.currentRace?.type === 'drag') {
+        this.performDragShift(1);
+      } else {
+        const prompt = this.findNearbyPrompt();
+        if (prompt) this.callbacks.onInteractPrompt(prompt);
+      }
+    }
+    if (code === 'KeyQ' && this.currentRace?.type === 'drag') {
+      this.performDragShift(-1);
+    }
+    if (code === 'KeyP' && !this.currentRace && this.pursuitStage === 'none') {
+      // Instant pursuit trigger in Free Roam for rapid milestone hunting
+      this.triggerPursuit(Math.min(6, Math.max(1, this.activeCar.heatLevel)));
+      this.showBanner('POLICE PURSUIT INITIATED!', 'red', 2.4);
+    }
+    if (code === 'Escape') {
+      this.callbacks.onOpenPause();
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent) => {
+    const code = e.code;
+    if (code === 'KeyW' || code === 'ArrowUp') this.keys.forward = false;
+    if (code === 'KeyS' || code === 'ArrowDown') this.keys.backward = false;
+    if (code === 'KeyA' || code === 'ArrowLeft') this.keys.left = false;
+    if (code === 'KeyD' || code === 'ArrowRight') this.keys.right = false;
+    if (code === 'Space') this.keys.handbrake = false;
+    if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyN') this.keys.nitrous = false;
+    if (code === 'KeyX' || code === 'ControlLeft') this.keys.speedbreaker = false;
+  };
+
+  private performDragShift(dir: 1 | -1) {
+    if (dir === 1 && this.pGear < 6) {
+      if (this.pRpm >= 6200 && this.pRpm <= 7400) {
+        this.dragShiftFeedback = 'PERFECT SHIFT! +BOOST';
+        this.pSpeed = Math.min(this.pMaxSpeedMs * 1.18, this.pSpeed + 6.5);
+        this.sound.playChime('shift');
+      } else if (this.pRpm >= 5200 && this.pRpm < 6200) {
+        this.dragShiftFeedback = 'GOOD SHIFT';
+        this.pSpeed += 2.0;
+      } else if (this.pRpm > 7400) {
+        this.dragShiftFeedback = 'OVER-REV!';
+        this.pSpeed *= 0.94;
+      } else {
+        this.dragShiftFeedback = 'EARLY SHIFT';
+      }
+      this.pGear++;
+      this.pRpm = Math.max(2800, this.pRpm - 2500);
+      this.pShiftTimer = 0.13;
+      this.pShiftFlash = 1.0;
+      this.pShiftPitchKick = 0.036;
+      this.pShiftCamKick = 0.48;
+      this.sound.playGearShift(true, true);
+      this.dragShiftFeedbackTimer = 1.25;
+    } else if (dir === -1 && this.pGear > 1) {
+      this.pGear--;
+      this.pRpm = Math.min(7600, this.pRpm + 1900);
+      this.pShiftFlash = 0.7;
+      this.pShiftPitchKick = -0.02;
+      this.sound.playGearShift(false, false);
+    }
+  }
+
+  private emitParticles(
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+    colorHex: number,
+    spreadSpeed: number,
+    scale = 0.6,
+  ) {
+    let emitted = 0;
+    for (let i = 0; i < this.maxParticles && emitted < count; i++) {
+      const p = this.particles[i];
+      if (!p.active) {
+        p.active = true;
+        p.x = x + (Math.random() - 0.5) * 0.8;
+        p.y = y + Math.random() * 0.4;
+        p.z = z + (Math.random() - 0.5) * 0.8;
+        p.vx = (Math.random() - 0.5) * spreadSpeed;
+        p.vy = 1.4 + Math.random() * spreadSpeed * 0.7;
+        p.vz = (Math.random() - 0.5) * spreadSpeed;
+        p.life = 0;
+        p.maxLife = 0.35 + Math.random() * 0.45;
+        p.scale = scale * (0.7 + Math.random() * 0.6);
+        p.color.setHex(colorHex);
+        emitted++;
+      }
+    }
+  }
+
+  private updateParticles(dt: number) {
+    let anyChange = false;
+    for (let i = 0; i < this.maxParticles; i++) {
+      const p = this.particles[i];
+      if (!p.active) continue;
+      anyChange = true;
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        p.active = false;
+        _dummy.position.set(0, -100, 0);
+        _dummy.scale.set(0.01, 0.01, 0.01);
+        _dummy.updateMatrix();
+        this.particleMesh.setMatrixAt(i, _dummy.matrix);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.vy -= 5.2 * dt;
+      const t = 1 - p.life / p.maxLife;
+      _dummy.position.set(p.x, p.y, p.z);
+      _dummy.scale.setScalar(Math.max(0.05, p.scale * t));
+      _dummy.rotation.set(p.life * 3, p.life * 2, 0);
+      _dummy.updateMatrix();
+      this.particleMesh.setMatrixAt(i, _dummy.matrix);
+      this.particleMesh.setColorAt(i, p.color);
+    }
+    if (anyChange) {
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+      if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private updateAirflowStreaks(dt: number, active: boolean) {
+    const intensity = active ? this.pAirflowIntensity : 0;
+    if (intensity < 0.04) {
+      if (this.airflowMat.opacity > 0.005) {
+        this.airflowMat.opacity = 0;
+        this.airflowMesh.visible = false;
+      }
+      return;
+    }
+
+    this.airflowMesh.visible = true;
+    const nitrousOn = this.keys.nitrous && this.pNitrous > 0.02 && this.keys.forward;
+    this.airflowMat.color.setHex(nitrousOn ? 0xc8ff00 : 0xd8f3ff);
+    this.airflowMat.opacity = Math.min(0.62, intensity * (nitrousOn ? 0.62 : 0.44));
+
+    const fwdX = Math.sin(this.pHeading);
+    const fwdZ = Math.cos(this.pHeading);
+    const rightX = Math.cos(this.pHeading);
+    const rightZ = -Math.sin(this.pHeading);
+    const speedFlow = Math.max(18, Math.abs(this.pSpeed));
+
+    for (let i = 0; i < this.maxAirflowStreaks; i++) {
+      const s = this.airflowOffsets[i];
+      s.phase += (dt * speedFlow * s.speedMul) / (s.wingtip ? 14 : 26);
+      if (s.phase >= 1) {
+        s.phase -= Math.floor(s.phase);
+      }
+
+      // Wingtip vortex ribbons stream tightly off the rear fenders/spoiler; ambient slipstreams slice past camera!
+      const along = s.wingtip ? 1.2 - s.phase * 13.5 : 14.0 - s.phase * 25.0;
+      const lat = s.wingtip
+        ? s.lateral + Math.sin(s.phase * Math.PI * 2 + i) * 0.12 * intensity
+        : s.lateral;
+
+      _dummy.position.set(
+        this.px + fwdX * along + rightX * lat,
+        this.py + s.height,
+        this.pz + fwdZ * along + rightZ * lat,
+      );
+      _dummy.rotation.set(0, this.pHeading, 0);
+      const streakLen = (s.wingtip ? 2.4 : 3.2) + intensity * (nitrousOn ? 6.5 : 4.6);
+      const thickness = s.wingtip ? 0.95 : 0.75 + intensity * 0.5;
+      _dummy.scale.set(thickness, thickness, streakLen);
+      _dummy.updateMatrix();
+      this.airflowMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    this.airflowMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // Strictly constrains any vehicle to the curved Rockport road corridors (guardrail sliding)
+  private constrainToRoadCorridor(
+    x: number,
+    z: number,
+    allowBridgeJump: boolean,
+  ): { x: number; z: number; hit: boolean; dirX: number; dirZ: number } {
+    // Allow airborne flight over the West Rosewood Old Broken Bridge chasm during Final Escape!
+    if (allowBridgeJump) {
+      const br = getEscapeBridgeProgress(x, z);
+      if (br.onBridge && br.progress > 0.88) {
+        return { x, z, hit: false, dirX: -0.84, dirZ: 0.54 };
+      }
+    }
+
+    const proj = projectOntoRoadNetwork(x, z, allowBridgeJump);
+    const maxOffset = ROAD_HALF_WIDTH - 1.85;
+    if (proj.dist <= maxOffset) {
+      return { x, z, hit: false, dirX: proj.dirX, dirZ: proj.dirZ };
+    }
+
+    const scale = maxOffset / Math.max(0.001, proj.dist);
+    const nx = proj.closestX + (x - proj.closestX) * scale;
+    const nz = proj.closestZ + (z - proj.closestZ) * scale;
+    return { x: nx, z: nz, hit: true, dirX: proj.dirX, dirZ: proj.dirZ };
+  }
+
+  private updatePlayerPhysics(dt: number, simDt: number) {
+    const speedbreakerOn = this.keys.speedbreaker && this.pSpeedbreaker > 0.04 && Math.abs(this.pSpeed) > 6;
+    if (speedbreakerOn) {
+      this.pSpeedbreaker = Math.max(0, this.pSpeedbreaker - dt * 0.28);
+    } else {
+      this.pSpeedbreaker = Math.min(1, this.pSpeedbreaker + dt * 0.09);
+    }
+
+    const punctureScale = this.pTirePunctureSec > 0 ? 0.45 : 1.0;
+    if (this.pTirePunctureSec > 0) this.pTirePunctureSec = Math.max(0, this.pTirePunctureSec - simDt);
+
+    const nitrousOn = this.keys.nitrous && this.pNitrous > 0.02 && this.keys.forward && !this.sabotageTriggered;
+    if (nitrousOn) {
+      this.pNitrous = Math.max(0, this.pNitrous - simDt * 0.25);
+    } else {
+      const recharge = 0.035 + this.activeCar.upgrades.nitrous * 0.012;
+      this.pNitrous = Math.min(1, this.pNitrous + simDt * recharge);
+    }
+
+    // Decay shift pulse, clutch timer & chassis shift kick
+    if (this.pShiftTimer > 0) this.pShiftTimer = Math.max(0, this.pShiftTimer - simDt);
+    if (this.pShiftCooldown > 0) this.pShiftCooldown = Math.max(0, this.pShiftCooldown - simDt);
+    this.pShiftFlash = Math.max(0, this.pShiftFlash - dt * 3.0);
+    this.pShiftPitchKick = THREE.MathUtils.damp(this.pShiftPitchKick, 0, 9.5, simDt);
+    this.pShiftCamKick = THREE.MathUtils.damp(this.pShiftCamKick, 0, 8.0, simDt);
+
+    const isDrag = this.currentRace?.type === 'drag';
+    const maxV = this.pMaxSpeedMs * (nitrousOn ? 1.18 : 1.0) * punctureScale;
+    const baseAccel = this.pAccelMs2 * (nitrousOn ? 1.45 : 1.0) * punctureScale;
+    // Realistic progressive 6-speed gear bands (1st is punchy; 4th, 5th, 6th stretch longer!)
+    const gearMaxFrac = [0, 0.16, 0.30, 0.46, 0.64, 0.83, 1.0];
+    const gearTorqueMul = [0, 1.38, 1.08, 0.85, 0.66, 0.50, 0.38];
+    const shiftDuration = Math.max(0.105, 0.185 - this.activeCar.upgrades.transmission * 0.018);
+
+    // Quadratic Aerodynamic Air Force (Drag & Downforce build authentically with v^2)
+    const absSpeed = Math.abs(this.pSpeed);
+    const aeroDragDecel = 0.00052 * absSpeed * absSpeed;
+
+    // Prologue Razor sabotage — engine loses power past 55% of race!
+    if (this.sabotageTriggered) {
+      this.pSpeed = Math.max(0, this.pSpeed - simDt * 16);
+      this.pRpm = THREE.MathUtils.damp(this.pRpm, 1400, 6, simDt);
+      if (Math.random() < 0.35) {
+        this.emitParticles(this.px, this.py + 0.8, this.pz, 1, 0x333333, 3.2, 0.75);
+      }
+    } else if (isDrag) {
+      // Manual transmission gear cap in Drag mode with smooth flywheel RPM climb
+      const gearCap = gearMaxFrac[Math.max(1, Math.min(6, this.pGear))] * maxV * 1.12;
+      const clutchCut = this.pShiftTimer > 0 ? 0.18 : 1.0;
+      if (this.keys.forward) {
+        const effAccel =
+          this.pSpeed > gearCap
+            ? -3.5
+            : baseAccel * (gearTorqueMul[this.pGear] ?? 0.55) * clutchCut;
+        this.pSpeed = Math.min(maxV * 1.16, Math.max(0, this.pSpeed + (effAccel - aeroDragDecel * 0.45) * simDt));
+      } else if (this.keys.backward) {
+        this.pSpeed = Math.max(0, this.pSpeed - 28 * simDt);
+      } else {
+        this.pSpeed = Math.max(0, this.pSpeed - (4.5 + aeroDragDecel) * simDt);
+      }
+      const gearMin = this.pGear > 1 ? gearMaxFrac[this.pGear - 1] * this.pMaxSpeedMs * 0.62 : 0;
+      const inGearRatio = THREE.MathUtils.clamp(
+        (this.pSpeed - gearMin) / Math.max(6, gearCap - gearMin),
+        0,
+        1.08,
+      );
+      const targetDragRpm = 1150 + inGearRatio * 6950;
+      this.pRpm = THREE.MathUtils.damp(this.pRpm, Math.min(8200, targetDragRpm), 8.5, simDt);
+    } else {
+      // Progressive Automatic 6-Speed Transmission with Flywheel Inertia & Authentic Shift Feel
+      if (this.pSpeed < -0.5) {
+        this.pGear = 0;
+      } else if (this.pGear === 0) {
+        this.pGear = 1;
+      }
+
+      const activeGear = Math.max(1, Math.min(6, this.pGear));
+      const gearTopSpeed = gearMaxFrac[activeGear] * this.pMaxSpeedMs * (activeGear === 6 && nitrousOn ? 1.18 : 1.0);
+      const gearBottomSpeed = activeGear > 1 ? gearMaxFrac[activeGear - 1] * this.pMaxSpeedMs * 0.60 : 0;
+
+      // Torque band swells naturally through mid-to-high RPM (4200..7500 RPM)
+      const rpmBand = THREE.MathUtils.clamp((this.pRpm - 1100) / 7000, 0, 1);
+      const torqueCurve = 0.72 + 0.36 * Math.sin(rpmBand * Math.PI);
+      const clutchCut = this.pShiftTimer > 0 ? 0.14 : 1.0;
+
+      if (this.keys.forward) {
+        const driveAccel = baseAccel * gearTorqueMul[activeGear] * torqueCurve * clutchCut;
+        const netAccel = driveAccel - aeroDragDecel * (nitrousOn ? 0.45 : 0.72) - 1.1;
+        this.pSpeed = Math.min(maxV, Math.max(0, this.pSpeed + netAccel * simDt));
+      } else if (this.keys.backward) {
+        if (this.pSpeed > 1.5) {
+          this.pSpeed = Math.max(
+            0,
+            this.pSpeed - (29 + this.activeCar.upgrades.brakes * 4 + aeroDragDecel) * simDt,
+          );
+        } else {
+          this.pSpeed = Math.max(-18, this.pSpeed - 14 * simDt);
+        }
+      } else {
+        // Authentic coasting: rolling resistance + quadratic air force drag
+        const coastDecel = 3.8 + aeroDragDecel * 1.1;
+        if (Math.abs(this.pSpeed) < 0.35) this.pSpeed = 0;
+        else this.pSpeed += (this.pSpeed > 0 ? -coastDecel : coastDecel) * simDt;
+      }
+
+      // Compute mechanical target RPM inside the current gear & apply flywheel damping
+      if (this.pSpeed < -0.5) {
+        this.pGear = 0;
+        const revTarget = 1400 + Math.abs(this.pSpeed) * 240;
+        this.pRpm = THREE.MathUtils.damp(this.pRpm, Math.min(6800, revTarget), 7.5, simDt);
+      } else {
+        const gearProgress = THREE.MathUtils.clamp(
+          (this.pSpeed - gearBottomSpeed) / Math.max(5.5, gearTopSpeed - gearBottomSpeed),
+          0,
+          1.06,
+        );
+        const idleFloor = this.keys.forward && this.pSpeed < 3 ? 2100 : 1100;
+        const gearMinRpm = activeGear === 1 ? idleFloor : 2850;
+        const mechanicalRpm = Math.min(
+          8150,
+          gearMinRpm + gearProgress * (8050 - gearMinRpm),
+        );
+
+        // During clutch shift cutout, RPM drops smoothly toward the next gear's lower ratio!
+        const dampLambda = this.pShiftTimer > 0 ? 11.5 : this.keys.forward ? 6.2 : 4.2;
+        this.pRpm = THREE.MathUtils.damp(this.pRpm, mechanicalRpm, dampLambda, simDt);
+
+        // Hysteresis-guarded Automatic Upshift & Downshift with full audio/visual/physical feedback
+        if (this.pShiftCooldown <= 0 && this.pShiftTimer <= 0) {
+          const upshiftRpm = nitrousOn ? 7850 : 7550;
+          if (
+            this.keys.forward &&
+            activeGear < 6 &&
+            this.pRpm >= upshiftRpm &&
+            this.pSpeed >= gearTopSpeed * 0.90
+          ) {
+            this.pGear = activeGear + 1;
+            this.pShiftTimer = shiftDuration;
+            this.pShiftCooldown = 0.42;
+            this.pShiftFlash = 1.0;
+            this.pShiftPitchKick = 0.036; // brief nose dip during clutch disconnect, then torque squat!
+            this.pShiftCamKick = 0.48;
+            this.sound.playGearShift(true, true);
+            // Exhaust backfire pop on high-RPM upshifts
+            const backX = this.px - Math.sin(this.pHeading) * 2.4;
+            const backZ = this.pz - Math.cos(this.pHeading) * 2.4;
+            this.emitParticles(backX, this.py + 0.45, backZ, 6, 0xf97316, 4.8, 0.44);
+          } else if (
+            activeGear > 1 &&
+            this.pSpeed < gearMaxFrac[activeGear - 1] * this.pMaxSpeedMs * 0.72
+          ) {
+            this.pGear = activeGear - 1;
+            this.pShiftCooldown = 0.36;
+            this.pShiftFlash = 0.65;
+            this.pShiftPitchKick = -0.02;
+            // Rev-match blip on downshift!
+            this.pRpm = Math.min(7200, this.pRpm + 1450);
+            this.sound.playGearShift(false, false);
+          }
+        }
+      }
+    }
+
+    // Live Aerodynamic Air Force & Slipstream Rush calculation ("Speed Air Force")
+    const speedKmhNow = Math.abs(this.pSpeed) * 3.6;
+    const rawAero = THREE.MathUtils.clamp((speedKmhNow - 65) / 225, 0, 1);
+    const targetAirflow = Math.min(1, rawAero * rawAero * (nitrousOn ? 1.32 : 1.0));
+    this.pAirflowIntensity = THREE.MathUtils.damp(this.pAirflowIntensity, targetAirflow, 5.5, simDt);
+    // Physical aerodynamic downforce/wind load (kN): 0.5 * rho(1.225) * A_eff(1.15) * v^2 / 1000
+    this.pAeroForceKn = Math.round(((0.5 * 1.225 * 1.15 * this.pSpeed * this.pSpeed) / 1000) * 10) / 10;
+
+    // Steering + Handbrake Drift
+    const steerInput = (this.keys.left ? 1 : 0) - (this.keys.right ? 1 : 0);
+    this.pSteerVisual = THREE.MathUtils.damp(this.pSteerVisual, steerInput * 0.44, 12, simDt);
+
+    const speedRatio = Math.min(1, Math.abs(this.pSpeed) / 14);
+    const highSpeedDamp = 1 - Math.min(0.42, Math.abs(this.pSpeed) / 130);
+    const driftActive = this.keys.handbrake && Math.abs(this.pSpeed) > 12;
+    const turnRate =
+      (driftActive ? 2.85 : 2.15) *
+      this.pHandlingFactor *
+      highSpeedDamp *
+      (speedbreakerOn ? 1.45 : 1.0) *
+      (isDrag ? 0.55 : 1.0);
+
+    if (Math.abs(this.pSpeed) > 0.35) {
+      const dirSign = this.pSpeed >= 0 ? 1 : -1;
+      this.pHeading += steerInput * turnRate * speedRatio * dirSign * simDt;
+    }
+
+    if (driftActive) {
+      this.pSpeed *= Math.max(0.95, 1 - 0.52 * simDt);
+      this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, steerInput * 0.32, 8, simDt);
+      if (Math.random() < 0.55) {
+        this.emitParticles(this.px, this.py + 0.2, this.pz, 1, 0xc8c3ba, 2.2, 0.52);
+      }
+    } else {
+      this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, 0, 10, simDt);
+    }
+
+    // Move along velocity vector
+    const moveHeading = this.pHeading - this.pDriftSlip * 0.45;
+    const vx = Math.sin(moveHeading) * this.pSpeed;
+    const vz = Math.cos(moveHeading) * this.pSpeed;
+    this.pPrevGear = this.pGear;
+
+    const nextX = this.px + vx * simDt;
+    const nextZ = this.pz + vz * simDt;
+
+    const col = this.constrainToRoadCorridor(nextX, nextZ, this.world.isBridgeOpen());
+    this.px = col.x;
+    this.pz = col.z;
+
+    if (col.hit && Math.abs(this.pSpeed) > 10) {
+      // Smooth guardrail wall-slide: project speed onto road tangent so car never gets stuck!
+      const hx = Math.sin(this.pHeading);
+      const hz = Math.cos(this.pHeading);
+      const tangentDot = Math.abs(hx * col.dirX + hz * col.dirZ);
+      const impactStr = THREE.MathUtils.clamp((1 - tangentDot) * (Math.abs(this.pSpeed) / 48), 0.12, 1);
+      // Gently steer heading along the guardrail direction
+      const railSign = hx * col.dirX + hz * col.dirZ >= 0 ? 1 : -1;
+      const railHeading = Math.atan2(col.dirX * railSign, col.dirZ * railSign);
+      let hDiff = railHeading - this.pHeading;
+      while (hDiff > Math.PI) hDiff -= Math.PI * 2;
+      while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+      this.pHeading += hDiff * Math.min(1, simDt * 7.5);
+      this.pSpeed *= 0.94 - impactStr * 0.24;
+
+      if (impactStr > 0.26) {
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.42 * impactStr);
+        this.sound.playImpact(impactStr * 0.8);
+        this.emitParticles(this.px, this.py + 0.65, this.pz, 5, 0xfbbf24, 8.5, 0.28);
+        if (this.pursuitStage !== 'none') {
+          this.pursuitCost += Math.round(250 + impactStr * 650);
+          this.pursuitBounty += Math.round(100 + impactStr * 220);
+        }
+      }
+    }
+
+    // Vertical physics for West Rosewood Old Rockport Broken Bridge launch & jump!
+    const groundY = getRockportGroundHeight(this.px, this.pz);
+    const bridgeState = getEscapeBridgeProgress(this.px, this.pz);
+
+    if (this.py > groundY + 0.08 || this.pVy > 0.1) {
+      this.pVy -= 22 * simDt;
+      this.py += this.pVy * simDt;
+      if (this.py <= groundY && groundY > -5) {
+        this.py = groundY;
+        this.pVy = 0;
+      }
+    } else {
+      // Launch upward when flying off West Rosewood bridge ramp lip (progress ~ 0.92..0.99)
+      if (bridgeState.onBridge && bridgeState.progress > 0.88 && bridgeState.progress < 1.02 && this.pSpeed > 30) {
+        this.pVy = Math.max(13.0, this.pSpeed * 0.3);
+        this.py += this.pVy * simDt;
+      } else {
+        this.py = Math.max(0, groundY);
+        this.pVy = 0;
+      }
+    }
+
+    // If fell into chasm during bridge attempt, reset onto Rosewood West Bridge entrance!
+    if (this.py < -3.5) {
+      const bStart = NODE_BY_ID.rw_west_jct;
+      const bEnd = NODE_BY_ID.old_bridge_end;
+      this.teleportTo(bStart.x, bStart.z, Math.atan2(bEnd.x - bStart.x, bEnd.z - bStart.z));
+      this.showBanner('NOT ENOUGH SPEED — HIT NITROUS ON THE RAMP!', 'red', 2.8);
+    }
+
+    // Check Final Escape Bridge Landing Victory!
+    if (this.isFinalEscape && bridgeState.onBridge && bridgeState.progress > 1.24 && this.py >= 2.6) {
+      this.isFinalEscape = false;
+      this.sound.playChime('victory');
+      const wasChallenge = this.currentChallenge;
+      this.clearActiveRace();
+      this.endPursuitSilently();
+      this.world.setBridgeOpen(false);
+      this.gpsTarget = null;
+      this.callbacks.onRaceFinish({
+        won: true,
+        eventId: wasChallenge ? wasChallenge.id : 'final_escape',
+        eventName: wasChallenge ? wasChallenge.title : 'Chapter 7: The Final Escape',
+        eventType: 'sprint',
+        position: 1,
+        totalRacers: 1,
+        elapsedSec: this.raceElapsed,
+        cashEarned: 150000,
+        bountyEarned: 250000,
+        isChallenge: !!wasChallenge,
+        challengeId: wasChallenge?.id,
+        isFinalEscape: !wasChallenge,
+      });
+      return;
+    }
+
+    // Update 3D player rig visual transforms (suspension acceleration squat, brake dive & shift kick)
+    this.playerRig.group.position.set(this.px, this.py, this.pz);
+    this.playerRig.group.rotation.y = this.pHeading + this.pDriftSlip * 0.25;
+    const chassisWeightPitch =
+      this.keys.forward && this.pShiftTimer <= 0
+        ? -0.022 * (nitrousOn ? 1.55 : 1.0)
+        : this.keys.backward && this.pSpeed > 2
+          ? 0.036
+          : 0;
+    const targetPitch =
+      this.py > 0.4
+        ? THREE.MathUtils.clamp(-this.pVy * 0.025, -0.34, 0.22)
+        : bridgeState.onBridge && bridgeState.progress > 0.42 && bridgeState.progress < 0.96
+          ? -0.22
+          : chassisWeightPitch + this.pShiftPitchKick;
+    this.playerRig.group.rotation.x = THREE.MathUtils.damp(
+      this.playerRig.group.rotation.x,
+      targetPitch,
+      9,
+      simDt,
+    );
+    this.playerRig.group.rotation.z = THREE.MathUtils.damp(
+      this.playerRig.group.rotation.z,
+      -steerInput * Math.min(0.065, Math.abs(this.pSpeed) * 0.0014),
+      10,
+      simDt,
+    );
+
+    const headFwdX = Math.sin(this.pHeading);
+    const headFwdZ = Math.cos(this.pHeading);
+    this.headlightGlowMesh.position.set(this.px + headFwdX * 9.5, this.py + 0.11, this.pz + headFwdZ * 9.5);
+    this.headlightGlowMesh.rotation.z = -this.pHeading;
+    this.headlightGlowMesh.visible = this.viewMode === 'playing';
+
+    // Wheel spin & steering angles
+    const wheelDelta = (this.pSpeed * simDt) / 0.36;
+    for (const w of this.playerRig.wheels) {
+      w.rotation.x += wheelDelta;
+    }
+    for (const fp of this.playerRig.frontWheelPivots) {
+      fp.rotation.y = this.pSteerVisual;
+    }
+
+    // Brake lights & nitrous flames
+    this.playerRig.brakeLights.emissiveIntensity =
+      this.keys.backward || this.keys.handbrake ? 3.2 : 0.65;
+    for (const fl of this.playerRig.nitroFlames) {
+      fl.visible = nitrousOn;
+      if (nitrousOn) {
+        fl.scale.set(1, 0.8 + Math.random() * 0.65, 1);
+      }
+    }
+
+    // Refresh dynamic GPS route if player moved to a new road node during Free Roam / Final Escape
+    if (!this.currentRace && (this.isFinalEscape || this.gpsTarget)) {
+      const curN = getNearestRoadNode(this.px, this.pz, this.world.isBridgeOpen());
+      if (curN.id !== this.lastRouteNodeId) {
+        this.recomputeDynamicRoute();
+      }
+    }
+
+    // Check Pursuit Breakers collision
+    this.updatePursuitBreakers(simDt);
+
+    // Update continuous audio synthesis
+    const speedMph = Math.abs(this.pSpeed) * 2.237;
+    if (speedMph > 115 && this.pursuitStage === 'none' && !this.currentRace && Math.random() < simDt * 0.05) {
+      // Speeding in Free Roam naturally attracts Rockport PD
+      this.triggerPursuit(Math.max(1, this.activeCar.heatLevel));
+      this.showBanner('ROCKPORT PD SPOTTED YOU SPEEDING!', 'red', 2.4);
+    }
+
+    this.sound.updateContinuous({
+      active: this.viewMode === 'playing',
+      rpm: this.pRpm,
+      gear: this.pGear,
+      airflow: this.pAirflowIntensity,
+      shifting: this.pShiftTimer > 0,
+      inTunnel: this.inTunnel,
+      throttle: this.keys.forward,
+      nitrous: nitrousOn,
+      drifting: driftActive,
+      sirenActive: this.pursuitStage === 'pursuit',
+      isGtr: this.activeCar.specId === 'bmw_m3_gtr',
+      speedbreaker: speedbreakerOn,
+      dt: simDt,
+    });
+  }
+
+  private updatePursuitBreakers(dt: number) {
+    for (const pb of this.world.pursuitBreakers) {
+      if (pb.triggered) {
+        pb.fallProgress = Math.min(1, pb.fallProgress + dt * 2.4);
+        pb.fallPivot.rotation.z = pb.fallProgress * (Math.PI * 0.48);
+        pb.cooldownTimer -= dt;
+        if (pb.cooldownTimer <= 0) {
+          pb.triggered = false;
+          pb.fallProgress = 0;
+          pb.fallPivot.rotation.z = 0;
+        }
+        continue;
+      }
+
+      const d = Math.hypot(this.px - pb.x, this.pz - pb.z);
+      if (d < pb.radius && Math.abs(this.pSpeed) > 12) {
+        pb.triggered = true;
+        pb.cooldownTimer = 35;
+        this.hitstopSec = 0.06;
+        this.shakeIntensity = 0.95;
+        this.sound.playChime('breaker');
+        this.emitParticles(pb.x, 4, pb.z, 22, 0xf59e0b, 14, 0.95);
+
+        let knockedOut = 0;
+        for (const cop of this.policeUnits) {
+          if (!cop.disabled && Math.hypot(cop.x - pb.x, cop.z - pb.z) < 42) {
+            cop.disabled = true;
+            cop.disableTimer = 18;
+            cop.speed = 0;
+            this.copsDisabled++;
+            knockedOut++;
+          }
+        }
+        this.pursuitCost += 4500 + knockedOut * 3000;
+        this.pursuitBounty += 2500 + knockedOut * 2500;
+        this.showBanner(
+          knockedOut > 0
+            ? `PURSUIT BREAKER! ${knockedOut} POLICE UNIT${knockedOut > 1 ? 'S' : ''} DISABLED`
+            : 'PURSUIT BREAKER TRIGGERED! +$4,500 COST TO STATE',
+          'amber',
+          2.6,
+        );
+      }
+    }
+  }
+
+  private updateChaosProps(dt: number) {
+    const pFwdX = Math.sin(this.pHeading);
+    const pFwdZ = Math.cos(this.pHeading);
+
+    for (const prop of this.world.chaosProps) {
+      if (prop.smashed) {
+        prop.respawnTimer -= dt;
+        // Animate flying & bouncing smashed debris!
+        if (prop.y > 0.32 || Math.abs(prop.vy) > 0.3 || Math.hypot(prop.vx, prop.vz) > 0.6) {
+          prop.vy -= 21 * dt;
+          prop.x += prop.vx * dt;
+          prop.y += prop.vy * dt;
+          prop.z += prop.vz * dt;
+          prop.mesh.rotation.x += prop.rotVx * dt;
+          prop.mesh.rotation.z += prop.rotVz * dt;
+
+          if (prop.y <= 0.32) {
+            prop.y = 0.32;
+            prop.vy = Math.abs(prop.vy) > 3.2 ? -prop.vy * 0.38 : 0;
+            prop.vx *= 0.72;
+            prop.vz *= 0.72;
+            prop.rotVx *= 0.72;
+            prop.rotVz *= 0.72;
+          }
+          prop.mesh.position.set(prop.x, prop.y, prop.z);
+        }
+
+        if (prop.respawnTimer <= 0 && Math.hypot(this.px - prop.homeX, this.pz - prop.homeZ) > 58) {
+          prop.smashed = false;
+          prop.x = prop.homeX;
+          prop.y = 0;
+          prop.z = prop.homeZ;
+          prop.vx = 0;
+          prop.vy = 0;
+          prop.vz = 0;
+          prop.rotVx = 0;
+          prop.rotVz = 0;
+          prop.mesh.position.set(prop.homeX, 0, prop.homeZ);
+          prop.mesh.rotation.set(0, prop.homeRotY, 0);
+        }
+        continue;
+      }
+
+      // Check player car smashing prop
+      const d = Math.hypot(this.px - prop.x, this.pz - prop.z);
+      if (d < 3.2 && this.py < 1.8 && Math.abs(this.pSpeed) > 4) {
+        prop.smashed = true;
+        prop.respawnTimer = 26;
+        const speedMag = Math.max(18, Math.abs(this.pSpeed) * 1.28);
+        const sideKick = (Math.random() - 0.5) * 10;
+        prop.vx = pFwdX * speedMag + -pFwdZ * sideKick;
+        prop.vz = pFwdZ * speedMag + pFwdX * sideKick;
+        prop.vy = 7.5 + Math.min(10, speedMag * 0.22);
+        prop.rotVx = (Math.random() - 0.5) * 16;
+        prop.rotVz = (Math.random() - 0.5) * 16;
+
+        const debrisColor =
+          prop.kind === 'cone' ? 0xff5a00 : prop.kind === 'barrel' ? 0xef4444 : 0xfbbf24;
+        this.emitParticles(prop.x, 0.85, prop.z, 8, debrisColor, 11, 0.36);
+        this.sound.playImpact(0.36);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.18);
+        this.pNitrous = Math.min(1, this.pNitrous + 0.06);
+
+        if (this.pursuitStage !== 'none') {
+          this.pursuitCost += 450;
+          this.pursuitBounty += 220 * this.heatLevel;
+        } else if (prop.kind !== 'cone') {
+          this.showBanner('SMASHED! +NITROUS', 'amber', 1.1);
+        }
+      }
+    }
+  }
+
+  private updateTrafficSignals(dt: number) {
+    const fwdX = Math.sin(this.pHeading);
+    const fwdZ = Math.cos(this.pHeading);
+    let closestAheadDist = 140;
+    let closestAheadState: 'red' | 'yellow' | 'green' | null = null;
+
+    for (const sig of this.world.trafficSignals) {
+      if (sig.violationCooldown > 0) {
+        sig.violationCooldown = Math.max(0, sig.violationCooldown - dt);
+      }
+      sig.timer -= dt;
+      if (sig.timer <= 0) {
+        if (sig.state === 'green') {
+          sig.state = 'yellow';
+          sig.timer = 2.5;
+        } else if (sig.state === 'yellow') {
+          sig.state = 'red';
+          sig.timer = 9.0;
+        } else {
+          sig.state = 'green';
+          sig.timer = 9.5;
+        }
+      }
+
+      // Update glowing 3D traffic light lamp materials
+      sig.redMat.color.setHex(sig.state === 'red' ? 0xef4444 : 0x2e0f0f);
+      sig.yellowMat.color.setHex(sig.state === 'yellow' ? 0xfacc15 : 0x332b0a);
+      sig.greenMat.color.setHex(sig.state === 'green' ? 0x22c55e : 0x0c2916);
+
+      const dx = sig.x - this.px;
+      const dz = sig.z - this.pz;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist < closestAheadDist) {
+        const dot = (dx * fwdX + dz * fwdZ) / Math.max(1, dist);
+        if (dot > 0.2 || dist < 24) {
+          closestAheadDist = dist;
+          closestAheadState = sig.state;
+        }
+      }
+
+      // Red-light violation detection when blowing through a red intersection at speed!
+      if (
+        sig.state === 'red' &&
+        dist < 16.5 &&
+        Math.abs(this.pSpeed) > 18 &&
+        sig.violationCooldown <= 0 &&
+        !this.currentRace
+      ) {
+        sig.violationCooldown = 9.0;
+        this.infractions++;
+        this.pursuitCost += 500;
+        this.pursuitBounty += 450;
+        this.sound.playChime('camera');
+        this.showBanner('RED LIGHT VIOLATION! +$500 COST TO STATE', 'red', 2.2);
+
+        if (this.pursuitStage === 'none') {
+          const nearbyCop = this.patrolCops.some((c) => Math.hypot(c.x - this.px, c.z - this.pz) < 190);
+          if (nearbyCop) {
+            this.triggerPursuit(Math.max(1, this.activeCar.heatLevel));
+            this.showBanner('RED LIGHT VIOLATION — ROCKPORT PD PURSUING!', 'red', 2.6);
+          }
+        }
+      }
+    }
+
+    this.nearbySignal = closestAheadState;
+  }
+
+  private updateAccidents(dt: number) {
+    const showAccidents = !this.currentRace;
+    const now = performance.now();
+    const strobeOn = Math.floor(now / 180) % 2 === 0;
+    const hazardOn = Math.floor(now / 420) % 2 === 0;
+
+    for (const acc of this.accidents) {
+      acc.group.visible = showAccidents;
+      if (!showAccidents) continue;
+
+      if (acc.dodgeCooldown > 0) acc.dodgeCooldown = Math.max(0, acc.dodgeCooldown - dt);
+      if (acc.hitCooldown > 0) acc.hitCooldown = Math.max(0, acc.hitCooldown - dt);
+
+      const d = Math.hypot(this.px - acc.x, this.pz - acc.z);
+      // Stream accident scenes across the 10x10 km county so you always encounter fresh road wrecks!
+      if (d > 1950) {
+        this.placeAccidentNearPlayer(acc, 450, 1150);
+        continue;
+      }
+
+      // Animate police response lightbar, blinking hazard lights & pulsing red flares
+      if (acc.copRig.lightBarRed && acc.copRig.lightBarBlue) {
+        acc.copRig.lightBarRed.emissiveIntensity = strobeOn ? 3.4 : 0.2;
+        acc.copRig.lightBarBlue.emissiveIntensity = strobeOn ? 0.2 : 3.4;
+      }
+      acc.hazardMat.color.setHex(hazardOn ? 0xf59e0b : 0x3b2406);
+      acc.flareMat.color.setHex(strobeOn ? 0xff3b3b : 0xb91c1c);
+
+      // Rising dark engine smoke visible from 450m down the highway!
+      if (d < 450) {
+        acc.smokeTimer -= dt;
+        if (acc.smokeTimer <= 0) {
+          acc.smokeTimer = 0.24;
+          this.emitParticles(acc.x, 1.3, acc.z, 1, 0x26292e, 2.2, 1.15);
+        }
+      }
+
+      // Collision with crash scene vs high-speed clean dodge!
+      if (d < 5.4 && this.py < 1.8 && acc.hitCooldown <= 0) {
+        acc.hitCooldown = 2.0;
+        acc.dodgeCooldown = 5.0;
+        const pushX = (this.px - acc.x) / Math.max(0.1, d);
+        const pushZ = (this.pz - acc.z) / Math.max(0.1, d);
+        this.px += pushX * (5.6 - d);
+        this.pz += pushZ * (5.6 - d);
+        this.pSpeed *= 0.42;
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.85);
+        this.hitstopSec = 0.05;
+        this.sound.playImpact(0.95);
+        this.emitParticles(acc.x, 1.1, acc.z, 14, 0xf97316, 12, 0.45);
+        this.infractions++;
+        this.pursuitCost += 1800;
+        this.pursuitBounty += 900;
+        this.showBanner('ACCIDENT PILEUP! +$1,800 COST TO STATE', 'red', 2.4);
+        if (this.pursuitStage === 'none' && !this.isFinalEscape) {
+          this.triggerPursuit(Math.max(1, this.activeCar.heatLevel));
+        }
+      } else if (
+        d < 15.5 &&
+        d > 6.2 &&
+        this.py < 1.8 &&
+        Math.abs(this.pSpeed) > 26 &&
+        acc.dodgeCooldown <= 0
+      ) {
+        acc.dodgeCooldown = 6.0;
+        this.pNitrous = Math.min(1, this.pNitrous + 0.16);
+        this.sound.playChime('shift');
+        if (this.pursuitStage !== 'none') {
+          this.pursuitBounty += 650;
+        }
+        this.showBanner('ACCIDENT DODGED! +NITROUS', 'cyan', 1.6);
+      }
+    }
+  }
+
+  private advanceRoadCruiser(t: TrafficCar, dt: number, obeySignals = false) {
+    const pts = t.reversed ? [...t.edge.points].reverse() : t.edge.points;
+    const arrivalNodeId = t.reversed ? t.edge.from : t.edge.to;
+
+    // Realistic red-light stopping for civilian AI traffic approaching signalized intersections!
+    if (obeySignals && t.segIdx >= pts.length - 2 && t.segT > 0.32 && t.segT < 0.86) {
+      const sig = this.signalByNodeId.get(arrivalNodeId);
+      if (sig && sig.state === 'red') {
+        t.rig.brakeLights.emissiveIntensity = 3.0;
+        return;
+      }
+    }
+    t.rig.brakeLights.emissiveIntensity = 0.55;
+
+    if (t.segIdx >= pts.length - 1) {
+      const outgoing = (ADJACENCY[arrivalNodeId] ?? []).filter(
+        (l) => !l.edge.isEscapeBridge && l.edge.id !== t.edge.id,
+      );
+      const choice =
+        outgoing.length > 0
+          ? outgoing[Math.floor(Math.random() * outgoing.length)]
+          : ADJACENCY[arrivalNodeId]?.[0];
+      if (choice) {
+        t.edge = choice.edge;
+        t.reversed = choice.reversed;
+        t.segIdx = 0;
+        t.segT = 0;
+      } else {
+        t.reversed = !t.reversed;
+        t.segIdx = 0;
+        t.segT = 0;
+      }
+      return;
+    }
+
+    const a = pts[t.segIdx];
+    const b = pts[t.segIdx + 1];
+    const segLen = Math.max(0.5, Math.hypot(b.x - a.x, b.z - a.z));
+    t.segT += (t.speed * dt) / segLen;
+    if (t.segT >= 1) {
+      t.segT -= 1;
+      t.segIdx++;
+      return;
+    }
+
+    const dirX = (b.x - a.x) / segLen;
+    const dirZ = (b.z - a.z) / segLen;
+    const rightX = -dirZ;
+    const rightZ = dirX;
+
+    t.x = a.x + (b.x - a.x) * t.segT + rightX * t.laneOffset;
+    t.z = a.z + (b.z - a.z) * t.segT + rightZ * t.laneOffset;
+    t.heading = Math.atan2(dirX, dirZ);
+
+    t.rig.group.position.set(t.x, 0, t.z);
+    t.rig.group.rotation.y = t.heading;
+    for (const w of t.rig.wheels) w.rotation.x += (t.speed * dt) / 0.36;
+  }
+
+  private updatePatrolCops(dt: number) {
+    const showPatrols = this.pursuitStage === 'none' && !this.currentRace && !this.isFinalEscape;
+    const strobeOn = Math.floor(performance.now() / 220) % 2 === 0;
+
+    for (const cop of this.patrolCops) {
+      cop.rig.group.visible = showPatrols;
+      if (!showPatrols) continue;
+
+      // Stream patrol cruisers around the player across the 10 x 10 km map!
+      const distPlayer = Math.hypot(this.px - cop.x, this.pz - cop.z);
+      if (distPlayer > 1450) {
+        this.relocateCruiserNearPlayer(cop, 320, 920);
+        continue;
+      }
+
+      this.advanceRoadCruiser(cop, dt, false);
+      if (cop.rig.lightBarRed && cop.rig.lightBarBlue) {
+        cop.rig.lightBarRed.emissiveIntensity = strobeOn ? 2.8 : 0.2;
+        cop.rig.lightBarBlue.emissiveIntensity = strobeOn ? 0.2 : 2.8;
+      }
+
+      const d = Math.hypot(this.px - cop.x, this.pz - cop.z);
+      const speedMph = Math.abs(this.pSpeed) * 2.237;
+      if ((d < 22 && speedMph > 75) || d < 4.4) {
+        this.triggerPursuit(Math.max(1, this.activeCar.heatLevel));
+        this.showBanner('PATROL UNIT SPOTTED YOU — PURSUIT STARTED!', 'red', 2.8);
+        break;
+      }
+    }
+  }
+
+  private updateTraffic(dt: number) {
+    if (this.nearMissStreakTimer > 0) {
+      this.nearMissStreakTimer = Math.max(0, this.nearMissStreakTimer - dt);
+      if (this.nearMissStreakTimer === 0) this.nearMissStreak = 0;
+    }
+
+    for (const t of this.traffic) {
+      if (t.nearMissCooldown > 0) t.nearMissCooldown = Math.max(0, t.nearMissCooldown - dt);
+
+      // Keep civilian traffic densely streamed around the player across all 10 x 10 km!
+      const dPre = Math.hypot(this.px - t.x, this.pz - t.z);
+      if (dPre > 1350) {
+        this.relocateCruiserNearPlayer(t, 260, 880);
+        continue;
+      }
+
+      // Handle live player-caused traffic crash spinout & smoking wreck!
+      if (t.spinoutTimer > 0) {
+        t.spinoutTimer = Math.max(0, t.spinoutTimer - dt);
+        t.rig.group.rotation.y += dt * 4.8 * (t.spinoutTimer / 5.0);
+        t.rig.brakeLights.emissiveIntensity = 3.2;
+        if (Math.random() < dt * 7) {
+          this.emitParticles(t.x, 1.0, t.z, 1, 0x2a2e35, 2.2, 0.85);
+        }
+        continue;
+      }
+
+      this.advanceRoadCruiser(t, dt, true);
+
+      // Player vs Traffic collision & High-Speed Near-Miss Street Chaos Combo!
+      const d = Math.hypot(this.px - t.x, this.pz - t.z);
+      if (d < 3.4 && this.py < 1.5) {
+        const impactSpeed = Math.abs(this.pSpeed);
+        const pushX = (this.px - t.x) / Math.max(0.1, d);
+        const pushZ = (this.pz - t.z) / Math.max(0.1, d);
+        this.px += pushX * (3.5 - d);
+        this.pz += pushZ * (3.5 - d);
+        this.pSpeed *= 0.65;
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.62);
+        this.sound.playImpact(0.75);
+        this.emitParticles(t.x, 0.85, t.z, 12, 0xf59e0b, 10.5, 0.36);
+        t.nearMissCooldown = 3.5;
+        this.nearMissStreak = 0;
+
+        if (impactSpeed > 25) {
+          t.spinoutTimer = 5.0;
+          this.hitstopSec = 0.035;
+          this.showBanner('HIGH-SPEED TRAFFIC CRASH!', 'red', 1.8);
+        }
+        if (this.pursuitStage !== 'none') {
+          this.infractions++;
+          this.pursuitCost += 1200;
+          this.pursuitBounty += 450;
+        }
+      } else if (d < 6.0 && this.py < 1.5 && Math.abs(this.pSpeed) > 29 && t.nearMissCooldown <= 0) {
+        t.nearMissCooldown = 3.5;
+        this.nearMissStreak++;
+        this.nearMissStreakTimer = 4.5;
+        this.pNitrous = Math.min(1, this.pNitrous + 0.13);
+        this.sound.playChime('shift');
+        if (this.pursuitStage !== 'none') {
+          this.pursuitBounty += 350 * this.nearMissStreak;
+        }
+        this.showBanner(
+          this.nearMissStreak > 1
+            ? `NEAR MISS x${this.nearMissStreak}! +NITROUS`
+            : 'NEAR MISS! +NITROUS',
+          'cyan',
+          1.35,
+        );
+      }
+    }
+  }
+
+  private updateCheckpointGateMesh() {
+    if (!this.currentRace) {
+      this.checkpointGateMesh.visible = false;
+      this.nextChevronWallMesh.visible = false;
+      return;
+    }
+    const wps = this.currentRace.waypoints;
+    const wp = wps[this.raceWpIdx % wps.length];
+    const prev = wps[(this.raceWpIdx - 1 + wps.length) % wps.length];
+    const angle = Math.atan2(wp.x - prev.x, wp.z - prev.z);
+    this.checkpointGateMesh.position.set(wp.x, 0, wp.z);
+    this.checkpointGateMesh.rotation.y = angle;
+    this.checkpointGateMesh.visible = true;
+
+    // Place glowing amber NFS street-racing directional chevron barrier on the outside of the next corner!
+    const nextIdx = (this.raceWpIdx + 1) % wps.length;
+    const afterWp = wps[nextIdx];
+    const dx1 = wp.x - prev.x;
+    const dz1 = wp.z - prev.z;
+    const dx2 = afterWp.x - wp.x;
+    const dz2 = afterWp.z - wp.z;
+    const l1 = Math.hypot(dx1, dz1) || 1;
+    const l2 = Math.hypot(dx2, dz2) || 1;
+    const dot = (dx1 * dx2 + dz1 * dz2) / (l1 * l2);
+
+    if (dot < 0.92) {
+      // Sharp enough turn -> place chevron barrier just past apex facing incoming driver!
+      const outX = wp.x + (dx1 / l1) * 14;
+      const outZ = wp.z + (dz1 / l1) * 14;
+      this.nextChevronWallMesh.position.set(outX, 0, outZ);
+      this.nextChevronWallMesh.rotation.y = Math.atan2(dx2, dz2) + Math.PI * 0.5;
+      this.nextChevronWallMesh.visible = true;
+    } else {
+      this.nextChevronWallMesh.visible = false;
+    }
+  }
+
+  private updateRace(dt: number) {
+    if (this.isFinalEscape) {
+      this.raceElapsed += dt;
+      return;
+    }
+    if (!this.currentRace) return;
+
+    this.raceElapsed += dt;
+    if (this.dragShiftFeedbackTimer > 0) {
+      this.dragShiftFeedbackTimer = Math.max(0, this.dragShiftFeedbackTimer - dt);
+      if (this.dragShiftFeedbackTimer === 0) this.dragShiftFeedback = '';
+    }
+
+    const ev = this.currentRace;
+    const wps = ev.waypoints;
+
+    // Tollbooth countdown
+    if (ev.type === 'tollbooth') {
+      this.raceTimeRemaining -= dt;
+      if (this.raceTimeRemaining <= 0) {
+        this.finishRace(false, 'Time expired before reaching the final tollbooth.');
+        return;
+      }
+    }
+
+    // Prologue Razor oil-line sabotage trigger!
+    if (ev.isPrologueRazor && !this.sabotageTriggered && this.raceWpIdx >= Math.floor(wps.length * 0.65)) {
+      this.sabotageTriggered = true;
+      this.sound.playImpact(0.9);
+      this.showBanner('ENGINE OIL PRESSURE CRITICAL — SABOTAGE DETECTED!', 'red', 4.0);
+    }
+
+    // Check player hitting current waypoint gate
+    const targetWp = wps[this.raceWpIdx % wps.length];
+    const dist = Math.hypot(this.px - targetWp.x, this.pz - targetWp.z);
+    if (dist < 18.5) {
+      const speedMph = Math.round(Math.abs(this.pSpeed) * 2.237);
+      if (ev.type === 'speedtrap' && targetWp.isSpeedCamera) {
+        this.raceSpeedtrapTotal += speedMph;
+        this.sound.playChime('camera');
+        this.callbacks.onSpeedCameraHit(speedMph);
+        this.showBanner(`SPEED CAMERA CLOCKED: ${speedMph} MPH!`, 'cyan', 1.8);
+      } else if (ev.type === 'tollbooth' && targetWp.bonusTime) {
+        this.raceTimeRemaining += targetWp.bonusTime;
+        this.sound.playChime('checkpoint');
+        this.showBanner(`TOLLBOOTH CLEARED! +${targetWp.bonusTime}s`, 'emerald', 1.6);
+      } else {
+        this.sound.playChime('checkpoint');
+      }
+
+      const isLoop = ev.type === 'circuit' || ev.type === 'knockout';
+      if (isLoop) {
+        this.raceWpIdx++;
+        if (this.raceWpIdx >= wps.length) {
+          this.raceWpIdx = 0;
+          if (ev.type === 'knockout') {
+            this.handleKnockoutLapElimination();
+            if (!this.currentRace) return;
+          }
+          if (this.raceLap >= ev.laps) {
+            const pos = this.computePlayerRacePosition();
+            this.finishRace(pos === 1);
+            return;
+          }
+          this.raceLap++;
+          this.showBanner(`LAP ${this.raceLap} / ${ev.laps}`, 'amber', 1.8);
+        }
+      } else {
+        this.raceWpIdx++;
+        if (this.raceWpIdx >= wps.length) {
+          if (ev.type === 'speedtrap') {
+            const bestAi = Math.max(0, ...this.aiRacers.map((a) => a.speedtrapTotal));
+            this.finishRace(this.raceSpeedtrapTotal >= bestAi);
+          } else {
+            const pos = this.computePlayerRacePosition();
+            this.finishRace(pos === 1);
+          }
+          return;
+        }
+      }
+      this.updateCheckpointGateMesh();
+    }
+
+    // Update AI Racers
+    const isLoop = ev.type === 'circuit' || ev.type === 'knockout';
+    for (const ai of this.aiRacers) {
+      if (ai.finished || ai.eliminated) continue;
+      const wp = wps[ai.waypointIdx % wps.length];
+      const dx = wp.x - ai.x;
+      const dz = wp.z - ai.z;
+      const d = Math.hypot(dx, dz);
+
+      const desiredHeading = Math.atan2(dx, dz);
+      let angleDiff = desiredHeading - ai.heading;
+      while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+      while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+
+      ai.heading += THREE.MathUtils.clamp(angleDiff, -3.4 * dt, 3.4 * dt);
+      const cornerSlowdown = Math.max(0.55, 1 - Math.abs(angleDiff) * 0.55);
+
+      // Gentle rubberbanding so races stay thrilling & competitive
+      const playerProgress = this.raceLap * 100 + this.raceWpIdx;
+      const aiProgress = ai.lap * 100 + ai.waypointIdx;
+      const rubber =
+        ev.isPrologueRazor && this.sabotageTriggered
+          ? 1.35
+          : aiProgress < playerProgress - 1
+            ? 1.12
+            : aiProgress > playerProgress + 1
+              ? 0.88
+              : 1.0;
+
+      const targetSpeed = ai.maxSpeed * cornerSlowdown * rubber;
+      ai.speed = THREE.MathUtils.damp(ai.speed, targetSpeed, 2.2, dt);
+
+      const nextAiX = ai.x + Math.sin(ai.heading) * ai.speed * dt;
+      const nextAiZ = ai.z + Math.cos(ai.heading) * ai.speed * dt;
+      const aiCol = this.constrainToRoadCorridor(nextAiX, nextAiZ, false);
+      ai.x = aiCol.x;
+      ai.z = aiCol.z;
+      ai.rig.group.position.set(ai.x, 0, ai.z);
+      ai.rig.group.rotation.y = ai.heading;
+      for (const w of ai.rig.wheels) w.rotation.x += (ai.speed * dt) / 0.36;
+
+      if (d < 16) {
+        if (ev.type === 'speedtrap' && wp.isSpeedCamera) {
+          ai.speedtrapTotal += Math.round(ai.speed * 2.237 * 0.94);
+        }
+        ai.waypointIdx++;
+        if (isLoop) {
+          if (ai.waypointIdx >= wps.length) {
+            ai.waypointIdx = 0;
+            if (ai.lap >= ev.laps) {
+              ai.finished = true;
+            } else {
+              ai.lap++;
+            }
+          }
+        } else if (ai.waypointIdx >= wps.length) {
+          ai.finished = true;
+          if (ev.isPrologueRazor) {
+            this.finishRace(false, 'Your sabotaged BMW M3 GTR lost power. Razor takes the pink slip.');
+            return;
+          }
+        }
+      }
+
+      // Car-to-car bump with player
+      const pd = Math.hypot(this.px - ai.x, this.pz - ai.z);
+      if (pd < 3.2 && this.py < 1.2) {
+        const nx = (this.px - ai.x) / Math.max(0.1, pd);
+        const nz = (this.pz - ai.z) / Math.max(0.1, pd);
+        this.px += nx * (3.3 - pd) * 0.5;
+        this.pz += nz * (3.3 - pd) * 0.5;
+        ai.x -= nx * (3.3 - pd) * 0.5;
+        ai.z -= nz * (3.3 - pd) * 0.5;
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.25);
+        this.sound.playImpact(0.35);
+      }
+    }
+  }
+
+  private handleKnockoutLapElimination() {
+    // Eliminate whoever is in last place among non-eliminated racers
+    const activeEntries: Array<{ id: string; score: number }> = [
+      { id: 'player', score: this.getPlayerProgressScore() },
+      ...this.aiRacers
+        .filter((a) => !a.eliminated)
+        .map((a) => ({ id: a.id, score: this.getAiProgressScore(a) })),
+    ];
+    activeEntries.sort((a, b) => b.score - a.score);
+    const last = activeEntries[activeEntries.length - 1];
+    if (last.id === 'player') {
+      this.finishRace(false, 'Eliminated in last place on Lap Knockout!');
+      return;
+    }
+    const ai = this.aiRacers.find((a) => a.id === last.id);
+    if (ai) {
+      ai.eliminated = true;
+      ai.rig.group.visible = false;
+      this.showBanner(`${ai.name.toUpperCase()} KNOCKED OUT!`, 'cyan', 2.0);
+    }
+  }
+
+  private getPlayerProgressScore(): number {
+    if (!this.currentRace) return 0;
+    const wps = this.currentRace.waypoints;
+    const nextWp = wps[this.raceWpIdx % wps.length];
+    const dist = Math.hypot(this.px - nextWp.x, this.pz - nextWp.z);
+    return this.raceLap * 10000 + this.raceWpIdx * 500 - dist;
+  }
+
+  private getAiProgressScore(ai: AiRacer): number {
+    if (!this.currentRace) return 0;
+    if (ai.finished) return 999999;
+    const wps = this.currentRace.waypoints;
+    const nextWp = wps[ai.waypointIdx % wps.length];
+    const dist = Math.hypot(ai.x - nextWp.x, ai.z - nextWp.z);
+    return ai.lap * 10000 + ai.waypointIdx * 500 - dist;
+  }
+
+  private computePlayerRacePosition(): number {
+    if (!this.currentRace) return 1;
+    if (this.currentRace.type === 'speedtrap') {
+      let pos = 1;
+      for (const ai of this.aiRacers) {
+        if (ai.speedtrapTotal > this.raceSpeedtrapTotal) pos++;
+      }
+      return pos;
+    }
+    const pScore = this.getPlayerProgressScore();
+    let pos = 1;
+    for (const ai of this.aiRacers) {
+      if (!ai.eliminated && this.getAiProgressScore(ai) > pScore) pos++;
+    }
+    return pos;
+  }
+
+  private finishRace(won: boolean, reason?: string) {
+    if (!this.currentRace) return;
+    const ev = this.currentRace;
+    const pos = won ? 1 : Math.max(2, this.computePlayerRacePosition());
+    const challenge = this.currentChallenge;
+    const elapsed = this.raceElapsed;
+    const speedScore = ev.type === 'speedtrap' ? this.raceSpeedtrapTotal : undefined;
+
+    if (won) this.sound.playChime('victory');
+    else this.sound.playImpact(0.75);
+
+    this.clearActiveRace();
+
+    this.callbacks.onRaceFinish({
+      won,
+      eventId: ev.id,
+      eventName: challenge ? challenge.title : ev.name,
+      eventType: ev.type,
+      position: pos,
+      totalRacers: ev.opponentsCount + 1,
+      elapsedSec: elapsed,
+      cashEarned: won ? ev.cashReward : Math.round(ev.cashReward * 0.2),
+      bountyEarned: won ? ev.bountyReward : Math.round(ev.bountyReward * 0.25),
+      speedtrapScore: speedScore,
+      isBossEvent: ev.isBossEvent,
+      bossRank: ev.bossRank,
+      isPrologueRazor: ev.isPrologueRazor,
+      isChallenge: !!challenge,
+      challengeId: challenge?.id,
+      reason,
+    });
+  }
+
+  private syncPoliceUnitCount() {
+    const desired = Math.min(6, 2 + Math.floor(this.heatLevel * 0.75));
+    const baseSpec = getCarSpec('cobalt_ss');
+
+    while (this.policeUnits.length < desired) {
+      const idx = this.policeUnits.length;
+      let kind: PoliceUnit['kind'] = 'civic';
+      if (this.heatLevel >= 6 && idx === 0) kind = 'cross';
+      else if (this.heatLevel >= 5 && idx < 2) kind = 'corvette';
+      else if (this.heatLevel >= 4 && idx === desired - 1) kind = 'rhino';
+      else if (this.heatLevel >= 3) kind = 'state';
+
+      const rig = buildVehicleMesh(baseSpec, baseSpec.defaultVisuals, {
+        policeVariant: kind,
+        maxAniso: this.maxAniso,
+      });
+      const angle = (idx / desired) * Math.PI * 2 + 0.5;
+      const rawX = this.px + Math.cos(angle) * 78;
+      const rawZ = this.pz + Math.sin(angle) * 78;
+      const snap = projectOntoRoadNetwork(rawX, rawZ, false);
+      const sx = snap.closestX;
+      const sz = snap.closestZ;
+      rig.group.position.set(sx, 0, sz);
+      this.scene.add(rig.group);
+
+      const maxSpeed =
+        kind === 'cross'
+          ? 88
+          : kind === 'corvette'
+            ? 82
+            : kind === 'state'
+              ? 68
+              : kind === 'rhino'
+                ? 58
+                : 58;
+
+      this.policeUnits.push({
+        id: `cop_${Date.now()}_${idx}`,
+        kind,
+        rig,
+        x: sx,
+        z: sz,
+        heading: Math.atan2(this.px - sx, this.pz - sz),
+        speed: 25,
+        maxSpeed,
+        disabled: false,
+        disableTimer: 0,
+        hitCooldown: 0,
+      });
+    }
+  }
+
+  private spawnRoadblockAhead() {
+    if (this.roadblocks.length >= 2) return;
+    const distAhead = 135;
+    const rawX = this.px + Math.sin(this.pHeading) * distAhead;
+    const rawZ = this.pz + Math.cos(this.pHeading) * distAhead;
+    const snap = projectOntoRoadNetwork(rawX, rawZ, false);
+    const rx = snap.closestX;
+    const rz = snap.closestZ;
+    const rbHeading = Math.atan2(snap.dirX, snap.dirZ);
+
+    const hasSpikes = this.heatLevel >= 3;
+    const group = new THREE.Group();
+    group.position.set(rx, 0, rz);
+    group.rotation.y = rbHeading;
+
+    const barMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.5 });
+    const baseSpec = getCarSpec('cobalt_ss');
+
+    for (const sx of [-7.5, 7.5]) {
+      const car = buildVehicleMesh(baseSpec, baseSpec.defaultVisuals, {
+        policeVariant: this.heatLevel >= 5 ? 'corvette' : 'civic',
+        maxAniso: this.maxAniso,
+      });
+      car.group.position.set(sx, 0, 0);
+      car.group.rotation.y = Math.PI * 0.5;
+      group.add(car.group);
+    }
+
+    let barricadeMesh: THREE.Mesh | undefined;
+    if (hasSpikes) {
+      const spikeMat = new THREE.MeshStandardMaterial({
+        color: 0xdc2626,
+        emissive: 0x991b1b,
+        emissiveIntensity: 0.9,
+        roughness: 0.4,
+      });
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.25, 1.3), spikeMat);
+      strip.position.set(0, 0.14, 0);
+      group.add(strip);
+    } else {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.4, 0.8), barMat);
+      bar.position.set(0, 0.7, 0);
+      group.add(bar);
+      barricadeMesh = bar;
+    }
+
+    this.scene.add(group);
+    this.roadblocks.push({
+      id: `rb_${Date.now()}`,
+      x: rx,
+      z: rz,
+      heading: rbHeading,
+      hasSpikes,
+      passed: false,
+      hitSpikes: false,
+      group,
+      barricadeMesh,
+    });
+    this.broadcastRadio(
+      hasSpikes
+        ? 'Dispatch: Roadblock & SPIKE STRIP deployed ahead! Stay clear of center lane!'
+        : 'Dispatch: Police roadblock established ahead on suspect vector!',
+    );
+  }
+
+  private updatePursuit(dt: number) {
+    if (this.pursuitStage === 'none') return;
+
+    this.pursuitDuration += dt;
+    if (this.radioTimer > 0) this.radioTimer = Math.max(0, this.radioTimer - dt);
+
+    // Passive bounty growth while actively pursued
+    if (this.pursuitStage === 'pursuit') {
+      const heatMult = 1 + (this.heatLevel - 1) * 0.75;
+      this.pursuitBounty += Math.round(140 * heatMult * dt);
+
+      // Escalate Heat 1 -> 6 over pursuit duration
+      if (this.heatLevel < 6) {
+        this.heatProgress += dt / (32 + this.heatLevel * 10);
+        if (this.heatProgress >= 1) {
+          this.heatLevel++;
+          this.heatProgress = 0;
+          this.broadcastRadio(RADIO_LINES[Math.min(RADIO_LINES.length - 1, this.heatLevel - 1)]);
+          this.showBanner(`HEAT LEVEL ${this.heatLevel} REACHED!`, 'red', 2.8);
+          this.syncPoliceUnitCount();
+        }
+      }
+
+      // Spawn roadblocks at Heat 2+
+      if (this.heatLevel >= 2) {
+        this.roadblockSpawnTimer -= dt;
+        if (this.roadblockSpawnTimer <= 0) {
+          this.spawnRoadblockAhead();
+          this.roadblockSpawnTimer = Math.max(12, 22 - this.heatLevel * 2);
+        }
+      }
+    }
+
+    // Helicopter overhead tracking at Heat 4+
+    this.heliActive = this.heatLevel >= 4 && this.pursuitStage !== 'cooldown';
+    this.helicopter.group.visible = this.heliActive;
+    if (this.heliActive) {
+      const hx = this.px + Math.cos(this.pursuitDuration * 0.55) * 26;
+      const hz = this.pz + Math.sin(this.pursuitDuration * 0.55) * 26;
+      this.helicopter.group.position.set(hx, 26, hz);
+      this.helicopter.group.lookAt(this.px, 0, this.pz);
+      this.helicopter.mainRotor.rotation.y += dt * 24;
+      this.helicopter.tailRotor.rotation.x += dt * 32;
+    }
+
+    // Update Police Units AI
+    const strobeOn = Math.floor(performance.now() / 160) % 2 === 0;
+    let closestCopDist = Infinity;
+    let activeCops = 0;
+
+    for (const cop of this.policeUnits) {
+      if (cop.rig.lightBarRed && cop.rig.lightBarBlue) {
+        cop.rig.lightBarRed.emissiveIntensity = strobeOn ? 3.5 : 0.2;
+        cop.rig.lightBarBlue.emissiveIntensity = strobeOn ? 0.2 : 3.5;
+      }
+      if (cop.hitCooldown > 0) cop.hitCooldown -= dt;
+
+      if (cop.disabled) {
+        cop.disableTimer -= dt;
+        if (cop.disableTimer <= 0) {
+          cop.disabled = false;
+          // Respawn unit snapped onto real Rockport road nearby
+          const snap = projectOntoRoadNetwork(
+            this.px + (Math.random() - 0.5) * 200,
+            this.pz + (Math.random() - 0.5) * 200,
+            false,
+          );
+          cop.x = snap.closestX;
+          cop.z = snap.closestZ;
+        }
+        continue;
+      }
+
+      activeCops++;
+      const dx = this.px - cop.x;
+      const dz = this.pz - cop.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < closestCopDist) closestCopDist = dist;
+
+      // Predict intercept point slightly ahead of player
+      const lead = cop.kind === 'rhino' ? 0.6 : 0.35;
+      const tx = this.px + Math.sin(this.pHeading) * this.pSpeed * lead;
+      const tz = this.pz + Math.cos(this.pHeading) * this.pSpeed * lead;
+
+      const targetHeading = Math.atan2(tx - cop.x, tz - cop.z);
+      let diff = targetHeading - cop.heading;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      cop.heading += THREE.MathUtils.clamp(diff, -3.1 * dt, 3.1 * dt);
+
+      const catchup = dist > 60 ? 1.15 : dist < 16 ? 0.92 : 1.0;
+      const targetV = Math.min(cop.maxSpeed * catchup, Math.max(36, Math.abs(this.pSpeed) * 1.06 + 8));
+      cop.speed = THREE.MathUtils.damp(cop.speed, targetV, 2.0, dt);
+
+      const nx = cop.x + Math.sin(cop.heading) * cop.speed * dt;
+      const nz = cop.z + Math.cos(cop.heading) * cop.speed * dt;
+      const col = this.constrainToRoadCorridor(nx, nz, false);
+      cop.x = col.x;
+      cop.z = col.z;
+
+      cop.rig.group.position.set(cop.x, 0, cop.z);
+      cop.rig.group.rotation.y = cop.heading;
+      for (const w of cop.rig.wheels) w.rotation.x += (cop.speed * dt) / 0.36;
+
+      // Cop vs Player ramming / takedown
+      if (dist < 3.6 && this.py < 1.5 && cop.hitCooldown <= 0) {
+        cop.hitCooldown = 0.8;
+        const playerFaster = Math.abs(this.pSpeed) > cop.speed * 0.85;
+        this.sound.playImpact(0.75);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
+        this.emitParticles((this.px + cop.x) * 0.5, 0.9, (this.pz + cop.z) * 0.5, 9, 0xf59e0b, 10, 0.35);
+
+        if (playerFaster && cop.kind !== 'rhino' && Math.abs(this.pSpeed) > 26) {
+          cop.disabled = true;
+          cop.disableTimer = 16;
+          this.copsDisabled++;
+          this.pursuitCost += 2800;
+          this.pursuitBounty += 1600 * this.heatLevel;
+          this.hitstopSec = 0.04;
+          this.showBanner('POLICE VEHICLE DISABLED!', 'amber', 1.8);
+        } else {
+          // Cop slams player
+          this.pSpeed *= 0.76;
+          this.pursuitCost += 950;
+          this.pursuitBounty += 400;
+        }
+      }
+    }
+
+    // Roadblock & Spike Strip evaluation
+    for (let i = this.roadblocks.length - 1; i >= 0; i--) {
+      const rb = this.roadblocks[i];
+      const dist = Math.hypot(this.px - rb.x, this.pz - rb.z);
+      if (!rb.passed && dist < 16) {
+        // Compute local X across roadblock to see if player hit center spike strip vs dodged around flank
+        const dx = this.px - rb.x;
+        const dz = this.pz - rb.z;
+        const localX = dx * Math.cos(rb.heading) - dz * Math.sin(rb.heading);
+        if (rb.hasSpikes && Math.abs(localX) < 3.8 && !rb.hitSpikes) {
+          rb.hitSpikes = true;
+          this.pTirePunctureSec = 5.5;
+          this.pSpeed *= 0.45;
+          this.sound.playImpact(0.95);
+          this.shakeIntensity = 0.85;
+          this.showBanner('TIRE PUNCTURED BY SPIKE STRIP!', 'red', 3.0);
+        } else {
+          rb.passed = true;
+          this.roadblocksPassed++;
+          if (rb.hasSpikes) {
+            this.spikeStripsEvaded++;
+            this.sound.playChime('checkpoint');
+          } else {
+            // Shatter the wooden/steel roadblock barricade into flying sparks & amber debris!
+            if (rb.barricadeMesh) rb.barricadeMesh.visible = false;
+            this.emitParticles(rb.x, 1.1, rb.z, 18, 0xfbbf24, 14, 0.55);
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
+            this.sound.playChime('breaker');
+          }
+          this.pursuitCost += 3200;
+          this.pursuitBounty += 2200 * this.heatLevel;
+          this.showBanner(
+            rb.hasSpikes ? 'SPIKE STRIP EVADED! +BOUNTY' : 'ROADBLOCK SMASHED! +BOUNTY',
+            'cyan',
+            2.0,
+          );
+        }
+      }
+      if (dist > 260) {
+        this.scene.remove(rb.group);
+        this.roadblocks.splice(i, 1);
+      }
+    }
+
+    // Pursuit Stage Transitions: Pursuit <-> Evade -> Cooldown -> Escaped! OR Busted!
+    const playerSpeedMph = Math.abs(this.pSpeed) * 2.237;
+
+    // Busted check (cornered slowly next to cops)
+    if (closestCopDist < 13 && playerSpeedMph < 22) {
+      this.bustedProgress = Math.min(1, this.bustedProgress + dt * 0.34);
+      if (this.bustedProgress >= 1) {
+        this.finishPursuit(false);
+        return;
+      }
+    } else {
+      this.bustedProgress = Math.max(0, this.bustedProgress - dt * 0.5);
+    }
+
+    // Evade & Cooldown logic (disabled during Final Escape so pursuit stays relentless until bridge jump)
+    if (!this.isFinalEscape) {
+      if (this.pursuitStage === 'pursuit' || this.pursuitStage === 'evade') {
+        if (closestCopDist > 85) {
+          this.pursuitStage = 'evade';
+          this.evadeProgress = Math.min(1, this.evadeProgress + dt * 0.22);
+          if (this.evadeProgress >= 1) {
+            this.pursuitStage = 'cooldown';
+            this.cooldownProgress = 0;
+            for (const hs of this.world.hidingSpots) hs.ringMesh.visible = true;
+            this.broadcastRadio('Dispatch: Visual lost on suspect. Units searching last known district.');
+            this.showBanner('COOLDOWN — DRIVE TO A BLUE HIDING SPOT TO ESCAPE FASTER', 'cyan', 3.2);
+          }
+        } else {
+          this.pursuitStage = 'pursuit';
+          this.evadeProgress = Math.max(0, this.evadeProgress - dt * 0.35);
+        }
+      } else if (this.pursuitStage === 'cooldown') {
+        if (closestCopDist < 42) {
+          this.pursuitStage = 'pursuit';
+          this.evadeProgress = 0;
+          this.cooldownProgress = 0;
+          for (const hs of this.world.hidingSpots) hs.ringMesh.visible = false;
+          this.broadcastRadio('Unit 2: Suspect re-acquired! Resuming pursuit!');
+        } else {
+          // Check if inside any Hiding Spot
+          this.inHidingSpot = this.world.hidingSpots.some(
+            (hs) => Math.hypot(this.px - hs.x, this.pz - hs.z) < hs.radius,
+          );
+          const rate = this.inHidingSpot ? 0.32 : 0.09;
+          this.cooldownProgress = Math.min(1, this.cooldownProgress + dt * rate);
+          if (this.cooldownProgress >= 1) {
+            this.finishPursuit(true);
+            return;
+          }
+        }
+      }
+    }
+
+    // Check Challenge Series pursuit victory condition (must still escape or complete target)
+    if (this.currentChallenge && !this.isFinalEscape && this.currentChallenge.objectiveType !== 'tollbooth') {
+      const m = this.currentChallenge;
+      const met =
+        (m.objectiveType === 'evadeTime' && this.pursuitDuration >= m.targetValue) ||
+        (m.objectiveType === 'bounty' && this.pursuitBounty >= m.targetValue) ||
+        (m.objectiveType === 'roadblocks' && this.roadblocksPassed >= m.targetValue) ||
+        (m.objectiveType === 'costToState' && this.pursuitCost >= m.targetValue);
+      if (met && this.pursuitStage === 'cooldown' && this.cooldownProgress > 0.85) {
+        this.finishPursuit(true);
+      }
+    }
+
+    // Keep unit count topped up if Heat increased
+    if (activeCops < 2 && this.pursuitStage === 'pursuit') {
+      this.syncPoliceUnitCount();
+    }
+  }
+
+  private finishPursuit(escaped: boolean) {
+    const result: PursuitEndResult = {
+      escaped,
+      bountyEarned: escaped ? Math.round(this.pursuitBounty) : 0,
+      costToState: Math.round(this.pursuitCost),
+      durationSec: Math.round(this.pursuitDuration),
+      copsDisabled: this.copsDisabled,
+      roadblocksPassed: this.roadblocksPassed,
+      spikeStripsEvaded: this.spikeStripsEvaded,
+      infractions: this.infractions,
+      finePaid: escaped ? 0 : 1200 * this.heatLevel,
+      strikeAdded: !escaped,
+      usedPass: false,
+      milestonesCompleted: [],
+    };
+
+    const challenge = this.currentChallenge;
+    this.endPursuitSilently();
+
+    if (escaped) this.sound.playChime('victory');
+    else this.sound.playImpact(1.0);
+
+    // Check if Challenge Series mission was active
+    if (challenge && !this.isFinalEscape) {
+      const met =
+        escaped &&
+        ((challenge.objectiveType === 'evadeTime' && result.durationSec >= challenge.targetValue) ||
+          (challenge.objectiveType === 'bounty' && result.bountyEarned >= challenge.targetValue) ||
+          (challenge.objectiveType === 'roadblocks' && result.roadblocksPassed >= challenge.targetValue) ||
+          (challenge.objectiveType === 'costToState' && result.costToState >= challenge.targetValue));
+      this.currentChallenge = null;
+      this.callbacks.onRaceFinish({
+        won: met,
+        eventId: challenge.id,
+        eventName: challenge.title,
+        eventType: 'sprint',
+        position: met ? 1 : 2,
+        totalRacers: 1,
+        elapsedSec: result.durationSec,
+        cashEarned: met ? 18000 : 0,
+        bountyEarned: result.bountyEarned,
+        isChallenge: true,
+        challengeId: challenge.id,
+        reason: met ? undefined : escaped ? 'Escaped before completing challenge objective.' : 'Busted by Rockport PD.',
+      });
+      return;
+    }
+
+    if (!escaped) {
+      this.teleportTo(SAFEHOUSE_POS.x, SAFEHOUSE_POS.z, getOutgoingHeadingFromNode('rw_safehouse'));
+    }
+    this.callbacks.onPursuitEnd(result);
+  }
+
+  private findNearbyPrompt(): HudSnapshot['nearbyPrompt'] {
+    if (this.currentRace || this.isFinalEscape || this.pursuitStage === 'pursuit') return null;
+    for (const b of this.world.beacons) {
+      if (Math.hypot(this.px - b.x, this.pz - b.z) < 16) {
+        return {
+          type: b.type,
+          id: b.id,
+          title: b.title,
+          subtitle: b.subtitle,
+        };
+      }
+    }
+    return null;
+  }
+
+  private updateCamera(dt: number) {
+    if (this.viewMode === 'title') {
+      this.titleOrbitAngle += dt * 0.22;
+      const dist = 9.2;
+      const tx = this.px + Math.cos(this.titleOrbitAngle) * dist;
+      const tz = this.pz + Math.sin(this.titleOrbitAngle) * dist;
+      this.camera.position.set(tx, this.py + 2.8, tz);
+      this.camera.lookAt(this.px, this.py + 0.9, this.pz);
+      return;
+    }
+
+    if (this.viewMode === 'garage') {
+      this.garageOrbitAngle += dt * 0.42;
+      const dist = 7.4;
+      const tx = this.px + Math.cos(this.garageOrbitAngle) * dist;
+      const tz = this.pz + Math.sin(this.garageOrbitAngle) * dist;
+      this.camera.position.set(tx, this.py + 2.1, tz);
+      this.camera.lookAt(this.px, this.py + 0.75, this.pz);
+      return;
+    }
+
+    // Dynamic low-slung Most Wanted chase camera with gear-shift lunge & aerodynamic wind buffet
+    const speedRatio = Math.min(1, Math.abs(this.pSpeed) / 72);
+    const nitrousBoost = this.keys.nitrous && this.pNitrous > 0.04 ? 11.5 : 0;
+    const shiftFovKick = this.pShiftCamKick * 2.8;
+    const targetFov =
+      (this.cameraMode === 'hood' ? 76 : 64) + speedRatio * 17 + nitrousBoost + shiftFovKick;
+    this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 6.2, dt);
+    if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const baseBackDist = this.cameraMode === 'hood' ? -0.4 : this.cameraMode === 'far' ? 9.6 : 6.35;
+    const backDist =
+      this.cameraMode === 'hood'
+        ? baseBackDist
+        : baseBackDist + this.pShiftCamKick * 0.55 + this.pAirflowIntensity * 0.35;
+    const height = this.cameraMode === 'hood' ? 1.48 : this.cameraMode === 'far' ? 3.55 : 2.28;
+
+    const fwdX = Math.sin(this.pHeading);
+    const fwdZ = Math.cos(this.pHeading);
+
+    _v3A.set(this.px - fwdX * backDist, this.py + height, this.pz - fwdZ * backDist);
+    _v3B.set(this.px + fwdX * 18, this.py + 1.15, this.pz + fwdZ * 18);
+
+    if (this.cameraMode === 'hood') {
+      this.camPos.copy(_v3A);
+      this.camLook.copy(_v3B);
+    } else {
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _v3A.x, 8.5, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _v3A.y, 8.5, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _v3A.z, 8.5, dt);
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _v3B.x, 12, dt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _v3B.y, 12, dt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _v3B.z, 12, dt);
+    }
+
+    // Decaying impact camera shake + subtle high-speed aerodynamic wind buffet
+    const aeroBuffet = this.pAirflowIntensity > 0.35 ? (this.pAirflowIntensity - 0.35) * 0.055 : 0;
+    if (this.shakeIntensity > 0.01 || aeroBuffet > 0.002) {
+      if (this.shakeIntensity > 0.01) {
+        this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.4);
+      }
+      const totalShake = this.shakeIntensity + aeroBuffet;
+      _v3C.set(
+        (Math.random() - 0.5) * totalShake,
+        (Math.random() - 0.5) * totalShake * 0.65,
+        (Math.random() - 0.5) * totalShake,
+      );
+      this.camera.position.copy(this.camPos).add(_v3C);
+    } else {
+      this.camera.position.copy(this.camPos);
+    }
+    this.camera.lookAt(this.camLook);
+
+    // Keep tight directional shadow frustum centered around player
+    this.sunLight.position.set(this.px + 65, 110, this.pz + 55);
+    this.sunLight.target.position.set(this.px, 0, this.pz);
+  }
+
+  private emitHudSnapshot() {
+    const minimap: MinimapEntity[] = [];
+    for (const b of this.world.beacons) {
+      minimap.push({
+        x: b.x,
+        z: b.z,
+        heading: 0,
+        kind: b.type === 'safehouse' ? 'safehouse' : 'event',
+        label: b.title,
+      });
+    }
+    for (const pb of this.world.pursuitBreakers) {
+      if (!pb.triggered) {
+        minimap.push({ x: pb.x, z: pb.z, heading: 0, kind: 'breaker' });
+      }
+    }
+    if (this.pursuitStage === 'cooldown') {
+      for (const hs of this.world.hidingSpots) {
+        minimap.push({ x: hs.x, z: hs.z, heading: 0, kind: 'hide' });
+      }
+    }
+    for (const ai of this.aiRacers) {
+      if (!ai.eliminated) {
+        minimap.push({ x: ai.x, z: ai.z, heading: ai.heading, kind: 'racer' });
+      }
+    }
+    for (const cop of this.policeUnits) {
+      if (!cop.disabled) {
+        minimap.push({
+          x: cop.x,
+          z: cop.z,
+          heading: cop.heading,
+          kind: cop.kind === 'rhino' ? 'rhino' : 'cop',
+        });
+      }
+    }
+    if (this.pursuitStage === 'none' && !this.currentRace && !this.isFinalEscape) {
+      for (const pc of this.patrolCops) {
+        minimap.push({ x: pc.x, z: pc.z, heading: pc.heading, kind: 'cop' });
+      }
+    }
+    if (!this.currentRace) {
+      for (const acc of this.accidents) {
+        minimap.push({ x: acc.x, z: acc.z, heading: acc.heading, kind: 'accident' });
+      }
+    }
+    if (this.currentRace) {
+      const wp = this.currentRace.waypoints[this.raceWpIdx % this.currentRace.waypoints.length];
+      minimap.push({ x: wp.x, z: wp.z, heading: 0, kind: 'checkpoint' });
+    }
+    if (this.isFinalEscape) {
+      minimap.push({ x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, heading: 0, kind: 'bridge' });
+    }
+
+    let raceHud: ActiveRaceHud | null = null;
+    if (this.currentRace || this.currentChallenge || this.isFinalEscape) {
+      const ev = this.currentRace;
+      const wp = ev ? ev.waypoints[this.raceWpIdx % ev.waypoints.length] : BROKEN_BRIDGE_POS;
+      const distGoal = Math.round(Math.hypot(this.px - wp.x, this.pz - wp.z));
+      const dragZone: ActiveRaceHud['dragShiftZone'] =
+        this.pRpm > 7400 ? 'overrev' : this.pRpm >= 6200 ? 'perfect' : this.pRpm >= 5200 ? 'good' : 'low';
+
+      let challengeObj = '';
+      let challengeProg = '';
+      if (this.currentChallenge) {
+        const m = this.currentChallenge;
+        challengeObj = m.description;
+        if (m.objectiveType === 'evadeTime') {
+          challengeProg = `${Math.floor(this.pursuitDuration)}s / ${m.targetValue}s`;
+        } else if (m.objectiveType === 'bounty') {
+          challengeProg = `${Math.floor(this.pursuitBounty).toLocaleString()} / ${m.targetValue.toLocaleString()} Bounty`;
+        } else if (m.objectiveType === 'roadblocks') {
+          challengeProg = `${this.roadblocksPassed} / ${m.targetValue} Roadblocks`;
+        } else if (m.objectiveType === 'costToState') {
+          challengeProg = `$${Math.floor(this.pursuitCost).toLocaleString()} / $${m.targetValue.toLocaleString()}`;
+        } else if (m.objectiveType === 'bridgeEscape') {
+          challengeProg = `${distGoal}m to Broken Bridge`;
+        }
+      }
+
+      raceHud = {
+        eventId: ev ? ev.id : this.currentChallenge ? this.currentChallenge.id : 'final_escape',
+        eventName: ev ? ev.name : this.currentChallenge ? this.currentChallenge.title : 'Chapter 7: The Final Escape',
+        type: ev ? ev.type : 'sprint',
+        position: ev ? this.computePlayerRacePosition() : 1,
+        totalRacers: ev ? ev.opponentsCount + 1 : 1,
+        lap: this.raceLap,
+        totalLaps: ev ? ev.laps : 1,
+        checkpointIndex: this.raceWpIdx,
+        totalCheckpoints: ev ? ev.waypoints.length : 1,
+        elapsedSec: this.raceElapsed,
+        timeRemainingSec: Math.max(0, this.raceTimeRemaining),
+        speedtrapTotalMph: this.raceSpeedtrapTotal,
+        bestSpeedtrapRivalMph: Math.max(0, ...this.aiRacers.map((a) => a.speedtrapTotal)),
+        dragShiftZone: dragZone,
+        dragShiftFeedback: this.dragShiftFeedback,
+        eliminatedCount: this.aiRacers.filter((a) => a.eliminated).length,
+        isPrologueSabotage: !!ev?.isPrologueRazor,
+        sabotageTriggered: this.sabotageTriggered,
+        isChallenge: !!this.currentChallenge,
+        challengeObjectiveText: challengeObj,
+        challengeProgressText: challengeProg,
+        isFinalEscape: this.isFinalEscape,
+        distanceToGoalM: distGoal,
+      };
+    }
+
+    const pursuitHud: ActivePursuitHud = {
+      stage: this.pursuitStage,
+      heatLevel: this.heatLevel,
+      heatProgress: this.heatProgress,
+      bounty: Math.round(this.pursuitBounty),
+      costToState: Math.round(this.pursuitCost),
+      durationSec: Math.floor(this.pursuitDuration),
+      activeCops: this.policeUnits.filter((c) => !c.disabled).length,
+      copsDisabled: this.copsDisabled,
+      roadblocksPassed: this.roadblocksPassed,
+      spikeStripsEvaded: this.spikeStripsEvaded,
+      infractions: this.infractions,
+      evadeProgress: this.evadeProgress,
+      bustedProgress: this.bustedProgress,
+      cooldownProgress: this.cooldownProgress,
+      inHidingSpot: this.inHidingSpot,
+      helicopterActive: this.heliActive,
+      radioMessage: this.radioTimer > 0 ? this.radioMessage : '',
+      tirePuncturedSec: this.pTirePunctureSec,
+    };
+
+    let minCopDist = Infinity;
+    for (const cop of this.policeUnits) {
+      if (!cop.disabled) {
+        const d = Math.hypot(this.px - cop.x, this.pz - cop.z);
+        if (d < minCopDist) minCopDist = d;
+      }
+    }
+    if (this.pursuitStage === 'none' && !this.currentRace && !this.isFinalEscape) {
+      for (const pc of this.patrolCops) {
+        const d = Math.hypot(this.px - pc.x, this.pz - pc.z);
+        if (d < minCopDist) minCopDist = d;
+      }
+    }
+    const radarProximity =
+      minCopDist < 150
+        ? THREE.MathUtils.clamp(1 - (minCopDist - 12) / 138, 0.12, 1)
+        : 0;
+
+    const liveBiome = getBiomeAt(this.px, this.pz);
+    const nearestNode = getNearestRoadNode(this.px, this.pz, this.world.isBridgeOpen());
+
+    this.callbacks.onHudUpdate({
+      speedMph: Math.round(Math.abs(this.pSpeed) * 2.237),
+      speedKmh: Math.round(Math.abs(this.pSpeed) * 3.6),
+      radarProximity,
+      rpm: Math.round(this.pRpm),
+      gear: this.pGear,
+      shiftFlash: this.pShiftFlash,
+      isShifting: this.pShiftTimer > 0,
+      airflowIntensity: this.pAirflowIntensity,
+      aeroForceKn: this.pAeroForceKn,
+      nitrous: this.pNitrous,
+      speedbreaker: this.pSpeedbreaker,
+      speedbreakerActive: this.keys.speedbreaker && this.pSpeedbreaker > 0.04 && Math.abs(this.pSpeed) > 6,
+      drifting: this.keys.handbrake && Math.abs(this.pSpeed) > 12,
+      district: getDistrictAt(this.px, this.pz),
+      districtName: getBiomeDisplayName(liveBiome),
+      areaName: nearestNode.areaName,
+      inTunnel: this.inTunnel,
+      nearbySignal: this.nearbySignal,
+      cameraMode: this.cameraMode,
+      nearbyPrompt: this.findNearbyPrompt(),
+      pursuit: pursuitHud,
+      race: raceHud,
+      minimap,
+      playerX: this.px,
+      playerZ: this.pz,
+      playerHeading: this.pHeading,
+      gpsTarget: this.gpsTarget,
+      activeRoutePoints: this.cachedRoutePoints,
+      bannerText: this.bannerTimer > 0 ? this.bannerText : null,
+      bannerTone: this.bannerTone,
+    });
+  }
+
+  private afterDraw(cb: () => void) {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private tick = () => {
+    if (this.disposed) return;
+
+    const now = performance.now();
+    const rawDt = Math.min((now - this.lastTime) / 1000, 0.05);
+    this.lastTime = now;
+
+    if (this.bannerTimer > 0) {
+      this.bannerTimer = Math.max(0, this.bannerTimer - rawDt);
+    }
+
+    if (this.viewMode === 'playing') {
+      if (this.hitstopSec > 0) {
+        this.hitstopSec = Math.max(0, this.hitstopSec - rawDt);
+      } else {
+        const speedbreakerOn =
+          this.keys.speedbreaker && this.pSpeedbreaker > 0.04 && Math.abs(this.pSpeed) > 6;
+        const simDt = speedbreakerOn ? rawDt * 0.42 : rawDt;
+        this.updatePlayerPhysics(rawDt, simDt);
+        this.updateTrafficSignals(simDt);
+        this.updateAccidents(simDt);
+        this.updateChaosProps(simDt);
+        this.updateTraffic(simDt);
+        this.updatePatrolCops(simDt);
+        this.updateRace(simDt);
+        this.updatePursuit(simDt);
+        this.updateParticles(simDt);
+        this.updateAirflowStreaks(simDt, true);
+      }
+    } else {
+      this.updateAirflowStreaks(rawDt, false);
+      this.sound.updateContinuous({
+        active: false,
+        rpm: 1000,
+        gear: 1,
+        airflow: 0,
+        shifting: false,
+        inTunnel: false,
+        throttle: false,
+        nitrous: false,
+        drifting: false,
+        sirenActive: false,
+        isGtr: false,
+        speedbreaker: false,
+        dt: rawDt,
+      });
+    }
+
+    // Animate glowing street-racing chevron barriers, beacon rotation, lighthouse beam & biome atmosphere
+    this.chevronTexture.offset.x -= rawDt * 1.45;
+    this.world.lighthouseBeam.rotation.y += rawDt * 0.72;
+    for (const b of this.world.beacons) {
+      b.mesh.rotation.y += rawDt * 0.65;
+    }
+
+    // Detect if player is driving inside an illuminated highway tunnel!
+    const roadProj = projectOntoRoadNetwork(this.px, this.pz, this.world.isBridgeOpen());
+    this.inTunnel = this.world.tunnelEdgeIds.has(roadProj.edgeId);
+
+    // Dynamic biome horizon & fog tint + live district crossing banner!
+    const liveBiome = getBiomeAt(this.px, this.pz);
+    if (liveBiome !== this.currentBiome) {
+      this.currentBiome = liveBiome;
+      if (this.viewMode === 'playing' && !this.currentRace && this.bannerTimer <= 0.2) {
+        const tone: HudSnapshot['bannerTone'] =
+          liveBiome === 'downtown'
+            ? 'cyan'
+            : liveBiome === 'camden'
+              ? 'emerald'
+              : 'amber';
+        this.showBanner(`ENTERING ${getBiomeDisplayName(liveBiome).toUpperCase()}`, tone, 2.4);
+      }
+    }
+    const targetHex = this.inTunnel
+      ? 0x111827
+      : liveBiome === 'downtown'
+        ? 0x8eaac8
+        : liveBiome === 'graypoint'
+          ? 0xdc9969
+          : liveBiome === 'camden'
+            ? 0x9ac6d4
+            : 0xd6a777;
+    this.biomeColorTarget.setHex(targetHex);
+    this.biomeColorCurrent.lerp(this.biomeColorTarget, Math.min(1, rawDt * (this.inTunnel ? 4.2 : 1.4)));
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(this.biomeColorCurrent);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(this.biomeColorCurrent);
+    }
+
+    this.updateCamera(rawDt);
+    this.renderer.render(this.scene, this.camera);
+
+    // Throttle React HUD updates (~18 Hz) so React stays lightweight while 3D runs at 60fps
+    this.hudThrottle += rawDt;
+    if (this.hudThrottle >= 0.055) {
+      this.hudThrottle = 0;
+      this.emitHudSnapshot();
+    }
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  };
+
+  public dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleBlur);
+    this.airflowMesh.geometry.dispose();
+    this.airflowMat.dispose();
+    this.sound.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
+
+export { CHALLENGE_SERIES };

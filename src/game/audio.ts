@@ -1,0 +1,411 @@
+// Procedural Web Audio API synthesizer for progressive engine harmonics, gear shifts,
+// turbo blow-off, aerodynamic speed wind rush, tires, nitrous, sirens, and impacts
+
+export class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private engineOsc1: OscillatorNode | null = null;
+  private engineOsc2: OscillatorNode | null = null;
+  private engineSubOsc: OscillatorNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
+  private engineGain: GainNode | null = null;
+  private whineOsc: OscillatorNode | null = null;
+  private whineGain: GainNode | null = null;
+  private sirenOsc: OscillatorNode | null = null;
+  private sirenGain: GainNode | null = null;
+  private screechGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private muted = false;
+  private started = false;
+  private sirenPhase = 0;
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public setMuted(m: boolean) {
+    this.muted = m;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(m ? 0 : 0.44, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  public toggleMute(): boolean {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  public unlock() {
+    if (this.started) {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      this.ctx = ctx;
+
+      const master = ctx.createGain();
+      master.gain.value = this.muted ? 0 : 0.44;
+      master.connect(ctx.destination);
+      this.masterGain = master;
+
+      // White noise buffer for tires, wind airflow, turbo blow-off, nitrous, crashes
+      const buf = ctx.createBuffer(1, ctx.sampleRate * 2.0, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBuffer = buf;
+
+      // Triple-layer throaty street engine + RPM-tracking lowpass filter
+      const engFilter = ctx.createBiquadFilter();
+      engFilter.type = 'lowpass';
+      engFilter.frequency.value = 300;
+      engFilter.Q.value = 2.4;
+
+      const engGain = ctx.createGain();
+      engGain.gain.value = 0.0;
+      engFilter.connect(engGain);
+      engGain.connect(master);
+
+      const osc1 = ctx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc1.frequency.value = 46;
+      osc1.connect(engFilter);
+      osc1.start();
+
+      const osc2 = ctx.createOscillator();
+      osc2.type = 'triangle';
+      osc2.frequency.value = 92;
+      osc2.connect(engFilter);
+      osc2.start();
+
+      const subOsc = ctx.createOscillator();
+      subOsc.type = 'sine';
+      subOsc.frequency.value = 28;
+      const subGain = ctx.createGain();
+      subGain.gain.value = 0.55;
+      subOsc.connect(subGain);
+      subGain.connect(engFilter);
+      subOsc.start();
+
+      this.engineOsc1 = osc1;
+      this.engineOsc2 = osc2;
+      this.engineSubOsc = subOsc;
+      this.engineFilter = engFilter;
+      this.engineGain = engGain;
+
+      // Straight-cut gear / supercharger whine (iconic M3 GTR signature!)
+      const whineOsc = ctx.createOscillator();
+      whineOsc.type = 'sine';
+      whineOsc.frequency.value = 300;
+      const whineGain = ctx.createGain();
+      whineGain.gain.value = 0;
+      whineOsc.connect(whineGain);
+      whineGain.connect(master);
+      whineOsc.start();
+      this.whineOsc = whineOsc;
+      this.whineGain = whineGain;
+
+      // Continuous high-speed aerodynamic wind rush ("Speed Air Force")
+      const windSrc = ctx.createBufferSource();
+      windSrc.buffer = buf;
+      windSrc.loop = true;
+      const windFilter = ctx.createBiquadFilter();
+      windFilter.type = 'bandpass';
+      windFilter.frequency.value = 340;
+      windFilter.Q.value = 0.85;
+      const windGain = ctx.createGain();
+      windGain.gain.value = 0;
+      windSrc.connect(windFilter);
+      windFilter.connect(windGain);
+      windGain.connect(master);
+      windSrc.start();
+      this.windFilter = windFilter;
+      this.windGain = windGain;
+
+      // Police siren oscillator
+      const sirenOsc = ctx.createOscillator();
+      sirenOsc.type = 'triangle';
+      sirenOsc.frequency.value = 680;
+      const sirenGain = ctx.createGain();
+      sirenGain.gain.value = 0;
+      sirenOsc.connect(sirenGain);
+      sirenGain.connect(master);
+      sirenOsc.start();
+      this.sirenOsc = sirenOsc;
+      this.sirenGain = sirenGain;
+
+      // Continuous tire screech noise loop
+      const noiseSrc = ctx.createBufferSource();
+      noiseSrc.buffer = buf;
+      noiseSrc.loop = true;
+      const screechFilter = ctx.createBiquadFilter();
+      screechFilter.type = 'bandpass';
+      screechFilter.frequency.value = 1650;
+      screechFilter.Q.value = 5.5;
+      const screechGain = ctx.createGain();
+      screechGain.gain.value = 0;
+      noiseSrc.connect(screechFilter);
+      screechFilter.connect(screechGain);
+      screechGain.connect(master);
+      noiseSrc.start();
+      this.screechGain = screechGain;
+
+      this.started = true;
+    } catch {
+      // Web Audio blocked or unavailable
+    }
+  }
+
+  public updateContinuous(params: {
+    active: boolean;
+    rpm: number;
+    gear?: number;
+    airflow?: number; // 0..1 aerodynamic wind rush
+    shifting?: boolean;
+    inTunnel?: boolean;
+    throttle: boolean;
+    nitrous: boolean;
+    drifting: boolean;
+    sirenActive: boolean;
+    isGtr: boolean;
+    speedbreaker: boolean;
+    dt: number;
+  }) {
+    if (
+      !this.started ||
+      !this.ctx ||
+      !this.engineOsc1 ||
+      !this.engineOsc2 ||
+      !this.engineGain
+    ) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const pitchScale = params.speedbreaker ? 0.62 : 1.0;
+
+    if (!params.active) {
+      this.engineGain.gain.setTargetAtTime(0, now, 0.08);
+      this.whineGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.windGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.sirenGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.screechGain?.gain.setTargetAtTime(0, now, 0.08);
+      return;
+    }
+
+    const rpmNorm = Math.max(0, Math.min(1, (params.rpm - 1000) / 7200));
+    const gearDepth = 1 + Math.max(0, (params.gear ?? 1) - 1) * 0.035;
+    const baseFreq = (42 + Math.pow(rpmNorm, 1.15) * 168) * gearDepth * pitchScale;
+
+    this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.035);
+    this.engineOsc2.frequency.setTargetAtTime(baseFreq * 1.985, now, 0.035);
+    this.engineSubOsc?.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.04);
+
+    // Open up exhaust filter progressively as RPM rises so the climb sounds alive
+    if (this.engineFilter) {
+      const cutoff =
+        (210 + rpmNorm * (params.throttle ? 980 : 420) + (params.inTunnel ? 240 : 0)) *
+        (params.shifting ? 0.55 : 1.0);
+      this.engineFilter.frequency.setTargetAtTime(cutoff, now, 0.04);
+    }
+
+    const shiftDip = params.shifting ? 0.45 : 1.0;
+    const targetVol =
+      (params.throttle ? 0.13 + rpmNorm * 0.16 : 0.065 + rpmNorm * 0.055) * shiftDip;
+    this.engineGain.gain.setTargetAtTime(targetVol, now, 0.035);
+
+    if (this.whineOsc && this.whineGain) {
+      const whineFreq = (240 + rpmNorm * (params.isGtr ? 940 : 640)) * pitchScale;
+      this.whineOsc.frequency.setTargetAtTime(whineFreq, now, 0.04);
+      const whineVol =
+        (params.nitrous
+          ? 0.08
+          : params.isGtr
+            ? 0.014 + rpmNorm * 0.048
+            : params.throttle
+              ? rpmNorm * 0.02
+              : 0) * shiftDip;
+      this.whineGain.gain.setTargetAtTime(whineVol, now, 0.045);
+    }
+
+    // High-Speed Aerodynamic Airflow / Wind Rush layer
+    if (this.windFilter && this.windGain) {
+      const aero = Math.max(0, Math.min(1, params.airflow ?? 0));
+      const windFreq = (240 + aero * 1180 + (params.nitrous ? 360 : 0)) * pitchScale;
+      const windVol =
+        aero > 0.03
+          ? (0.015 + Math.pow(aero, 1.35) * 0.22 + (params.nitrous ? 0.06 : 0)) *
+            (params.inTunnel ? 1.25 : 1.0)
+          : 0;
+      this.windFilter.frequency.setTargetAtTime(windFreq, now, 0.06);
+      this.windGain.gain.setTargetAtTime(windVol, now, 0.07);
+    }
+
+    if (this.screechGain) {
+      this.screechGain.gain.setTargetAtTime(params.drifting ? 0.095 : 0, now, 0.04);
+    }
+
+    if (this.sirenOsc && this.sirenGain) {
+      if (params.sirenActive) {
+        this.sirenPhase += params.dt * 2.8;
+        const wail = 640 + Math.sin(this.sirenPhase * Math.PI) * 290;
+        this.sirenOsc.frequency.setTargetAtTime(wail * pitchScale, now, 0.03);
+        this.sirenGain.gain.setTargetAtTime(0.055, now, 0.06);
+      } else {
+        this.sirenGain.gain.setTargetAtTime(0, now, 0.08);
+      }
+    }
+  }
+
+  // Tactile mechanical gear shift thump + turbo blow-off whoosh / exhaust crackle
+  public playGearShift(isUpshift: boolean, highRpm = true) {
+    if (!this.started || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Crisp mechanical gearbox engagement thump
+    const thump = this.ctx.createOscillator();
+    const thumpGain = this.ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(isUpshift ? 135 : 175, now);
+    thump.frequency.exponentialRampToValueAtTime(48, now + 0.09);
+    thumpGain.gain.setValueAtTime(0.18, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    thump.connect(thumpGain);
+    thumpGain.connect(this.masterGain);
+    thump.start(now);
+    thump.stop(now + 0.12);
+
+    // 2. Turbo blow-off valve flutter & exhaust crackle on upshift
+    if (this.noiseBuffer && isUpshift && highRpm) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2400, now);
+      bp.frequency.exponentialRampToValueAtTime(720, now + 0.16);
+      bp.Q.value = 3.2;
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.14, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+      src.start(now);
+      src.stop(now + 0.18);
+    }
+  }
+
+  public playImpact(strength = 0.7) {
+    if (!this.started || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(520 + strength * 600, now);
+    filter.frequency.exponentialRampToValueAtTime(85, now + 0.24);
+
+    const g = this.ctx.createGain();
+    const vol = Math.min(0.45, 0.14 + strength * 0.32);
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.28);
+  }
+
+  public playChime(type: 'checkpoint' | 'shift' | 'camera' | 'radio' | 'breaker' | 'victory') {
+    if (!this.started || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+
+    if (type === 'breaker') {
+      this.playImpact(1.0);
+    }
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.connect(g);
+    g.connect(this.masterGain);
+
+    if (type === 'checkpoint') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.setValueAtTime(880, now + 0.06);
+      g.gain.setValueAtTime(0.14, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+      osc.start(now);
+      osc.stop(now + 0.2);
+    } else if (type === 'shift') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(980, now);
+      osc.frequency.exponentialRampToValueAtTime(1420, now + 0.08);
+      g.gain.setValueAtTime(0.16, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.start(now);
+      osc.stop(now + 0.15);
+    } else if (type === 'camera') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1280, now);
+      osc.frequency.setValueAtTime(1640, now + 0.05);
+      g.gain.setValueAtTime(0.12, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.start(now);
+      osc.stop(now + 0.17);
+    } else if (type === 'radio') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1120, now);
+      g.gain.setValueAtTime(0.07, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      osc.start(now);
+      osc.stop(now + 0.1);
+    } else if (type === 'victory') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(523, now);
+      osc.frequency.setValueAtTime(659, now + 0.1);
+      osc.frequency.setValueAtTime(784, now + 0.2);
+      osc.frequency.setValueAtTime(1046, now + 0.3);
+      g.gain.setValueAtTime(0.18, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+      osc.start(now);
+      osc.stop(now + 0.66);
+    } else {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(180, now);
+      osc.frequency.exponentialRampToValueAtTime(55, now + 0.45);
+      g.gain.setValueAtTime(0.2, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      osc.start(now);
+      osc.stop(now + 0.5);
+    }
+  }
+
+  public dispose() {
+    try {
+      this.engineOsc1?.stop();
+      this.engineOsc2?.stop();
+      this.engineSubOsc?.stop();
+      this.whineOsc?.stop();
+      this.sirenOsc?.stop();
+      this.ctx?.close();
+    } catch {
+      // ignore
+    }
+    this.started = false;
+  }
+}

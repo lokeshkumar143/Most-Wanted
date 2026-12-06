@@ -1,0 +1,780 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  PauseModal,
+  PursuitSummaryModal,
+  RaceSummaryModal,
+  RewardMarkersModal,
+  StarterCarPickerModal,
+  StoryBeatModal,
+} from './components/CareerOverlays';
+import { GameHud } from './components/GameHud';
+import { SafehouseModal, type SafehouseTab } from './components/SafehouseModal';
+import { TitleScreen } from './components/TitleScreen';
+import { WorldMapModal } from './components/WorldMapModal';
+import {
+  createOwnedCar,
+  generateRewardMarkers,
+  getActiveCar,
+  getCurrentRival,
+  loadCareer,
+  resetCareer,
+  saveCareer,
+} from './game/career';
+import {
+  BLACKLIST_RIVALS,
+  getCarSpec,
+  RACE_EVENTS,
+  SAFEHOUSE_POS,
+  STORY_BEATS,
+  UPGRADE_COSTS,
+} from './game/data';
+import { MostWantedEngine } from './game/engine';
+import { getOutgoingHeadingFromNode } from './game/rockportGraph';
+import type {
+  BlacklistRival,
+  CareerState,
+  CarVisuals,
+  ChallengeMission,
+  HudSnapshot,
+  PursuitEndResult,
+  RaceEvent,
+  RaceFinishResult,
+  RewardMarkerOption,
+  StoryChapterId,
+  UpgradeCategory,
+} from './game/types';
+
+type OverlayState =
+  | { kind: 'title' }
+  | { kind: 'playing' }
+  | { kind: 'pause' }
+  | { kind: 'map' }
+  | { kind: 'safehouse'; tab: SafehouseTab }
+  | { kind: 'story'; chapter: StoryChapterId }
+  | { kind: 'starterPick' }
+  | { kind: 'rewards'; rival: BlacklistRival; markers: RewardMarkerOption[] }
+  | { kind: 'raceResult'; result: RaceFinishResult }
+  | { kind: 'pursuitResult'; result: PursuitEndResult };
+
+export default function App() {
+  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<MostWantedEngine | null>(null);
+
+  const [career, setCareer] = useState<CareerState>(() => loadCareer());
+  const careerRef = useRef<CareerState>(career);
+  careerRef.current = career;
+
+  const [overlay, setOverlay] = useState<OverlayState>({ kind: 'title' });
+  const overlayRef = useRef<OverlayState>(overlay);
+  overlayRef.current = overlay;
+
+  const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [muted, setMuted] = useState(false);
+  const lastEventRef = useRef<RaceEvent | null>(null);
+  const lastChallengeRef = useRef<ChallengeMission | null>(null);
+
+  const commitCareer = useCallback((updater: (prev: CareerState) => CareerState) => {
+    setCareer((prev) => {
+      const next = updater(prev);
+      saveCareer(next);
+      return next;
+    });
+  }, []);
+
+  // Sync engine view mode whenever React overlay changes
+  useEffect(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (overlay.kind === 'title') eng.setViewMode('title');
+    else if (overlay.kind === 'playing') eng.setViewMode('playing');
+    else if (overlay.kind === 'safehouse') eng.setViewMode('garage');
+    else eng.setViewMode('paused');
+  }, [overlay.kind]);
+
+  // Evaluate Blacklist pursuit milestones whenever a pursuit ends or speed camera triggers
+  const evaluateMilestones = useCallback(
+    (
+      c: CareerState,
+      stats: {
+        bountySingle?: number;
+        pursuitDuration?: number;
+        costToState?: number;
+        copsRammed?: number;
+        roadblocks?: number;
+        infractions?: number;
+        spikeStrips?: number;
+        speedCamera?: number;
+      },
+    ): { updatedIds: string[]; bonusBounty: number; newlyCompletedLabels: string[] } => {
+      const rival = getCurrentRival(c);
+      if (!rival) return { updatedIds: c.completedMilestoneIds, bonusBounty: 0, newlyCompletedLabels: [] };
+      const nextIds = [...c.completedMilestoneIds];
+      let bonusBounty = 0;
+      const newlyCompletedLabels: string[] = [];
+
+      for (const m of rival.milestones) {
+        if (nextIds.includes(m.id)) continue;
+        const val = stats[m.metric] ?? 0;
+        if (val >= m.target) {
+          nextIds.push(m.id);
+          bonusBounty += m.bountyReward;
+          newlyCompletedLabels.push(`${m.label} (+${m.bountyReward.toLocaleString()} BTY)`);
+        }
+      }
+      return { updatedIds: nextIds, bonusBounty, newlyCompletedLabels };
+    },
+    [],
+  );
+
+  // Mount Three.js engine once in isolated container
+  useEffect(() => {
+    const mount = canvasMountRef.current;
+    if (!mount) return;
+
+    const initialCar = getActiveCar(careerRef.current);
+    const engine = new MostWantedEngine(mount, initialCar, {
+      onHudUpdate: (snapshot) => {
+        setHud(snapshot);
+        // Track top recorded speed silently on Rap Sheet
+        if (snapshot.speedMph > careerRef.current.rapSheet.topSpeedMph) {
+          setCareer((prev) => {
+            if (snapshot.speedMph <= prev.rapSheet.topSpeedMph) return prev;
+            const next = {
+              ...prev,
+              rapSheet: { ...prev.rapSheet, topSpeedMph: snapshot.speedMph },
+            };
+            saveCareer(next);
+            return next;
+          });
+        }
+      },
+      onSpeedCameraHit: (speedMph) => {
+        commitCareer((prev) => {
+          const ev = evaluateMilestones(prev, { speedCamera: speedMph });
+          if (ev.newlyCompletedLabels.length === 0) return prev;
+          return {
+            ...prev,
+            bounty: prev.bounty + ev.bonusBounty,
+            completedMilestoneIds: ev.updatedIds,
+            rapSheet: {
+              ...prev.rapSheet,
+              totalBounty: prev.rapSheet.totalBounty + ev.bonusBounty,
+            },
+          };
+        });
+      },
+      onInteractPrompt: (prompt) => {
+        if (prompt.id === 'safehouse') setOverlay({ kind: 'safehouse', tab: 'garage' });
+        else if (prompt.id === 'dealership') setOverlay({ kind: 'safehouse', tab: 'dealership' });
+        else if (prompt.id === 'performance') setOverlay({ kind: 'safehouse', tab: 'performance' });
+        else if (prompt.id === 'bodyshop') setOverlay({ kind: 'safehouse', tab: 'body' });
+      },
+      onOpenPause: () => {
+        if (overlayRef.current.kind === 'playing') {
+          setOverlay({ kind: 'pause' });
+        }
+      },
+      onRaceFinish: (result) => {
+        // Handle Prologue Razor Sabotage sequence -> Chapter 2 Betrayal!
+        if (result.isPrologueRazor) {
+          commitCareer((prev) => ({
+            ...prev,
+            started: true,
+            storyChapter: 'ch2_betrayal',
+          }));
+          setOverlay({ kind: 'story', chapter: 'ch2_betrayal' });
+          return;
+        }
+
+        // Handle Chapter 7 Final Escape Victory -> Epilogue!
+        if (result.isFinalEscape && result.won) {
+          commitCareer((prev) => ({
+            ...prev,
+            finalEscapeActive: false,
+            finalEscapeDone: true,
+            storyChapter: 'epilogue',
+            cash: prev.cash + result.cashEarned,
+            bounty: prev.bounty + result.bountyEarned,
+            rapSheet: {
+              ...prev.rapSheet,
+              totalBounty: prev.rapSheet.totalBounty + result.bountyEarned,
+            },
+          }));
+          setOverlay({ kind: 'story', chapter: 'epilogue' });
+          return;
+        }
+
+        // Update Career stats
+        commitCareer((prev) => {
+          const completedEventIds =
+            result.won && !prev.completedEventIds.includes(result.eventId)
+              ? [...prev.completedEventIds, result.eventId]
+              : prev.completedEventIds;
+          const completedChallengeIds =
+            result.isChallenge &&
+            result.won &&
+            result.challengeId &&
+            !prev.completedChallengeIds.includes(result.challengeId)
+              ? [...prev.completedChallengeIds, result.challengeId]
+              : prev.completedChallengeIds;
+
+          return {
+            ...prev,
+            cash: prev.cash + result.cashEarned,
+            bounty: prev.bounty + result.bountyEarned,
+            completedEventIds,
+            completedChallengeIds,
+            rapSheet: {
+              ...prev.rapSheet,
+              racesEntered: prev.rapSheet.racesEntered + 1,
+              racesWon: prev.rapSheet.racesWon + (result.won ? 1 : 0),
+              totalBounty: prev.rapSheet.totalBounty + result.bountyEarned,
+            },
+          };
+        });
+
+        // If Boss Showdown WON, trigger 2-of-6 Hidden Reward Markers (or Chapter 6 Mia's Secret if Razor #1!)
+        if (result.isBossEvent && result.won && result.bossRank) {
+          const rival = BLACKLIST_RIVALS.find((r) => r.rank === result.bossRank);
+          if (rival) {
+            if (rival.rank === 1) {
+              // Beat Razor! Reclaim BMW M3 GTR -> Chapter 6 Mia's Secret!
+              commitCareer((prev) => {
+                const hasM3 = prev.ownedCars.some((c) => c.specId === 'bmw_m3_gtr');
+                const m3 = hasM3
+                  ? prev.ownedCars.find((c) => c.specId === 'bmw_m3_gtr')!
+                  : createOwnedCar('bmw_m3_gtr', undefined, true);
+                const ownedCars = hasM3 ? prev.ownedCars : [...prev.ownedCars, m3];
+                const defeatedRanks = prev.defeatedRanks.includes(1)
+                  ? prev.defeatedRanks
+                  : [...prev.defeatedRanks, 1];
+                return {
+                  ...prev,
+                  ownedCars,
+                  activeCarId: m3.instanceId,
+                  defeatedRanks,
+                  currentTargetRank: 0,
+                  finalEscapeActive: true,
+                  storyChapter: 'ch6_mia',
+                };
+              });
+              setOverlay({ kind: 'story', chapter: 'ch6_mia' });
+              return;
+            }
+
+            if (!careerRef.current.defeatedRanks.includes(rival.rank)) {
+              const markers = generateRewardMarkers(rival);
+              setOverlay({ kind: 'rewards', rival, markers });
+              return;
+            }
+          }
+        }
+
+        setOverlay({ kind: 'raceResult', result });
+      },
+      onPursuitEnd: (rawResult) => {
+        let finalResult = { ...rawResult };
+        commitCareer((prev) => {
+          const active = getActiveCar(prev);
+          let cash = prev.cash;
+          let passes = prev.getOutOfJailPasses;
+          let usedPass = false;
+          let strikeAdded = false;
+
+          if (!rawResult.escaped) {
+            if (passes > 0) {
+              passes -= 1;
+              usedPass = true;
+            } else {
+              cash = Math.max(0, cash - rawResult.finePaid);
+              strikeAdded = true;
+            }
+          }
+
+          const evalM = rawResult.escaped
+            ? evaluateMilestones(prev, {
+                bountySingle: rawResult.bountyEarned,
+                pursuitDuration: rawResult.durationSec,
+                costToState: rawResult.costToState,
+                copsRammed: rawResult.copsDisabled,
+                roadblocks: rawResult.roadblocksPassed,
+                infractions: rawResult.infractions,
+                spikeStrips: rawResult.spikeStripsEvaded,
+              })
+            : { updatedIds: prev.completedMilestoneIds, bonusBounty: 0, newlyCompletedLabels: [] };
+
+          finalResult = {
+            ...rawResult,
+            usedPass,
+            strikeAdded,
+            bountyEarned: rawResult.bountyEarned + evalM.bonusBounty,
+            milestonesCompleted: evalM.newlyCompletedLabels,
+          };
+
+          const updatedCars = prev.ownedCars.map((c) => {
+            if (c.instanceId !== active.instanceId) return c;
+            const strikes = strikeAdded ? (c.impoundStrikes + 1) % 3 : c.impoundStrikes;
+            const nextHeat = rawResult.escaped
+              ? Math.min(6, Math.max(1, c.heatLevel + (rawResult.durationSec > 45 ? 1 : 0)))
+              : 1;
+            return { ...c, impoundStrikes: strikes, heatLevel: nextHeat };
+          });
+
+          return {
+            ...prev,
+            cash,
+            bounty: prev.bounty + finalResult.bountyEarned,
+            getOutOfJailPasses: passes,
+            ownedCars: updatedCars,
+            completedMilestoneIds: evalM.updatedIds,
+            rapSheet: {
+              ...prev.rapSheet,
+              totalBounty: prev.rapSheet.totalBounty + finalResult.bountyEarned,
+              highestSingleBounty: Math.max(
+                prev.rapSheet.highestSingleBounty,
+                finalResult.bountyEarned,
+              ),
+              totalCostToState: prev.rapSheet.totalCostToState + rawResult.costToState,
+              totalInfractions: prev.rapSheet.totalInfractions + rawResult.infractions,
+              pursuitsEvaded: prev.rapSheet.pursuitsEvaded + (rawResult.escaped ? 1 : 0),
+              timesBusted: prev.rapSheet.timesBusted + (rawResult.escaped ? 0 : 1),
+              copsDisabled: prev.rapSheet.copsDisabled + rawResult.copsDisabled,
+              roadblocksDodged: prev.rapSheet.roadblocksDodged + rawResult.roadblocksPassed,
+              spikeStripsEvaded: prev.rapSheet.spikeStripsEvaded + rawResult.spikeStripsEvaded,
+              longestPursuitSec: Math.max(
+                prev.rapSheet.longestPursuitSec,
+                rawResult.durationSec,
+              ),
+            },
+          };
+        });
+
+        setOverlay({ kind: 'pursuitResult', result: finalResult });
+      },
+    });
+
+    engineRef.current = engine;
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, [commitCareer, evaluateMilestones]);
+
+  // Keep 3D active vehicle mesh synced whenever active car or visuals/upgrades change
+  const activeCar = getActiveCar(career);
+  useEffect(() => {
+    engineRef.current?.rebuildPlayerCar(activeCar);
+  }, [activeCar]);
+
+  // Global keyboard shortcuts: M to mute audio, Tab to toggle Rockport World Map
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'KeyM' && !e.repeat && engineRef.current) {
+        setMuted(engineRef.current.sound.toggleMute());
+      }
+      if (e.code === 'Tab' && !e.repeat) {
+        if (overlayRef.current.kind === 'playing') {
+          e.preventDefault();
+          setOverlay({ kind: 'map' });
+        } else if (overlayRef.current.kind === 'map') {
+          e.preventDefault();
+          setOverlay({ kind: 'playing' });
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    if (!engineRef.current) return;
+    setMuted(engineRef.current.sound.toggleMute());
+  }, []);
+
+  const handleStartCareer = useCallback(() => {
+    engineRef.current?.sound.unlock();
+    if (!career.prologueDone) {
+      setOverlay({ kind: 'story', chapter: 'ch1_arrival' });
+    } else if (career.finalEscapeActive && !career.finalEscapeDone) {
+      setOverlay({ kind: 'story', chapter: 'ch7_escape' });
+    } else {
+      setOverlay({ kind: 'playing' });
+    }
+  }, [career.prologueDone, career.finalEscapeActive, career.finalEscapeDone]);
+
+  const handleEnterFreeRoam = useCallback(() => {
+    engineRef.current?.sound.unlock();
+    if (!career.prologueDone) {
+      setOverlay({ kind: 'starterPick' });
+    } else {
+      setOverlay({ kind: 'playing' });
+    }
+  }, [career.prologueDone]);
+
+  const handleStoryContinue = useCallback(
+    (chapter: StoryChapterId) => {
+      engineRef.current?.sound.unlock();
+      if (chapter === 'ch1_arrival') {
+        // Launch Prologue Razor race in the BMW M3 GTR!
+        const prologueEv = RACE_EVENTS.find((e) => e.id === 'prologue_razor')!;
+        lastEventRef.current = prologueEv;
+        engineRef.current?.startRaceEvent(prologueEv, getActiveCar(careerRef.current));
+        setOverlay({ kind: 'playing' });
+      } else if (chapter === 'ch2_betrayal') {
+        setOverlay({ kind: 'story', chapter: 'ch3_restart' });
+      } else if (chapter === 'ch3_restart') {
+        setOverlay({ kind: 'starterPick' });
+      } else if (chapter === 'ch6_mia') {
+        setOverlay({ kind: 'story', chapter: 'ch7_escape' });
+      } else if (chapter === 'ch7_escape') {
+        const m3 =
+          careerRef.current.ownedCars.find((c) => c.specId === 'bmw_m3_gtr') ||
+          createOwnedCar('bmw_m3_gtr', undefined, true);
+        engineRef.current?.startFinalEscape(m3);
+        setOverlay({ kind: 'playing' });
+      } else {
+        setOverlay({ kind: 'playing' });
+      }
+    },
+    [],
+  );
+
+  const handlePickStarterCar = useCallback(
+    (specId: string) => {
+      const spec = getCarSpec(specId);
+      const starter = createOwnedCar(specId);
+      commitCareer((prev) => ({
+        ...prev,
+        started: true,
+        prologueDone: true,
+        storyChapter: 'ch4_climb',
+        cash: Math.max(5000, prev.cash - spec.price),
+        ownedCars: [starter],
+        activeCarId: starter.instanceId,
+      }));
+      engineRef.current?.rebuildPlayerCar(starter);
+      engineRef.current?.teleportTo(
+        SAFEHOUSE_POS.x,
+        SAFEHOUSE_POS.z,
+        getOutgoingHeadingFromNode('rw_safehouse'),
+      );
+      setOverlay({ kind: 'story', chapter: 'ch4_climb' });
+    },
+    [commitCareer],
+  );
+
+  const handleClaimRewardMarkers = useCallback(
+    (rival: BlacklistRival, picked: RewardMarkerOption[]) => {
+      const nextRank = rival.rank - 1;
+      commitCareer((prev) => {
+        let cash = prev.cash;
+        let passes = prev.getOutOfJailPasses;
+        let tokens = prev.uniquePerfTokens;
+        let ownedCars = [...prev.ownedCars];
+
+        for (const p of picked) {
+          if (p.type === 'pinkSlip') {
+            const wonCar = createOwnedCar(rival.carSpecId, rival.visuals, false);
+            wonCar.upgrades = {
+              engine: 2,
+              transmission: 2,
+              turbo: 2,
+              suspension: 2,
+              brakes: 2,
+              tyres: 2,
+              nitrous: 2,
+            };
+            ownedCars.push(wonCar);
+          } else if (p.type === 'cash' || p.type === 'uniqueVisual') {
+            cash += p.cashAmount ?? 8000;
+          } else if (p.type === 'uniquePerf') {
+            tokens += 1;
+          } else if (p.type === 'outOfJail') {
+            passes += 1;
+          } else if (p.type === 'impoundPass') {
+            cash += p.cashAmount ?? 5000;
+            ownedCars = ownedCars.map((c) =>
+              c.instanceId === prev.activeCarId ? { ...c, impoundStrikes: 0 } : c,
+            );
+          }
+        }
+
+        const defeatedRanks = prev.defeatedRanks.includes(rival.rank)
+          ? prev.defeatedRanks
+          : [...prev.defeatedRanks, rival.rank];
+
+        return {
+          ...prev,
+          cash,
+          getOutOfJailPasses: passes,
+          uniquePerfTokens: tokens,
+          ownedCars,
+          defeatedRanks,
+          currentTargetRank: Math.max(1, nextRank),
+          storyChapter: nextRank === 1 ? 'ch5_razor' : 'ch4_climb',
+        };
+      });
+
+      if (nextRank === 1) {
+        setOverlay({ kind: 'story', chapter: 'ch5_razor' });
+      } else {
+        setOverlay({ kind: 'safehouse', tab: 'blacklist' });
+      }
+    },
+    [commitCareer],
+  );
+
+  const handleSelectCar = useCallback(
+    (instanceId: string) => {
+      commitCareer((prev) => ({ ...prev, activeCarId: instanceId }));
+    },
+    [commitCareer],
+  );
+
+  const handleBuyCar = useCallback(
+    (specId: string) => {
+      const spec = getCarSpec(specId);
+      commitCareer((prev) => {
+        if (prev.cash < spec.price) return prev;
+        const car = createOwnedCar(specId);
+        return {
+          ...prev,
+          cash: prev.cash - spec.price,
+          ownedCars: [...prev.ownedCars, car],
+          activeCarId: car.instanceId,
+        };
+      });
+    },
+    [commitCareer],
+  );
+
+  const handleUpgradeCar = useCallback(
+    (category: UpgradeCategory, useToken: boolean) => {
+      commitCareer((prev) => {
+        const current = getActiveCar(prev);
+        const level = current.upgrades[category];
+        if (level >= 4) return prev;
+        const cost = UPGRADE_COSTS[level + 1];
+        if (useToken) {
+          if (prev.uniquePerfTokens <= 0) return prev;
+        } else if (prev.cash < cost) {
+          return prev;
+        }
+        const nextLevel = useToken ? Math.min(4, level + 2) : level + 1;
+        return {
+          ...prev,
+          cash: useToken ? prev.cash : prev.cash - cost,
+          uniquePerfTokens: useToken ? prev.uniquePerfTokens - 1 : prev.uniquePerfTokens,
+          ownedCars: prev.ownedCars.map((c) =>
+            c.instanceId === current.instanceId
+              ? { ...c, upgrades: { ...c.upgrades, [category]: nextLevel } }
+              : c,
+          ),
+        };
+      });
+    },
+    [commitCareer],
+  );
+
+  const handleUpdateVisuals = useCallback(
+    (patch: Partial<CarVisuals>) => {
+      commitCareer((prev) => {
+        const current = getActiveCar(prev);
+        return {
+          ...prev,
+          ownedCars: prev.ownedCars.map((c) =>
+            c.instanceId === current.instanceId
+              ? { ...c, visuals: { ...c.visuals, ...patch } }
+              : c,
+          ),
+        };
+      });
+    },
+    [commitCareer],
+  );
+
+  const handleLaunchEvent = useCallback((ev: RaceEvent) => {
+    lastEventRef.current = ev;
+    lastChallengeRef.current = null;
+    engineRef.current?.startRaceEvent(ev, getActiveCar(careerRef.current));
+    setOverlay({ kind: 'playing' });
+  }, []);
+
+  const handleLaunchChallenge = useCallback((ch: ChallengeMission) => {
+    lastChallengeRef.current = ch;
+    lastEventRef.current = null;
+    engineRef.current?.startChallengeMission(ch);
+    setOverlay({ kind: 'playing' });
+  }, []);
+
+  const handleStartPursuit = useCallback(() => {
+    setOverlay({ kind: 'playing' });
+    engineRef.current?.sound.unlock();
+    engineRef.current?.triggerPursuit(Math.max(1, getActiveCar(careerRef.current).heatLevel));
+    engineRef.current?.showBanner('POLICE PURSUIT INITIATED!', 'red', 2.4);
+  }, []);
+
+  const handleResetCareer = useCallback(() => {
+    const fresh = resetCareer();
+    setCareer(fresh);
+    engineRef.current?.cancelCurrentActivity();
+    engineRef.current?.rebuildPlayerCar(getActiveCar(fresh));
+    engineRef.current?.teleportTo(
+      SAFEHOUSE_POS.x,
+      SAFEHOUSE_POS.z,
+      getOutgoingHeadingFromNode('rw_safehouse'),
+    );
+    setOverlay({ kind: 'title' });
+  }, []);
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-[#07090e]">
+      {/* Isolated WebGL Canvas Mount — React state updates never re-create the canvas */}
+      <div ref={canvasMountRef} className="fixed inset-0 w-full h-full" />
+
+      {overlay.kind === 'title' && (
+        <TitleScreen
+          career={career}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onStartCareer={handleStartCareer}
+          onEnterFreeRoam={handleEnterFreeRoam}
+          onOpenChallenges={() => {
+            engineRef.current?.sound.unlock();
+            setOverlay({ kind: 'safehouse', tab: 'challenges' });
+          }}
+        />
+      )}
+
+      {overlay.kind === 'playing' && hud && (
+        <GameHud
+          hud={hud}
+          career={career}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onOpenMap={() => setOverlay({ kind: 'map' })}
+          onOpenSafehouse={(tab) => setOverlay({ kind: 'safehouse', tab })}
+          onTriggerPursuit={handleStartPursuit}
+          onInteractPrompt={(prompt) => {
+            if (prompt.id === 'safehouse') setOverlay({ kind: 'safehouse', tab: 'garage' });
+            else if (prompt.id === 'dealership') setOverlay({ kind: 'safehouse', tab: 'dealership' });
+            else if (prompt.id === 'performance') setOverlay({ kind: 'safehouse', tab: 'performance' });
+            else if (prompt.id === 'bodyshop') setOverlay({ kind: 'safehouse', tab: 'body' });
+          }}
+          onCancelActivity={() => {
+            engineRef.current?.cancelCurrentActivity();
+            engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
+          }}
+        />
+      )}
+
+      {overlay.kind === 'map' && (
+        <WorldMapModal
+          career={career}
+          hud={hud}
+          onClose={() => setOverlay({ kind: 'playing' })}
+          onLaunchEvent={handleLaunchEvent}
+          onTeleport={(x, z, label) => {
+            engineRef.current?.teleportTo(x, z);
+            engineRef.current?.showBanner(`ARRIVED IN ${label.toUpperCase()}`, 'amber', 2.2);
+            setOverlay({ kind: 'playing' });
+          }}
+          onSetGps={(x, z, label) => {
+            engineRef.current?.setGpsTarget({ x, z, label });
+            engineRef.current?.showBanner(`GPS SET: ${label.toUpperCase()}`, 'cyan', 2.2);
+          }}
+          onOpenSafehouseTab={(tab) => setOverlay({ kind: 'safehouse', tab })}
+        />
+      )}
+
+      {overlay.kind === 'safehouse' && (
+        <SafehouseModal
+          career={career}
+          initialTab={overlay.tab}
+          onClose={() => {
+            if (!career.prologueDone) {
+              setOverlay({ kind: 'title' });
+            } else {
+              setOverlay({ kind: 'playing' });
+            }
+          }}
+          onSelectCar={handleSelectCar}
+          onBuyCar={handleBuyCar}
+          onUpgradeCar={handleUpgradeCar}
+          onUpdateVisuals={handleUpdateVisuals}
+          onLaunchEvent={handleLaunchEvent}
+          onLaunchChallenge={handleLaunchChallenge}
+          onStartPursuit={handleStartPursuit}
+          onLaunchFinalEscape={() => handleStoryContinue('ch7_escape')}
+        />
+      )}
+
+      {overlay.kind === 'story' && (
+        <StoryBeatModal
+          beat={STORY_BEATS[overlay.chapter]}
+          onContinue={() => handleStoryContinue(overlay.chapter)}
+          onSkipToFreeRoam={
+            overlay.chapter === 'ch1_arrival'
+              ? () => setOverlay({ kind: 'starterPick' })
+              : undefined
+          }
+        />
+      )}
+
+      {overlay.kind === 'starterPick' && (
+        <StarterCarPickerModal cash={career.cash} onPick={handlePickStarterCar} />
+      )}
+
+      {overlay.kind === 'rewards' && (
+        <RewardMarkersModal
+          rival={overlay.rival}
+          markers={overlay.markers}
+          onConfirmPicks={(picked) => handleClaimRewardMarkers(overlay.rival, picked)}
+        />
+      )}
+
+      {overlay.kind === 'raceResult' && (
+        <RaceSummaryModal
+          result={overlay.result}
+          onContinue={() => {
+            engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
+            setOverlay({ kind: 'playing' });
+          }}
+          onRetry={
+            lastEventRef.current
+              ? () => handleLaunchEvent(lastEventRef.current!)
+              : lastChallengeRef.current
+                ? () => handleLaunchChallenge(lastChallengeRef.current!)
+                : undefined
+          }
+          onOpenSafehouse={() => {
+            engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
+            setOverlay({ kind: 'safehouse', tab: 'blacklist' });
+          }}
+        />
+      )}
+
+      {overlay.kind === 'pursuitResult' && (
+        <PursuitSummaryModal
+          result={overlay.result}
+          onContinue={() => setOverlay({ kind: 'playing' })}
+          onOpenSafehouse={() => setOverlay({ kind: 'safehouse', tab: 'blacklist' })}
+        />
+      )}
+
+      {overlay.kind === 'pause' && (
+        <PauseModal
+          muted={muted}
+          onResume={() => setOverlay({ kind: 'playing' })}
+          onToggleMute={handleToggleMute}
+          onOpenSafehouse={() => setOverlay({ kind: 'safehouse', tab: 'blacklist' })}
+          onReturnTitle={() => {
+            engineRef.current?.cancelCurrentActivity();
+            setOverlay({ kind: 'title' });
+          }}
+          onResetCareer={handleResetCareer}
+        />
+      )}
+    </div>
+  );
+}
