@@ -792,6 +792,7 @@ export default function App() {
           customTrack={customTrack}
           onToggleMute={handleToggleMute}
           onCycleCamera={() => engineRef.current?.cycleCameraMode()}
+          onToggleFreeLook={() => engineRef.current?.toggleFreeLookLock()}
           onOpenMap={() => setMapModalOpen(true)}
           onUploadMap={handleUploadMap}
           onOpenSafehouse={(tab) => setOverlay({ kind: 'safehouse', tab })}

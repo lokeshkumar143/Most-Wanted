@@ -24,13 +24,13 @@ export function getBiomeAt(x: number, z: number): BiomeId {
 export function getBiomeDisplayName(biome: BiomeId): string {
   switch (biome) {
     case 'rosewood':
-      return 'Rosewood Autumn Hills';
+      return 'Rosewood Village & Valley';
     case 'downtown':
       return 'Downtown Rockport';
     case 'graypoint':
       return 'Gray Point Canyon';
     case 'camden':
-      return 'Point Camden Beach & Docks';
+      return 'Point Camden Harbor & Coast';
   }
 }
 
@@ -281,6 +281,16 @@ export const ROCKPORT_LANDMARKS: RockportLandmark[] = [
     0.705,
     'dt_center',
     '#38bdf8',
+  ),
+  makeLandmark(
+    'rockport_station',
+    'Rockport Central Station',
+    'Active Railway Hub & Crossings',
+    'rosewood',
+    0.295,
+    0.435,
+    'rw_safehouse',
+    '#fbbf24',
   ),
 ];
 
@@ -1551,3 +1561,70 @@ export function getEscapeBridgeProgress(x: number, z: number): {
     lateralDist: lateral,
   };
 }
+
+// Precomputed bounding boxes for elevated water-crossing bridges (C1-smooth sin² arch up to +7.2m)
+interface BridgeBounds {
+  edge: RoadEdgePolyline;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+const ELEVATED_BRIDGES: BridgeBounds[] = EDGE_POLYLINES.filter(
+  (e) => e.isBridge && !e.isEscapeBridge && e.points.length >= 2,
+).map((edge) => {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of edge.points) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  const pad = ROAD_HALF_WIDTH + 18;
+  return { edge, minX: minX - pad, maxX: maxX + pad, minZ: minZ - pad, maxZ: maxZ + pad };
+});
+
+export function getElevatedBridgeHeight(x: number, z: number): number {
+  let maxH = 0;
+  for (let b = 0; b < ELEVATED_BRIDGES.length; b++) {
+    const bb = ELEVATED_BRIDGES[b];
+    if (x < bb.minX || x > bb.maxX || z < bb.minZ || z > bb.maxZ) continue;
+    const pts = bb.edge.points;
+    let bestDistSq = Infinity;
+    let bestDistAlong = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const c = pts[i + 1];
+      const dx = c.x - a.x;
+      const dz = c.z - a.z;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq < 0.001) continue;
+      let t = ((x - a.x) * dx + (z - a.z) * dz) / lenSq;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const cx = a.x + dx * t;
+      const cz = a.z + dz * t;
+      const dSq = (x - cx) * (x - cx) + (z - cz) * (z - cz);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        const base = bb.edge.cumDist[i] ?? 0;
+        const next = bb.edge.cumDist[i + 1] ?? bb.edge.length;
+        bestDistAlong = base + (next - base) * t;
+      }
+    }
+    const maxLat = ROAD_HALF_WIDTH + 9.5;
+    if (bestDistSq <= maxLat * maxLat && bb.edge.length > 1) {
+      const u = Math.max(0, Math.min(1, bestDistAlong / bb.edge.length));
+      // Smooth C1 arch peaking at 7.2m over the river/bay and landing flush at 0m at both ends
+      const s = Math.sin(u * Math.PI);
+      const h = 7.2 * s * s;
+      if (h > maxH) maxH = h;
+    }
+  }
+  return maxH;
+}
+

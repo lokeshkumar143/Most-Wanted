@@ -296,7 +296,9 @@ export interface MinimapEntity {
     | 'checkpoint'
     | 'bridge'
     | 'accident'
-    | 'gps';
+    | 'gps'
+    | 'train'
+    | 'station';
   label?: string;
 }
 
@@ -323,6 +325,8 @@ export interface HudSnapshot {
   inTunnel: boolean;
   nearbySignal: 'red' | 'yellow' | 'green' | null;
   cameraMode: CameraMode;
+  freeLookActive: boolean;
+  freeLookLocked: boolean;
   nearbyPrompt: {
     type: 'event' | 'safehouse' | 'shop' | 'bridge';
     id: string;

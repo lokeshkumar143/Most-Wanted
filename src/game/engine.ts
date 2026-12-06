@@ -65,6 +65,7 @@ import {
   getRockportGroundHeight,
   type RockportWorld,
 } from './world';
+import { RAILWAY_STATION_POS } from './railwaySystem';
 
 // Module-level reusable math helpers (zero GC inside animation loop)
 const _v3A = new THREE.Vector3();
@@ -217,6 +218,20 @@ export class MostWantedEngine {
   private titleOrbitAngle = 0.6;
   private garageOrbitAngle = 0.85;
 
+  // 360° Free-Look Orbit Camera state (mouse drag / right-drag / scroll zoom / Q·E / HUD toggle)
+  private freeLookLocked = false;
+  private freeLookYaw = getOutgoingHeadingFromNode('rw_safehouse') + Math.PI;
+  private freeLookPitch = 0.28;
+  private freeLookDist = 6.8;
+  private freeLookDragging = false;
+  private freeLookPointerId: number | null = null;
+  private freeLookLastX = 0;
+  private freeLookLastY = 0;
+  private freeLookBlend = 0;
+  private freeLookHoldTimer = 0;
+  private orbitKeyLeft = false;
+  private orbitKeyRight = false;
+
   // Player vehicle state
   private activeCar: OwnedCar;
   private playerRig!: BuiltCarRig;
@@ -368,8 +383,11 @@ export class MostWantedEngine {
     wingtip: boolean;
   }> = [];
 
-  // Key lights
+  // Key lights & tunnel lighting transition
   private sunLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private tunnelFillLight: THREE.PointLight;
+  private tunnelFactor = 0;
 
   constructor(container: HTMLDivElement, initialCar: OwnedCar, callbacks: EngineCallbacks) {
     this.container = container;
@@ -431,9 +449,9 @@ export class MostWantedEngine {
       4800,
     );
 
-    // Rich Retro Twilight Hemisphere + Warm Sunset Key + Electric Cyan Rim Fill
-    const hemi = new THREE.HemisphereLight(0xb886e8, 0x1c1433, 1.18);
-    this.scene.add(hemi);
+    // Rich Retro Twilight Hemisphere + Warm Sunset Key + Electric Cyan Rim Fill + Tunnel Interior Fill
+    this.hemiLight = new THREE.HemisphereLight(0xb886e8, 0x1c1433, 1.18);
+    this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight(0xff9b6a, 2.45);
     this.sunLight.position.set(95, 115, 75);
@@ -454,6 +472,9 @@ export class MostWantedEngine {
     const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.95);
     rimLight.position.set(-85, 58, -95);
     this.scene.add(rimLight);
+
+    this.tunnelFillLight = new THREE.PointLight(0xffb86c, 0, 52, 1.35);
+    this.scene.add(this.tunnelFillLight);
 
     // Build Open-World Rockport City
     this.world = buildRockportWorld(this.maxAniso);
@@ -576,6 +597,13 @@ export class MostWantedEngine {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
+    const canvasEl = this.renderer.domElement;
+    canvasEl.addEventListener('pointerdown', this.handleCanvasPointerDown);
+    canvasEl.addEventListener('pointermove', this.handleCanvasPointerMove);
+    canvasEl.addEventListener('pointerup', this.handleCanvasPointerUp);
+    canvasEl.addEventListener('pointercancel', this.handleCanvasPointerUp);
+    canvasEl.addEventListener('contextmenu', this.handleCanvasContextMenu);
+    canvasEl.addEventListener('wheel', this.handleCanvasWheel, { passive: false });
 
     this.lastTime = performance.now();
     this.tick();
@@ -1719,7 +1747,48 @@ export class MostWantedEngine {
     this.camRollRad = 0;
   }
 
+  private syncFreeLookFromCamera() {
+    const dx = this.camera.position.x - this.px;
+    const dy = this.camera.position.y - (this.py + 1.05);
+    const dz = this.camera.position.z - this.pz;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist > 1.2) {
+      this.freeLookYaw = Math.atan2(dx, dz);
+      const horiz = Math.hypot(dx, dz) || 0.001;
+      this.freeLookPitch = THREE.MathUtils.clamp(Math.atan2(dy, horiz), 0.08, 1.25);
+      this.freeLookDist = THREE.MathUtils.clamp(dist, 4.5, 13.5);
+    } else {
+      this.freeLookYaw = this.pHeading + Math.PI;
+      this.freeLookPitch = 0.28;
+      this.freeLookDist = 6.8;
+    }
+  }
+
+  public toggleFreeLookLock(): boolean {
+    this.freeLookLocked = !this.freeLookLocked;
+    if (this.freeLookLocked) {
+      if (this.freeLookBlend < 0.08) {
+        this.syncFreeLookFromCamera();
+      }
+      this.freeLookDist = THREE.MathUtils.clamp(this.freeLookDist, 5.4, 10.5);
+      this.showBanner('360° ORBIT CAM LOCKED · DRAG / Q·E / SCROLL', 'cyan', 1.8);
+    } else {
+      this.freeLookHoldTimer = 0;
+      this.showBanner('CHASE CAMERA RESUMED', 'cyan', 1.3);
+    }
+    this.emitHudSnapshot();
+    return this.freeLookLocked;
+  }
+
   public cycleCameraMode(): CameraMode {
+    if (this.freeLookLocked || this.freeLookBlend > 0.15) {
+      this.freeLookLocked = false;
+      this.freeLookHoldTimer = 0;
+      this.freeLookBlend = 0;
+      this.showBanner('CAMERA: CHASE CAM RESTORED', 'cyan', 1.4);
+      this.emitHudSnapshot();
+      return this.cameraMode;
+    }
     const order: CameraMode[] = ['chase', 'far', 'hood', 'drift'];
     const idx = order.indexOf(this.cameraMode);
     this.cameraMode = order[(idx + 1) % order.length];
@@ -1981,10 +2050,72 @@ export class MostWantedEngine {
     this.keys.handbrake = false;
     this.keys.nitrous = false;
     this.keys.speedbreaker = false;
+    this.orbitKeyLeft = false;
+    this.orbitKeyRight = false;
+    this.freeLookDragging = false;
+    this.freeLookPointerId = null;
   }
 
   private handleBlur = () => {
     this.clearKeys();
+  };
+
+  private handleCanvasContextMenu = (e: MouseEvent) => {
+    if (this.viewMode === 'playing') {
+      e.preventDefault();
+    }
+  };
+
+  private handleCanvasPointerDown = (e: PointerEvent) => {
+    if (this.viewMode !== 'playing') return;
+    if (e.button !== 0 && e.button !== 2) return;
+    this.sound.unlock();
+    if (this.freeLookBlend < 0.08) {
+      this.syncFreeLookFromCamera();
+    }
+    this.freeLookDragging = true;
+    this.freeLookPointerId = e.pointerId;
+    this.freeLookLastX = e.clientX;
+    this.freeLookLastY = e.clientY;
+    this.freeLookHoldTimer = 0.45;
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture rejection
+    }
+  };
+
+  private handleCanvasPointerMove = (e: PointerEvent) => {
+    if (!this.freeLookDragging || this.viewMode !== 'playing') return;
+    if (this.freeLookPointerId !== null && e.pointerId !== this.freeLookPointerId) return;
+    const dx = e.clientX - this.freeLookLastX;
+    const dy = e.clientY - this.freeLookLastY;
+    this.freeLookLastX = e.clientX;
+    this.freeLookLastY = e.clientY;
+    this.freeLookYaw -= dx * 0.0068;
+    this.freeLookPitch = THREE.MathUtils.clamp(this.freeLookPitch + dy * 0.0052, 0.06, 1.28);
+    this.freeLookHoldTimer = 0.45;
+  };
+
+  private handleCanvasPointerUp = (e: PointerEvent) => {
+    if (this.freeLookPointerId !== null && e.pointerId !== this.freeLookPointerId) return;
+    this.freeLookDragging = false;
+    if (this.freeLookPointerId !== null) {
+      try {
+        this.renderer.domElement.releasePointerCapture(this.freeLookPointerId);
+      } catch {
+        // Ignore if not captured
+      }
+    }
+    this.freeLookPointerId = null;
+  };
+
+  private handleCanvasWheel = (e: WheelEvent) => {
+    if (this.viewMode !== 'playing') return;
+    if (this.freeLookLocked || this.freeLookDragging || this.freeLookBlend > 0.05) {
+      e.preventDefault();
+      this.freeLookDist = THREE.MathUtils.clamp(this.freeLookDist + e.deltaY * 0.006, 4.0, 16.5);
+    }
   };
 
   private handleResize = () => {
@@ -2011,6 +2142,25 @@ export class MostWantedEngine {
     if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyN') this.keys.nitrous = true;
     if (code === 'KeyX' || code === 'ControlLeft') this.keys.speedbreaker = true;
 
+    // Continuous 360° Free-Look Orbit via Q / E keys (when not in a drag race)
+    if (code === 'KeyQ' && this.currentRace?.type !== 'drag') {
+      if (!this.orbitKeyLeft && this.freeLookBlend < 0.08) {
+        this.syncFreeLookFromCamera();
+      }
+      this.orbitKeyLeft = true;
+    }
+    if (code === 'KeyE' && this.currentRace?.type !== 'drag') {
+      const prompt = !e.repeat ? this.findNearbyPrompt() : null;
+      if (prompt) {
+        this.callbacks.onInteractPrompt(prompt);
+      } else {
+        if (!this.orbitKeyRight && this.freeLookBlend < 0.08) {
+          this.syncFreeLookFromCamera();
+        }
+        this.orbitKeyRight = true;
+      }
+    }
+
     // Edge-triggered actions
     if (e.repeat) return;
 
@@ -2023,13 +2173,8 @@ export class MostWantedEngine {
       this.teleportTo(nearest.x, nearest.z, getOutgoingHeadingFromNode(nearest.id));
       this.showBanner(`RESET ON ${nearest.areaName.toUpperCase()}`, 'cyan', 1.6);
     }
-    if (code === 'KeyE') {
-      if (this.currentRace?.type === 'drag') {
-        this.performDragShift(1);
-      } else {
-        const prompt = this.findNearbyPrompt();
-        if (prompt) this.callbacks.onInteractPrompt(prompt);
-      }
+    if (code === 'KeyE' && this.currentRace?.type === 'drag') {
+      this.performDragShift(1);
     }
     if (code === 'KeyQ' && this.currentRace?.type === 'drag') {
       this.performDragShift(-1);
@@ -2053,6 +2198,8 @@ export class MostWantedEngine {
     if (code === 'Space') this.keys.handbrake = false;
     if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyN') this.keys.nitrous = false;
     if (code === 'KeyX' || code === 'ControlLeft') this.keys.speedbreaker = false;
+    if (code === 'KeyQ') this.orbitKeyLeft = false;
+    if (code === 'KeyE') this.orbitKeyRight = false;
   };
 
   private performDragShift(dir: 1 | -1) {
@@ -2964,7 +3111,8 @@ export class MostWantedEngine {
     t.z = a.z + (b.z - a.z) * t.segT + rightZ * t.laneOffset;
     t.heading = Math.atan2(dirX, dirZ);
 
-    t.rig.group.position.set(t.x, 0, t.z);
+    const roadY = this.customTrack ? 0 : getRockportGroundHeight(t.x, t.z);
+    t.rig.group.position.set(t.x, roadY, t.z);
     t.rig.group.rotation.y = t.heading;
     for (const w of t.rig.wheels) w.rotation.x += (t.speed * dt) / 0.36;
   }
@@ -3031,7 +3179,8 @@ export class MostWantedEngine {
 
       // Player vs Traffic collision & High-Speed Near-Miss Street Chaos Combo!
       const d = Math.hypot(this.px - t.x, this.pz - t.z);
-      if (d < 3.4 && this.py < 1.5) {
+      const trafficY = this.customTrack ? 0 : getRockportGroundHeight(t.x, t.z);
+      if (d < 3.4 && Math.abs(this.py - trafficY) < 1.8) {
         const impactSpeed = Math.abs(this.pSpeed);
         const pushX = (this.px - t.x) / Math.max(0.1, d);
         const pushZ = (this.pz - t.z) / Math.max(0.1, d);
@@ -3040,7 +3189,7 @@ export class MostWantedEngine {
         this.pSpeed *= 0.65;
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.62);
         this.sound.playImpact(0.75);
-        this.emitParticles(t.x, 0.85, t.z, 12, 0xf59e0b, 10.5, 0.36);
+        this.emitParticles(t.x, trafficY + 0.85, t.z, 12, 0xf59e0b, 10.5, 0.36);
         t.nearMissCooldown = 3.5;
         this.nearMissStreak = 0;
 
@@ -3054,7 +3203,7 @@ export class MostWantedEngine {
           this.pursuitCost += 1200;
           this.pursuitBounty += 450;
         }
-      } else if (d < 6.0 && this.py < 1.5 && Math.abs(this.pSpeed) > 29 && t.nearMissCooldown <= 0) {
+      } else if (d < 6.0 && Math.abs(this.py - trafficY) < 1.8 && Math.abs(this.pSpeed) > 29 && t.nearMissCooldown <= 0) {
         t.nearMissCooldown = 3.5;
         this.nearMissStreak++;
         this.nearMissStreakTimer = 4.5;
@@ -3487,7 +3636,8 @@ export class MostWantedEngine {
       const aiCol = this.constrainToRoadCorridor(nextAiX, nextAiZ, false);
       ai.x = aiCol.x;
       ai.z = aiCol.z;
-      ai.rig.group.position.set(ai.x, 0, ai.z);
+      const aiY = this.customTrack ? 0 : getRockportGroundHeight(ai.x, ai.z);
+      ai.rig.group.position.set(ai.x, aiY, ai.z);
       ai.rig.group.rotation.y = ai.heading;
       for (const w of ai.rig.wheels) w.rotation.x += (ai.speed * dt) / 0.36;
 
@@ -3516,7 +3666,7 @@ export class MostWantedEngine {
 
       // Car-to-car bump with player
       const pd = Math.hypot(this.px - ai.x, this.pz - ai.z);
-      if (pd < 3.2 && this.py < 1.2) {
+      if (pd < 3.2 && Math.abs(this.py - aiY) < 1.6) {
         const nx = (this.px - ai.x) / Math.max(0.1, pd);
         const nz = (this.pz - ai.z) / Math.max(0.1, pd);
         this.px += nx * (3.3 - pd) * 0.5;
@@ -3835,17 +3985,18 @@ export class MostWantedEngine {
       cop.x = col.x;
       cop.z = col.z;
 
-      cop.rig.group.position.set(cop.x, 0, cop.z);
+      const copY = this.customTrack ? 0 : getRockportGroundHeight(cop.x, cop.z);
+      cop.rig.group.position.set(cop.x, copY, cop.z);
       cop.rig.group.rotation.y = cop.heading;
       for (const w of cop.rig.wheels) w.rotation.x += (cop.speed * dt) / 0.36;
 
       // Cop vs Player ramming / takedown
-      if (dist < 3.6 && this.py < 1.5 && cop.hitCooldown <= 0) {
+      if (dist < 3.6 && Math.abs(this.py - copY) < 1.8 && cop.hitCooldown <= 0) {
         cop.hitCooldown = 0.8;
         const playerFaster = Math.abs(this.pSpeed) > cop.speed * 0.85;
         this.sound.playImpact(0.75);
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
-        this.emitParticles((this.px + cop.x) * 0.5, 0.9, (this.pz + cop.z) * 0.5, 9, 0xf59e0b, 10, 0.35);
+        this.emitParticles((this.px + cop.x) * 0.5, copY + 0.9, (this.pz + cop.z) * 0.5, 9, 0xf59e0b, 10, 0.35);
 
         if (playerFaster && cop.kind !== 'rhino' && Math.abs(this.pSpeed) > 26) {
           cop.disabled = true;
@@ -4420,15 +4571,74 @@ export class MostWantedEngine {
       this.camera.position.copy(this.camPos);
     }
 
-    this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(this.camLook);
-    if (Math.abs(this.camRollRad) > 0.0004) {
-      this.camera.rotateZ(this.camRollRad);
+    // 8. FULL 360° FREE-LOOK ORBIT CAMERA BLEND & SMOOTH SPRING-BACK TO CHASE CAM!
+    if (this.orbitKeyLeft) {
+      this.freeLookYaw += safeDt * 1.95;
+      this.freeLookHoldTimer = 0.45;
+    }
+    if (this.orbitKeyRight) {
+      this.freeLookYaw -= safeDt * 1.95;
+      this.freeLookHoldTimer = 0.45;
+    }
+
+    const activelyOrbiting =
+      this.freeLookDragging || this.orbitKeyLeft || this.orbitKeyRight || this.freeLookLocked;
+    const isMovingFast = Math.abs(this.pSpeed) > 2.4;
+
+    if (activelyOrbiting) {
+      this.freeLookBlend = THREE.MathUtils.damp(this.freeLookBlend, 1, 11.5, safeDt);
+    } else if (!isMovingFast && this.freeLookBlend > 0.05) {
+      // Stay cleanly inspecting the parked car from 360° until player drives or presses C / 360°
+      this.freeLookBlend = THREE.MathUtils.damp(this.freeLookBlend, 1, 8.5, safeDt);
+    } else {
+      if (this.freeLookHoldTimer > 0) {
+        this.freeLookHoldTimer = Math.max(0, this.freeLookHoldTimer - safeDt);
+      } else {
+        this.freeLookBlend = THREE.MathUtils.damp(this.freeLookBlend, 0, 5.2, safeDt);
+        if (this.freeLookBlend < 0.002) this.freeLookBlend = 0;
+      }
+    }
+
+    if (this.freeLookBlend > 0.001) {
+      const b = this.freeLookBlend;
+      const smoothB = b * b * (3 - 2 * b);
+      const horizR = Math.cos(this.freeLookPitch) * this.freeLookDist;
+      const orbitX = this.px + Math.sin(this.freeLookYaw) * horizR;
+      const orbitZ = this.pz + Math.cos(this.freeLookYaw) * horizR;
+      const orbitGroundY = this.customTrack ? 0 : getRockportGroundHeight(orbitX, orbitZ);
+      const orbitY = Math.max(
+        this.py + 1.05 + Math.sin(this.freeLookPitch) * this.freeLookDist,
+        orbitGroundY + 0.85,
+      );
+
+      this.camera.position.set(
+        THREE.MathUtils.lerp(this.camera.position.x, orbitX, smoothB),
+        THREE.MathUtils.lerp(this.camera.position.y, orbitY, smoothB),
+        THREE.MathUtils.lerp(this.camera.position.z, orbitZ, smoothB),
+      );
+
+      _v3B.set(
+        THREE.MathUtils.lerp(this.camLook.x, this.px, smoothB),
+        THREE.MathUtils.lerp(this.camLook.y, this.py + 1.05, smoothB),
+        THREE.MathUtils.lerp(this.camLook.z, this.pz, smoothB),
+      );
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(_v3B);
+      const rollNow = this.camRollRad * (1 - smoothB);
+      if (Math.abs(rollNow) > 0.0004) {
+        this.camera.rotateZ(rollNow);
+      }
+    } else {
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(this.camLook);
+      if (Math.abs(this.camRollRad) > 0.0004) {
+        this.camera.rotateZ(this.camRollRad);
+      }
     }
 
     // Keep tight directional shadow frustum centered around player
     this.sunLight.position.set(this.px + 65, 110, this.pz + 55);
-    this.sunLight.target.position.set(this.px, 0, this.pz);
+    this.sunLight.target.position.set(this.px, this.py, this.pz);
   }
 
   private emitHudSnapshot() {
@@ -4480,6 +4690,24 @@ export class MostWantedEngine {
     if (this.currentRace) {
       const wp = this.currentRace.waypoints[this.raceWpIdx % this.currentRace.waypoints.length];
       minimap.push({ x: wp.x, z: wp.z, heading: 0, kind: 'checkpoint' });
+    }
+    if (!this.customTrack) {
+      minimap.push({
+        x: RAILWAY_STATION_POS.x,
+        z: RAILWAY_STATION_POS.z,
+        heading: 0,
+        kind: 'station',
+        label: 'Rockport Central Station',
+      });
+      for (const tm of this.world.railway.getTrainMarkers()) {
+        minimap.push({
+          x: tm.x,
+          z: tm.z,
+          heading: tm.heading,
+          kind: 'train',
+          label: tm.label,
+        });
+      }
     }
     if (this.isFinalEscape) {
       minimap.push({ x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, heading: 0, kind: 'bridge' });
@@ -4611,6 +4839,8 @@ export class MostWantedEngine {
       inTunnel: this.customTrack ? false : this.inTunnel,
       nearbySignal: this.customTrack ? null : this.nearbySignal,
       cameraMode: this.cameraMode,
+      freeLookActive: this.freeLookLocked || this.freeLookBlend > 0.08,
+      freeLookLocked: this.freeLookLocked,
       nearbyPrompt: this.customTrack ? null : this.findNearbyPrompt(),
       pursuit: pursuitHud,
       race: raceHud,
@@ -4694,8 +4924,19 @@ export class MostWantedEngine {
       });
     }
 
-    // Animate glowing street-racing chevron barriers, beacon rotation, lighthouse beam & biome atmosphere
+    // Animate glowing street-racing chevron barriers, shimmering water, moving trains, beacons & lighthouse
     this.chevronTexture.offset.x -= rawDt * 1.45;
+    this.world.waterTexture.offset.x = (this.world.waterTexture.offset.x + rawDt * 0.042) % 1;
+    this.world.waterTexture.offset.y = (this.world.waterTexture.offset.y + rawDt * 0.028) % 1;
+    if (!this.customTrack && this.viewMode !== 'paused') {
+      const railDt =
+        this.viewMode === 'playing'
+          ? this.keys.speedbreaker && this.pSpeedbreaker > 0.04 && Math.abs(this.pSpeed) > 6
+            ? rawDt * 0.42
+            : rawDt
+          : rawDt * 0.65;
+      this.world.railway.update(railDt);
+    }
     this.world.lighthouseBeam.rotation.y += rawDt * 0.72;
     for (const b of this.world.beacons) {
       b.mesh.rotation.y += rawDt * 0.65;
@@ -4704,6 +4945,13 @@ export class MostWantedEngine {
     // Detect if player is driving inside an illuminated highway tunnel!
     const roadProj = projectOntoRoadNetwork(this.px, this.pz, this.world.isBridgeOpen());
     this.inTunnel = !this.customTrack && this.world.tunnelEdgeIds.has(roadProj.edgeId);
+
+    // Smooth atmospheric lighting transition inside highway tunnels (dim outdoor sun + warm interior pool)
+    this.tunnelFactor = THREE.MathUtils.damp(this.tunnelFactor, this.inTunnel ? 1 : 0, 4.5, rawDt);
+    this.sunLight.intensity = THREE.MathUtils.lerp(2.45, 0.45, this.tunnelFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(1.18, 0.55, this.tunnelFactor);
+    this.tunnelFillLight.intensity = this.tunnelFactor * 26;
+    this.tunnelFillLight.position.set(this.px, this.py + 7.2, this.pz);
 
     // Dynamic biome horizon & fog tint + live district crossing banner!
     const liveBiome = getBiomeAt(this.px, this.pz);
@@ -4737,6 +4985,7 @@ export class MostWantedEngine {
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.biomeColorCurrent);
+      this.scene.fog.density = THREE.MathUtils.lerp(0.00024, 0.00072, this.tunnelFactor);
     }
 
     this.updateRouteGuideVisuals();
@@ -4765,6 +5014,13 @@ export class MostWantedEngine {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
+    const canvasEl = this.renderer.domElement;
+    canvasEl.removeEventListener('pointerdown', this.handleCanvasPointerDown);
+    canvasEl.removeEventListener('pointermove', this.handleCanvasPointerMove);
+    canvasEl.removeEventListener('pointerup', this.handleCanvasPointerUp);
+    canvasEl.removeEventListener('pointercancel', this.handleCanvasPointerUp);
+    canvasEl.removeEventListener('contextmenu', this.handleCanvasContextMenu);
+    canvasEl.removeEventListener('wheel', this.handleCanvasWheel);
     this.airflowMesh.geometry.dispose();
     this.airflowMat.dispose();
     this.sound.dispose();

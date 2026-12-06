@@ -3,6 +3,7 @@ import {
   Camera,
   Flag,
   Map as MapIcon,
+  Orbit,
   ShieldAlert,
   Trophy,
   Upload,
@@ -18,6 +19,12 @@ import {
   WORLD_SIZE,
   worldToUv,
 } from '../game/rockportGraph';
+import { RAILWAY_TRACK_POINTS } from '../game/railwaySystem';
+
+const CLOSED_RAILWAY_TRACK_POINTS =
+  RAILWAY_TRACK_POINTS.length >= 2
+    ? [...RAILWAY_TRACK_POINTS, RAILWAY_TRACK_POINTS[0]]
+    : RAILWAY_TRACK_POINTS;
 import {
   analyzeRouteGeometry,
   findUpcomingTurn,
@@ -37,6 +44,7 @@ interface GameHudProps {
   customTrack?: CustomMapTrack | null;
   onToggleMute: () => void;
   onCycleCamera?: () => void;
+  onToggleFreeLook?: () => void;
   onOpenMap: () => void;
   onUploadMap?: (file: File) => void;
   onOpenSafehouse: (
@@ -86,6 +94,7 @@ export function GameHud({
   customTrack = null,
   onToggleMute,
   onCycleCamera,
+  onToggleFreeLook,
   onOpenMap,
   onUploadMap,
   onOpenSafehouse,
@@ -378,6 +387,13 @@ export function GameHud({
             ctx.fill();
           }
         }
+
+        // Real 1-to-1 Rockport Railway Loop (sleepers & steel rails matching moving trains!)
+        if (CLOSED_RAILWAY_TRACK_POINTS.length >= 2) {
+          strokeWorldPolyline(CLOSED_RAILWAY_TRACK_POINTS, 'rgba(15, 23, 42, 0.92)', 4.6);
+          strokeWorldPolyline(CLOSED_RAILWAY_TRACK_POINTS, 'rgba(251, 191, 36, 0.75)', 2.0);
+          strokeWorldPolyline(CLOSED_RAILWAY_TRACK_POINTS, 'rgba(248, 250, 252, 0.85)', 3.8, [2, 6]);
+        }
       }
 
       // 4. Active Route Path: Dimmed Trail Behind + Blazing Neon Cyan Upcoming Path + Magenta Corners
@@ -576,6 +592,29 @@ export function GameHud({
           ctx.strokeStyle = '#06090f';
           ctx.lineWidth = 1.2;
           ctx.stroke();
+        } else if (m.kind === 'train') {
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.rotate(relRad);
+          ctx.fillStyle = '#f59e0b';
+          ctx.strokeStyle = '#fef3c7';
+          ctx.lineWidth = 1.2;
+          ctx.fillRect(-3.4, -10.5, 6.8, 21);
+          ctx.strokeRect(-3.4, -10.5, 6.8, 21);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-2.2, -9.2, 4.4, 2.4);
+          ctx.restore();
+        } else if (m.kind === 'station') {
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.fillStyle = '#0f172a';
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 1.8;
+          ctx.fillRect(-5.2, -5.2, 10.4, 10.4);
+          ctx.strokeRect(-5.2, -5.2, 10.4, 10.4);
+          ctx.fillStyle = '#fbbf24';
+          ctx.fillRect(-2.4, -2.4, 4.8, 4.8);
+          ctx.restore();
         } else {
           ctx.beginPath();
           ctx.arc(mx, my, 3.6, 0, Math.PI * 2);
@@ -721,10 +760,10 @@ export function GameHud({
         </div>
       )}
 
-      {/* TOP BAR: Left Compact Command Strip | Center Telemetry & Police Scanner | Right Live Location & Signal Pod */}
+      {/* TOP BAR: Left Compact Command Strip (spaced clear of top-left Preview badge) | Center Telemetry | Right Location */}
       <div className="relative flex items-start justify-between gap-4">
-        {/* Top-Left Sleek Glass-Free Dark Slate Action Strip */}
-        <div className="pointer-events-auto flex items-center bg-[#0a0d14]/88 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/10">
+        {/* Top-Left Sleek Dark Slate Action Strip — offset cleanly right of the platform Preview pill */}
+        <div className="pointer-events-auto ml-24 sm:ml-28 flex items-center bg-[#0a0d14]/88 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/10">
           <input
             ref={hudUploadInputRef}
             type="file"
@@ -762,6 +801,22 @@ export function GameHud({
             >
               <Camera className="w-3.5 h-3.5 text-[#00f0ff]" />
               <span>{CAMERA_MODE_LABELS[hud.cameraMode] ?? 'Close'}</span>
+            </button>
+          )}
+          {onToggleFreeLook && (
+            <button
+              onClick={onToggleFreeLook}
+              className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                hud.freeLookLocked
+                  ? 'bg-[#00f0ff]/20 text-[#67f6ff]'
+                  : hud.freeLookActive
+                    ? 'bg-white/10 text-[#67f6ff]'
+                    : 'text-[#cbd5e1] hover:text-white hover:bg-white/8'
+              }`}
+              title="Toggle 360° Free-Look Orbit Camera (or Drag / Hold Q·E anytime)"
+            >
+              <Orbit className="w-3.5 h-3.5 text-[#00f0ff]" />
+              <span>360°</span>
             </button>
           )}
           {!hud.race && hud.pursuit.stage === 'none' && (
@@ -847,6 +902,14 @@ export function GameHud({
               {hud.radarProximity > 0.08 ? 'PD' : 'CLR'}
             </span>
           </div>
+
+          {hud.freeLookActive && (
+            <div className="px-3 py-1 bg-[#0a0d14]/88 border border-[#00f0ff]/45 rounded-lg text-[10px] font-mono-num text-[#67f6ff] tracking-wide whitespace-nowrap">
+              {hud.freeLookLocked
+                ? '360° ORBIT LOCKED · Drag / Q·E / Scroll · Press C or 360° for Chase Cam'
+                : '360° FREE-LOOK · Drag / Q·E / Scroll · Drive to spring back'}
+            </div>
+          )}
 
           {/* Active Race Telemetry Bar */}
           {hud.race && (

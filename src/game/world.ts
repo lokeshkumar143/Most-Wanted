@@ -9,6 +9,7 @@ import {
   EDGE_POLYLINES,
   getBiomeAt,
   getBiomeDisplayName,
+  getElevatedBridgeHeight,
   getEscapeBridgeProgress,
   LANDMARK_BY_ID,
   NODE_BY_ID,
@@ -22,10 +23,17 @@ import {
   type RoadPoint,
 } from './rockportGraph';
 import {
+  buildRailwaySystem,
+  getDistanceToRailway,
+  RAILWAY_STATION_POS,
+  type RailwaySystem,
+} from './railwaySystem';
+import {
   getAsphaltTexture,
   getBillboardTexture,
   getBuildingFacadeTexture,
   getChainLinkFenceTexture,
+  getCottageFacadeTexture,
   getCurbStripeTexture,
   getHighwaySignTexture,
   getIntersectionTexture,
@@ -34,6 +42,7 @@ import {
   getRetroStorefrontSignTexture,
   getSidewalkTexture,
   getSkyDomeTexture,
+  getWaterShimmerTexture,
 } from './textures';
 import type { DistrictId } from './types';
 
@@ -109,6 +118,8 @@ export interface RockportWorld {
   tunnelEdgeIds: Set<string>;
   lighthouseBeam: THREE.Group;
   bridgeBarricade: THREE.Group;
+  railway: RailwaySystem;
+  waterTexture: THREE.CanvasTexture;
   isBridgeOpen: () => boolean;
   setBridgeOpen: (open: boolean) => void;
   getGroundHeight: (x: number, z: number) => number;
@@ -127,7 +138,8 @@ export function getDetailedDistrictName(x: number, z: number): string {
   return getBiomeDisplayName(getBiomeAt(x, z));
 }
 
-// Ground elevation including the iconic West Rosewood Old Rockport Broken Bridge launch ramp!
+// Ground elevation including the iconic West Rosewood Old Rockport Broken Bridge
+// and every elevated arch/suspension river & harbor bridge across Rockport!
 export function getRockportGroundHeight(x: number, z: number): number {
   const b = getEscapeBridgeProgress(x, z);
   if (b.onBridge) {
@@ -139,6 +151,8 @@ export function getRockportGroundHeight(x: number, z: number): number {
     if (b.progress < 1.24) return -13; // Broken chasm drop
     return 4.5; // Landing deck across the broken span!
   }
+  const bridgeH = getElevatedBridgeHeight(x, z);
+  if (bridgeH > 0) return bridgeH;
   return 0;
 }
 
@@ -401,55 +415,58 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   skyDome.position.y = -140;
   root.add(skyDome);
 
-  // 1. FOUR DISTINCT RETRO TWILIGHT BIOME TERRAIN REGIONS + REFLECTIVE SUNSET OCEAN (10 x 10 km!)
+  // 1. FOUR DISTINCT ORGANIC DISTRICT TERRAIN REGIONS + SHIMMERING REFLECTIVE WATER (10 x 10 km!)
+  const waterTexture = getWaterShimmerTexture(maxAniso);
   const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x0b1b42,
-    roughness: 0.12,
-    metalness: 0.72,
+    color: 0x163868,
+    map: waterTexture,
+    roughness: 0.14,
+    metalness: 0.64,
+    envMapIntensity: 1.45,
   });
 
-  // Base vast twilight ocean plane under the entire 10 km county
-  const oceanBase = new THREE.Mesh(new THREE.PlaneGeometry(24000, 24000), waterMat);
+  // Base vast shimmering ocean plane under the entire 10 km county
+  const oceanBase = new THREE.Mesh(new THREE.PlaneGeometry(26000, 26000), waterMat);
   oceanBase.rotation.x = -Math.PI / 2;
-  oceanBase.position.y = -0.36;
+  oceanBase.position.y = -0.38;
   root.add(oceanBase);
 
-  // Biome A: ROSEWOOD RETRO SUNSET HILLS (Top-Left)
+  // Biome A: ROSEWOOD VILLAGE & COUNTRYSIDE VALLEY (Top-Left)
   const rosewoodGroundMat = new THREE.MeshStandardMaterial({
     map: getRetroGroundTexture('rosewood', maxAniso),
-    roughness: 0.86,
-    metalness: 0.08,
+    roughness: 0.92,
+    metalness: 0.04,
   });
-  root.add(makeUvGroundSlab(-0.22, 0.565, -0.22, 0.575, -0.22, rosewoodGroundMat));
+  root.add(makeUvGroundSlab(-0.26, 0.565, -0.26, 0.575, -0.22, rosewoodGroundMat));
 
-  // Biome B: DOWNTOWN ROCKPORT NEON METROPOLIS (Bottom-Left)
+  // Biome B: DOWNTOWN ROCKPORT METROPOLIS (Bottom-Left)
   const downtownGroundMat = new THREE.MeshStandardMaterial({
     map: getRetroGroundTexture('downtown', maxAniso),
-    roughness: 0.78,
-    metalness: 0.18,
-  });
-  root.add(makeUvGroundSlab(-0.22, 0.575, 0.57, 1.22, -0.22, downtownGroundMat));
-
-  // Biome C: GRAY POINT RETRO SUNSET CANYON (Top-Right)
-  const canyonGroundMat = new THREE.MeshStandardMaterial({
-    map: getRetroGroundTexture('graypoint', maxAniso),
-    roughness: 0.88,
-    metalness: 0.06,
-  });
-  root.add(makeUvGroundSlab(0.56, 0.9, -0.2, 0.535, -0.22, canyonGroundMat));
-
-  // Biome D: POINT CAMDEN MIAMI BOARDWALK & RETRO HARBOR (Bottom-Right)
-  const camdenDockGroundMat = new THREE.MeshStandardMaterial({
-    map: getRetroGroundTexture('camden', maxAniso),
     roughness: 0.82,
     metalness: 0.14,
+  });
+  root.add(makeUvGroundSlab(-0.26, 0.575, 0.57, 1.26, -0.22, downtownGroundMat));
+
+  // Biome C: GRAY POINT CANYON & CLIFFS (Top-Right)
+  const canyonGroundMat = new THREE.MeshStandardMaterial({
+    map: getRetroGroundTexture('graypoint', maxAniso),
+    roughness: 0.9,
+    metalness: 0.05,
+  });
+  root.add(makeUvGroundSlab(0.56, 0.9, -0.24, 0.535, -0.22, canyonGroundMat));
+
+  // Biome D: POINT CAMDEN HARBOR & COAST (Bottom-Right)
+  const camdenDockGroundMat = new THREE.MeshStandardMaterial({
+    map: getRetroGroundTexture('camden', maxAniso),
+    roughness: 0.84,
+    metalness: 0.12,
   });
   root.add(makeUvGroundSlab(0.57, 0.86, 0.53, 0.885, -0.22, camdenDockGroundMat));
 
   const beachSandMat = new THREE.MeshStandardMaterial({
-    color: 0xc2707a,
-    roughness: 0.88,
-    metalness: 0.06,
+    color: 0xc28a74,
+    roughness: 0.9,
+    metalness: 0.04,
   });
   root.add(makeUvGroundSlab(0.835, 0.945, 0.51, 0.865, -0.19, beachSandMat));
 
@@ -470,32 +487,101 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     uvToWorld(0.56, 0.645),
     uvToWorld(0.70, 0.68),
   ];
-  const riverGeo = createRoadRibbonGeometry(riverPts, 130, -0.09, 0.012);
+  const riverGeo = createRoadRibbonGeometry(riverPts, 134, -0.09, 0.014);
   root.add(new THREE.Mesh(riverGeo, waterMat));
 
-  // Retro Synthwave Twilight Mountains framing Rosewood's inland horizon
-  const autumnHillMat = new THREE.MeshStandardMaterial({
-    color: 0x291542,
-    roughness: 0.9,
+  // FULL 360° LAYERED DISTANT HILLS, MOUNTAIN RANGE & HORIZON SKYLINE RING (Zero Empty Horizon!)
+  const innerHillMat = new THREE.MeshStandardMaterial({
+    color: 0x24333d,
+    roughness: 0.94,
+    metalness: 0.04,
+  });
+  const outerPeakMat = new THREE.MeshStandardMaterial({
+    color: 0x261d40,
+    roughness: 0.92,
+    metalness: 0.06,
+  });
+  const snowCapMat = new THREE.MeshStandardMaterial({
+    color: 0x62507d,
+    roughness: 0.86,
     metalness: 0.08,
   });
-  const rwHills = [
-    [-0.14, -0.08, 1250, 380],
-    [0.14, -0.14, 1400, 420],
-    [0.40, -0.14, 1300, 390],
-    [-0.16, 0.25, 1180, 350],
-    [-0.14, 0.54, 1120, 320],
-  ];
-  for (const [hu, hv, hr, hh] of rwHills) {
-    const pt = uvToWorld(hu, hv);
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(hr, hh, 8), autumnHillMat);
-    hill.position.set(pt.x, hh * 0.42, pt.z);
+
+  // Inner ring of 28 rolling foothills framing inland & coastal peninsulas
+  const innerRingCount = 28;
+  for (let i = 0; i < innerRingCount; i++) {
+    const ang = (i / innerRingCount) * Math.PI * 2;
+    const rDist = 5200 + seededRand(i * 41 + 3) * 700;
+    const hx = Math.cos(ang) * rDist;
+    const hz = Math.sin(ang) * rDist;
+    // Keep east ocean vista slightly lower so coastal sunset shines over distant islands
+    const isEastOcean = Math.cos(ang) > 0.55;
+    const rad = (isEastOcean ? 520 : 880) + seededRand(i * 19 + 7) * 480;
+    const h = (isEastOcean ? 115 : 220) + seededRand(i * 29 + 5) * (isEastOcean ? 120 : 210);
+    const hill = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 8), innerHillMat);
+    hill.position.set(hx, h * 0.42 - 8, hz);
+    hill.rotation.y = seededRand(i * 13) * Math.PI;
+    hill.scale.set(1.35, 1.0, 0.82);
     root.add(hill);
   }
 
-  // Stylized Retro Sunset Canyon Mesas framing Gray Point!
-  const mesaMat = new THREE.MeshStandardMaterial({ color: 0x7a2b46, roughness: 0.88 });
-  const mesaCapMat = new THREE.MeshStandardMaterial({ color: 0xb84a5c, roughness: 0.84 });
+  // Outer majestic 360° mountain silhouette range
+  const outerRingCount = 24;
+  for (let i = 0; i < outerRingCount; i++) {
+    const ang = (i / outerRingCount) * Math.PI * 2 + 0.13;
+    const rDist = 6450 + seededRand(i * 53 + 9) * 850;
+    const mx = Math.cos(ang) * rDist;
+    const mz = Math.sin(ang) * rDist;
+    const isEastOcean = Math.cos(ang) > 0.62;
+    const rad = (isEastOcean ? 780 : 1250) + seededRand(i * 31 + 11) * 520;
+    const h = (isEastOcean ? 220 : 390) + seededRand(i * 37 + 13) * (isEastOcean ? 180 : 340);
+    const peak = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 7), outerPeakMat);
+    peak.position.set(mx, h * 0.45 - 12, mz);
+    peak.rotation.y = seededRand(i * 23) * Math.PI;
+    root.add(peak);
+    if (!isEastOcean && h > 520) {
+      const ridge = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.36, h * 0.28, 7), snowCapMat);
+      ridge.position.set(mx, h * 0.82, mz);
+      ridge.rotation.y = peak.rotation.y;
+      root.add(ridge);
+    }
+  }
+
+  // Distant Downtown Horizon Skyline Silhouette Clusters (West & South-West outer skyline!)
+  const distantTowerMat = new THREE.MeshStandardMaterial({
+    color: 0x16192c,
+    emissive: 0x1b2b4a,
+    emissiveIntensity: 0.42,
+    roughness: 0.6,
+    metalness: 0.35,
+  });
+  const distantBeaconMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const skylineAngles = [2.25, 2.42, 2.58, 2.74, 2.92, 3.12, 3.34];
+  for (let si = 0; si < skylineAngles.length; si++) {
+    const baseAng = skylineAngles[si];
+    for (let k = 0; k < 5; k++) {
+      const ang = baseAng + (k - 2) * 0.025;
+      const dist = 5150 + seededRand(si * 17 + k * 7) * 550;
+      const bw = 55 + seededRand(si * 23 + k * 11) * 65;
+      const bh = 140 + seededRand(si * 29 + k * 13) * 240;
+      const tx = Math.cos(ang) * dist;
+      const tz = Math.sin(ang) * dist;
+      const sil = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bw * 0.85), distantTowerMat);
+      sil.position.set(tx, bh * 0.5 - 4, tz);
+      sil.rotation.y = ang;
+      root.add(sil);
+      if (bh > 260) {
+        const crown = new THREE.Mesh(new THREE.BoxGeometry(bw + 2, 4, bw * 0.85 + 2), distantBeaconMat);
+        crown.position.set(tx, bh - 12, tz);
+        crown.rotation.y = ang;
+        root.add(crown);
+      }
+    }
+  }
+
+  // Stylized Sunset Canyon Mesas framing Gray Point!
+  const mesaMat = new THREE.MeshStandardMaterial({ color: 0x7a3846, roughness: 0.88 });
+  const mesaCapMat = new THREE.MeshStandardMaterial({ color: 0xb85c5c, roughness: 0.84 });
   const canyonMesas = [
     [0.62, -0.06, 620, 320],
     [0.78, -0.05, 680, 350],
@@ -509,9 +595,9 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     const pt = uvToWorld(mu, mv);
     if (projectOntoRoadNetwork(pt.x, pt.z, true).dist < ROAD_HALF_WIDTH + mr * 0.72) continue;
     const base = new THREE.Mesh(new THREE.CylinderGeometry(mr * 0.68, mr, mh, 7), mesaMat);
-    base.position.set(pt.x, mh * 0.5, pt.z);
+    base.position.set(pt.x, mh * 0.5 - 2, pt.z);
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(mr * 0.58, mr * 0.72, mh * 0.22, 7), mesaCapMat);
-    cap.position.set(pt.x, mh + mh * 0.08, pt.z);
+    cap.position.set(pt.x, mh + mh * 0.08 - 2, pt.z);
     root.add(base, cap);
   }
 
@@ -548,8 +634,24 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     roughness: 0.62,
     metalness: 0.3,
   });
-  const tunnelCeilingLightMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
-  const tunnelSideGlowMat = new THREE.MeshBasicMaterial({ color: 0xff2e88, side: THREE.DoubleSide });
+  const tunnelCeilingLightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const tunnelSideGlowMat = new THREE.MeshBasicMaterial({ color: 0xff9f43, side: THREE.DoubleSide });
+  const tunnelSideCyanMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide });
+  const tunnelMountainMat = new THREE.MeshStandardMaterial({ color: 0x3b3544, roughness: 0.92, metalness: 0.05 });
+  const tunnelOverpassMat = new THREE.MeshStandardMaterial({ color: 0x2c3342, roughness: 0.78, metalness: 0.18 });
+  const jerseyConcreteMat = new THREE.MeshStandardMaterial({
+    color: 0x7c8596,
+    roughness: 0.82,
+    metalness: 0.08,
+    side: THREE.DoubleSide,
+  });
+  const jerseyReflectorMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b, side: THREE.DoubleSide });
+  const bridgeUndersideMat = new THREE.MeshStandardMaterial({
+    color: 0x1a2235,
+    roughness: 0.55,
+    metalness: 0.65,
+    side: THREE.DoubleSide,
+  });
 
   const curbTex = getCurbStripeTexture(maxAniso);
   const curbStripeMat = new THREE.MeshStandardMaterial({
@@ -609,9 +711,9 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }),
   };
 
-  const streetLampPositions: Array<{ x: number; z: number; yaw: number; side: number; biome: BiomeId }> = [];
-  const tunnelLightPositions: Array<{ x: number; z: number; yaw: number }> = [];
-  const gantryCandidates: Array<{ x: number; z: number; rotY: number; top: string; bottom: string; biome: BiomeId }> = [];
+  const streetLampPositions: Array<{ x: number; y: number; z: number; yaw: number; side: number; biome: BiomeId }> = [];
+  const tunnelLightPositions: Array<{ x: number; z: number; yaw: number; warm: boolean }> = [];
+  const gantryCandidates: Array<{ x: number; y: number; z: number; rotY: number; top: string; bottom: string; biome: BiomeId }> = [];
   const billboardCandidates: Array<{ x: number; z: number; rotY: number }> = [];
 
   for (const edge of EDGE_POLYLINES) {
@@ -619,40 +721,107 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
     const elevFn = edge.isEscapeBridge
       ? (x: number, z: number) => Math.max(0, getRockportGroundHeight(x, z))
-      : undefined;
+      : edge.isBridge
+        ? getElevatedBridgeHeight
+        : undefined;
 
     const midPt = edge.points[Math.floor(edge.points.length / 2)];
     const edgeBiome = getBiomeAt(midPt.x, midPt.z);
+    const roadHalfW =
+      edge.isHighway && !edge.isTunnel && !edge.isEscapeBridge ? ROAD_HALF_WIDTH + 1.6 : ROAD_HALF_WIDTH;
 
     // Road deck asphalt ribbon
-    const ribbonGeo = createRoadRibbonGeometry(edge.points, ROAD_HALF_WIDTH, 0.03, 0.042, elevFn);
+    const ribbonGeo = createRoadRibbonGeometry(edge.points, roadHalfW, 0.03, 0.042, elevFn);
     const ribbon = new THREE.Mesh(ribbonGeo, roadMat);
     ribbon.receiveShadow = true;
     root.add(ribbon);
 
-    // Wide retro tiled boulevard sidewalks outside road lanes
-    const shoulderGeo = createRoadRibbonGeometry(edge.points, ROAD_HALF_WIDTH + 4.8, -0.025, 0.06, elevFn);
+    // Wide paved boulevard sidewalks / bridge walkways outside road lanes
+    const shoulderGeo = createRoadRibbonGeometry(edge.points, roadHalfW + 4.4, -0.025, 0.06, elevFn);
     const shoulder = new THREE.Mesh(shoulderGeo, concreteMat);
     shoulder.receiveShadow = true;
     root.add(shoulder);
 
+    // Thick steel girder underside deck for elevated arch bridges so bridges look solid from every angle!
+    if (edge.isBridge && !edge.isEscapeBridge) {
+      const underGeo = createRoadRibbonGeometry(edge.points, roadHalfW + 3.6, -1.15, 0.04, elevFn);
+      root.add(new THREE.Mesh(underGeo, bridgeUndersideMat));
+      for (const side of [-1, 1]) {
+        const fasciaGeo = createGuardrailRibbonGeometry(
+          edge.points,
+          side * (roadHalfW + 4.1),
+          -1.25,
+          0.08,
+          elevFn,
+        );
+        root.add(new THREE.Mesh(fasciaGeo, bridgeSteelMat));
+      }
+    }
+
     if (edge.points.length >= 5) {
       const railPts = edge.points.slice(1, edge.points.length - 1);
+
+      // Multi-Lane Highway Concrete Jersey Center Divider (leaves intersections completely open!)
+      if (edge.isHighway && !edge.isTunnel && !edge.isEscapeBridge && edge.points.length >= 7) {
+        const medPts = edge.points.slice(2, edge.points.length - 2);
+        for (const side of [-1, 1]) {
+          const jFace = createGuardrailRibbonGeometry(medPts, side * 0.34, 0.02, 0.84, elevFn);
+          root.add(new THREE.Mesh(jFace, jerseyConcreteMat));
+        }
+        const jTop = createRoadRibbonGeometry(medPts, 0.34, 0.85, 0.06, elevFn);
+        root.add(new THREE.Mesh(jTop, jerseyConcreteMat));
+        const jStrip = createRoadRibbonGeometry(medPts, 0.12, 0.89, 0.1, elevFn);
+        root.add(new THREE.Mesh(jStrip, jerseyReflectorMat));
+      }
 
       if (edge.isTunnel) {
         // --- REAL-WORLD DRIVABLE ILLUMINATED 3D HIGHWAY TUNNEL! ---
         const tunnelTubeGeo = createTunnelTubeGeometry(railPts, ROAD_HALF_WIDTH + 1.0);
         root.add(new THREE.Mesh(tunnelTubeGeo, tunnelWallMat));
 
-        // Glowing orange sidewall hazard reflector strips inside tunnel!
+        // Glowing warm-orange & cyan sidewall hazard reflector strips inside tunnel!
         for (const side of [-1, 1]) {
           const stripGeo = createGuardrailRibbonGeometry(
             railPts,
             side * (ROAD_HALF_WIDTH + 0.55),
-            1.2,
-            1.55,
+            1.15,
+            1.5,
           );
-          root.add(new THREE.Mesh(stripGeo, tunnelSideGlowMat));
+          root.add(new THREE.Mesh(stripGeo, side < 0 ? tunnelSideGlowMat : tunnelSideCyanMat));
+        }
+
+        // Exterior Terrain Cover: Sculpted Mountain/Rock Ridges OR Concrete Urban Overpass Deck!
+        const isUrbanOverpass = edgeBiome === 'downtown' || edgeBiome === 'camden';
+        if (isUrbanOverpass) {
+          // Solid concrete urban overpass deck & side retaining walls above tunnel!
+          const deckGeo = createRoadRibbonGeometry(railPts, ROAD_HALF_WIDTH + 6.5, 12.6, 0.03);
+          root.add(new THREE.Mesh(deckGeo, tunnelOverpassMat));
+          for (const side of [-1, 1]) {
+            const retWall = createGuardrailRibbonGeometry(
+              railPts,
+              side * (ROAD_HALF_WIDTH + 6.4),
+              -0.5,
+              13.8,
+            );
+            root.add(new THREE.Mesh(retWall, tunnelOverpassMat));
+          }
+        } else {
+          // Natural rocky mountain ridge arching seamlessly over rural/canyon tunnels!
+          for (let i = 1; i < railPts.length - 1; i += 2) {
+            const pt = railPts[i];
+            const prev = railPts[i - 1];
+            const next = railPts[i + 1];
+            const mRot = Math.atan2(next.x - prev.x, next.z - prev.z);
+            const rScale = 1.0 + seededRand(i * 17 + pt.x * 0.01) * 0.35;
+            const mound = new THREE.Mesh(
+              new THREE.CylinderGeometry(ROAD_HALF_WIDTH + 8, ROAD_HALF_WIDTH + 28 * rScale, 26 * rScale, 7),
+              edgeBiome === 'graypoint' ? mesaMat : tunnelMountainMat,
+            );
+            mound.position.set(pt.x, 12.2 + 7.5 * rScale, pt.z);
+            mound.rotation.y = mRot;
+            mound.scale.set(1.25, 0.65, 1.55);
+            root.add(mound);
+          }
         }
 
         // Solid architectural concrete portal entry/exit arches at both ends!
@@ -668,26 +837,27 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           portal.rotation.y = pRot;
 
           for (const side of [-1, 1]) {
-            const pier = new THREE.Mesh(new THREE.BoxGeometry(3.8, 14.5, 4.5), tunnelPortalMat);
-            pier.position.set(side * (ROAD_HALF_WIDTH + 2.4), 7.25, 0);
+            const pier = new THREE.Mesh(new THREE.BoxGeometry(4.2, 15.0, 4.8), tunnelPortalMat);
+            pier.position.set(side * (ROAD_HALF_WIDTH + 2.6), 7.5, 0);
             portal.add(pier);
           }
-          const lintel = new THREE.Mesh(new THREE.BoxGeometry(ROAD_WIDTH + 8.8, 4.6, 4.8), tunnelPortalMat);
-          lintel.position.set(0, 12.6, 0);
+          const lintel = new THREE.Mesh(new THREE.BoxGeometry(ROAD_WIDTH + 9.4, 4.8, 5.2), tunnelPortalMat);
+          lintel.position.set(0, 12.8, 0);
           const neonBar = new THREE.Mesh(
-            new THREE.BoxGeometry(ROAD_WIDTH + 1.4, 0.75, 5.1),
-            new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+            new THREE.BoxGeometry(ROAD_WIDTH + 1.6, 0.75, 5.4),
+            new THREE.MeshBasicMaterial({ color: isUrbanOverpass ? 0x38bdf8 : 0xff9f43 }),
           );
-          neonBar.position.set(0, 10.6, 0);
+          neonBar.position.set(0, 10.7, 0);
           portal.add(lintel, neonBar);
           root.add(portal);
         }
 
-        // Overhead LED ceiling light strips spaced evenly along the tunnel interior!
+        // Overhead LED ceiling light strips alternating warm amber-orange & electric cyan!
         let acc = 0;
+        let lightIdx = 0;
         for (let i = 1; i < railPts.length - 1; i++) {
           acc += Math.hypot(railPts[i].x - railPts[i - 1].x, railPts[i].z - railPts[i - 1].z);
-          if (acc >= 58) {
+          if (acc >= 52) {
             acc = 0;
             const prev = railPts[i - 1];
             const next = railPts[i + 1];
@@ -695,7 +865,9 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
               x: railPts[i].x,
               z: railPts[i].z,
               yaw: Math.atan2(next.x - prev.x, next.z - prev.z),
+              warm: lightIdx % 2 === 0,
             });
+            lightIdx++;
           }
         }
       } else {
@@ -703,7 +875,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         for (const side of [-1, 1]) {
           const curbGeo = createGuardrailRibbonGeometry(
             railPts,
-            side * (ROAD_HALF_WIDTH + 0.06),
+            side * (roadHalfW + 0.06),
             0.02,
             0.42,
             elevFn,
@@ -712,7 +884,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
           const railGeo = createGuardrailRibbonGeometry(
             railPts,
-            side * (ROAD_HALF_WIDTH + 0.44),
+            side * (roadHalfW + 0.44),
             0.42,
             1.15,
             elevFn,
@@ -721,7 +893,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
           const trimGeo = createGuardrailRibbonGeometry(
             railPts,
-            side * (ROAD_HALF_WIDTH + 0.18),
+            side * (roadHalfW + 0.18),
             0.74,
             0.92,
             elevFn,
@@ -729,72 +901,79 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           root.add(new THREE.Mesh(trimGeo, biomeTrimMats[edgeBiome]));
         }
 
-        // --- REALISTIC CABLE-STAYED SUSPENSION BRIDGES ON WATER CROSSINGS! ---
+        // --- REALISTIC ELEVATED CABLE-STAYED SUSPENSION BRIDGES ON WATER CROSSINGS! ---
         if (edge.isBridge && !edge.isEscapeBridge && edge.points.length >= 6) {
-          for (const frac of [0.3, 0.7]) {
+          for (const frac of [0.28, 0.72]) {
             const idx = Math.floor(edge.points.length * frac);
             const p = edge.points[idx];
             const p0 = edge.points[Math.max(0, idx - 1)];
             const p1 = edge.points[Math.min(edge.points.length - 1, idx + 1)];
             const bRot = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+            const deckY = getElevatedBridgeHeight(p.x, p.z);
 
             const tower = new THREE.Group();
             tower.position.set(p.x, 0, p.z);
             tower.rotation.y = bRot;
 
-            const towerH = 54;
-            const xSpan = ROAD_HALF_WIDTH + 2.0;
+            const towerTopY = deckY + 48;
+            const colTotalH = towerTopY + 7;
+            const xSpan = roadHalfW + 2.2;
 
             for (const side of [-1, 1]) {
-              // Main vertical steel pylon + submerged concrete river pier
-              const col = new THREE.Mesh(new THREE.BoxGeometry(2.6, towerH, 2.8), bridgeSteelMat);
-              col.position.set(side * xSpan, towerH * 0.5, 0);
+              // Main vertical steel pylon seated firmly below the water surface up past the elevated deck
+              const col = new THREE.Mesh(new THREE.BoxGeometry(2.8, colTotalH, 3.0), bridgeSteelMat);
+              col.position.set(side * xSpan, colTotalH * 0.5 - 7, 0);
               tower.add(col);
 
-              const waterPier = new THREE.Mesh(new THREE.BoxGeometry(4.6, 8, 7.5), concreteMat);
-              waterPier.position.set(side * xSpan, -3.5, 0);
+              // Heavy concrete river/harbor pier footing
+              const waterPier = new THREE.Mesh(new THREE.BoxGeometry(5.2, deckY + 6.5, 8.2), concreteMat);
+              waterPier.position.set(side * xSpan, (deckY - 6.5) * 0.5, 0);
               tower.add(waterPier);
 
               // Red aviation beacon light atop each bridge tower!
               const beacon = new THREE.Mesh(
-                new THREE.SphereGeometry(0.9, 8, 8),
+                new THREE.SphereGeometry(0.95, 8, 8),
                 new THREE.MeshBasicMaterial({ color: 0xef4444 }),
               );
-              beacon.position.set(side * xSpan, towerH + 1.0, 0);
+              beacon.position.set(side * xSpan, towerTopY + 1.0, 0);
               tower.add(beacon);
 
-              // 6 diagonal steel stay cables fanning forward & backward down to the bridge deck!
+              // 8 diagonal steel stay cables fanning forward & backward down to the elevated bridge deck!
               for (const zDir of [-1, 1]) {
-                for (let c = 1; c <= 3; c++) {
-                  const anchorTop = new THREE.Vector3(side * xSpan, towerH - 2 - c * 4.5, 0);
-                  const anchorDeck = new THREE.Vector3(side * (ROAD_HALF_WIDTH + 0.9), 1.0, zDir * (c * 24));
+                for (let c = 1; c <= 4; c++) {
+                  const anchorTop = new THREE.Vector3(side * xSpan, towerTopY - 2 - c * 4.4, 0);
+                  const anchorDeck = new THREE.Vector3(
+                    side * (roadHalfW + 1.1),
+                    Math.max(1.0, deckY - c * 0.4 + 0.9),
+                    zDir * (c * 21),
+                  );
                   tower.add(createCableCylinder(anchorTop, anchorDeck, 0.16, cableSteelMat));
                 }
               }
             }
 
-            const topArch = new THREE.Mesh(new THREE.BoxGeometry(ROAD_WIDTH + 6.8, 2.8, 2.6), bridgeSteelMat);
-            topArch.position.set(0, towerH - 4, 0);
-            const midArch = new THREE.Mesh(new THREE.BoxGeometry(ROAD_WIDTH + 6.4, 1.8, 1.8), bridgeSteelMat);
-            midArch.position.set(0, 15.5, 0);
+            const topArch = new THREE.Mesh(new THREE.BoxGeometry(roadHalfW * 2 + 7.2, 2.8, 2.8), bridgeSteelMat);
+            topArch.position.set(0, towerTopY - 4, 0);
+            const midArch = new THREE.Mesh(new THREE.BoxGeometry(roadHalfW * 2 + 6.8, 1.9, 1.9), bridgeSteelMat);
+            midArch.position.set(0, deckY + 14.5, 0);
             const lightStrip = new THREE.Mesh(
-              new THREE.BoxGeometry(ROAD_WIDTH + 4, 0.65, 0.65),
+              new THREE.BoxGeometry(roadHalfW * 2 + 4.4, 0.65, 0.65),
               biomeTrimMats.downtown,
             );
-            lightStrip.position.set(0, 14.2, 0);
+            lightStrip.position.set(0, deckY + 13.2, 0);
             tower.add(topArch, midArch, lightStrip);
             root.add(tower);
           }
         }
 
-        // Place Retro Boulevard Street Lamps spaced cleanly (~88m apart) on alternating curbs
+        // Place Boulevard Street Lamps spaced cleanly (~86m apart) seated at exact road/bridge elevation
         let lampAcc = 0;
         for (let i = 2; i < edge.points.length - 2; i++) {
           const p = edge.points[i];
           const prev = edge.points[i - 1];
           const next = edge.points[i + 1];
           lampAcc += Math.hypot(p.x - prev.x, p.z - prev.z);
-          if (lampAcc < 88) continue;
+          if (lampAcc < 86) continue;
           lampAcc = 0;
 
           let tx = next.x - prev.x;
@@ -803,16 +982,27 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           tx /= tl;
           tz /= tl;
           const side = i % 2 === 0 ? 1 : -1;
-          const lx = p.x + -tz * side * (ROAD_HALF_WIDTH + 2.6);
-          const lz = p.z + tx * side * (ROAD_HALF_WIDTH + 2.6);
-          if (projectOntoRoadNetwork(lx, lz, true).dist > ROAD_HALF_WIDTH + 0.6) {
-            streetLampPositions.push({ x: lx, z: lz, yaw: Math.atan2(tx, tz), side, biome: getBiomeAt(lx, lz) });
+          const lx = p.x + -tz * side * (roadHalfW + 2.4);
+          const lz = p.z + tx * side * (roadHalfW + 2.4);
+          if (
+            projectOntoRoadNetwork(lx, lz, true).dist > ROAD_HALF_WIDTH + 0.5 &&
+            getDistanceToRailway(lx, lz) > 10.5
+          ) {
+            const ly = elevFn ? elevFn(lx, lz) : 0;
+            streetLampPositions.push({
+              x: lx,
+              y: ly,
+              z: lz,
+              yaw: Math.atan2(tx, tz),
+              side,
+              biome: getBiomeAt(lx, lz),
+            });
           }
         }
       }
     }
 
-    // Overhead Retro Highway Gantry & Neon Boulevard Arch sites on major non-tunnel highways
+    // Overhead Highway Gantry Signs on major non-tunnel highways
     if (edge.isHighway && !edge.isEscapeBridge && !edge.isTunnel && edge.points.length >= 6) {
       const mid = Math.floor(edge.points.length / 2);
       const p0 = edge.points[mid - 1];
@@ -823,15 +1013,16 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       const toN = NODE_BY_ID[edge.to];
       gantryCandidates.push({
         x: p.x,
+        y: elevFn ? elevFn(p.x, p.z) : 0,
         z: p.z,
         rotY,
         top: toN.areaName.toUpperCase(),
-        bottom: `${fromN.areaName.toUpperCase()}  ·  RETRO BLVD`,
+        bottom: `${fromN.areaName.toUpperCase()}  ·  EXPRESSWAY`,
         biome: edgeBiome,
       });
     }
 
-    // Roadside billboard sites (non-tunnel)
+    // Roadside billboard sites (non-tunnel, non-bridge, clear of railway)
     if (!edge.isEscapeBridge && !edge.isTunnel && !edge.isBridge && edge.points.length >= 6) {
       const idx = Math.floor(edge.points.length * 0.38);
       const p0 = edge.points[idx - 1];
@@ -843,9 +1034,12 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       tx /= tl;
       tz /= tl;
       const side = idx % 2 === 0 ? 1 : -1;
-      const bx = p.x + -tz * side * (ROAD_HALF_WIDTH + 8.5);
-      const bz = p.z + tx * side * (ROAD_HALF_WIDTH + 8.5);
-      if (projectOntoRoadNetwork(bx, bz, true).dist > ROAD_HALF_WIDTH + 5.0) {
+      const bx = p.x + -tz * side * (roadHalfW + 8.5);
+      const bz = p.z + tx * side * (roadHalfW + 8.5);
+      if (
+        projectOntoRoadNetwork(bx, bz, true).dist > ROAD_HALF_WIDTH + 5.0 &&
+        getDistanceToRailway(bx, bz) > 16
+      ) {
         billboardCandidates.push({
           x: bx,
           z: bz,
@@ -855,12 +1049,12 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // Instanced Tunnel Ceiling Fluorescent LED Strips
+  // Instanced Tunnel Ceiling LED Strips (alternating warm amber-orange & electric cyan!)
   const dummy = new THREE.Object3D();
   const tempColor = new THREE.Color();
   if (tunnelLightPositions.length > 0) {
     const tLightInst = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(4.4, 0.35, 6.2),
+      new THREE.BoxGeometry(4.6, 0.36, 6.2),
       tunnelCeilingLightMat,
       tunnelLightPositions.length,
     );
@@ -871,8 +1065,12 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       dummy.rotation.set(0, tl.yaw, 0);
       dummy.updateMatrix();
       tLightInst.setMatrixAt(i, dummy.matrix);
+      tempColor.setHex(tl.warm ? 0xffa94d : 0x67e8f9);
+      tLightInst.setColorAt(i, tempColor);
     }
     tLightInst.instanceMatrix.needsUpdate = true;
+    if (tLightInst.instanceColor) tLightInst.instanceColor.needsUpdate = true;
+    tLightInst.computeBoundingSphere();
     root.add(tLightInst);
   }
 
@@ -968,14 +1166,14 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   for (let i = 0; i < gantryCandidates.length; i += gantryStride) {
     const gs = gantryCandidates[i];
     const gGroup = new THREE.Group();
-    gGroup.position.set(gs.x, 0, gs.z);
+    gGroup.position.set(gs.x, gs.y, gs.z);
     gGroup.rotation.y = gs.rotY;
 
     const archNeonMat = biomeTrimMats[gs.biome];
 
     for (const side of [-1, 1]) {
       const post = new THREE.Mesh(new THREE.BoxGeometry(1.05, 11.8, 1.05), bridgeSteelMat);
-      post.position.set(side * (ROAD_HALF_WIDTH + 1.6), 5.9, 0);
+      post.position.set(side * (ROAD_HALF_WIDTH + 2.6), 5.9, 0);
       gGroup.add(post);
 
       // Vertical retro neon tube accent running up each arch pillar
@@ -1277,9 +1475,28 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // 6. RETRO STREET-VIEW ARCHITECTURE, NEON STOREFRONTS, AWNINGS & INSTANCED PALM BOULEVARDS!
+  // 6. DISTINCT CITY, VILLAGE & COUNTRYSIDE ARCHITECTURE + FARMS + WOODS (Zero Floating / Zero Track Overlap!)
   const roofMat = new THREE.MeshStandardMaterial({ color: 0x1d1a33, roughness: 0.85, metalness: 0.18 });
-  const chimneyRedMat = new THREE.MeshStandardMaterial({ color: 0x7c2d48, roughness: 0.72 });
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x2a2f3a, roughness: 0.9, metalness: 0.08 });
+  const stoneWallMat = new THREE.MeshStandardMaterial({ color: 0x6b6862, roughness: 0.92, metalness: 0.04 });
+  const chimneyRedMat = new THREE.MeshStandardMaterial({ color: 0x7c2d3a, roughness: 0.78 });
+  const cottageRoofMats = [
+    new THREE.MeshStandardMaterial({ color: 0x8f3a29, roughness: 0.84 }), // Terracotta tile
+    new THREE.MeshStandardMaterial({ color: 0x364454, roughness: 0.82 }), // Slate shingle
+    new THREE.MeshStandardMaterial({ color: 0x6e4730, roughness: 0.86 }), // Cedar shake
+  ];
+  const cottageFacadeMats = [0, 1, 2].map((v) => {
+    const tex = getCottageFacadeTexture(v, maxAniso);
+    return new THREE.MeshStandardMaterial({
+      map: tex,
+      emissiveMap: tex,
+      emissive: new THREE.Color(0x52391c),
+      emissiveIntensity: 0.32,
+      roughness: 0.78,
+      metalness: 0.05,
+    });
+  });
+  const warmPorchMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
   const fenceMat = new THREE.MeshStandardMaterial({
     map: getChainLinkFenceTexture(maxAniso),
     transparent: true,
@@ -1303,7 +1520,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           map: tex,
           emissiveMap: tex,
           emissive: new THREE.Color(distKey === 'downtown' ? 0x6b7fd7 : 0x5c466b),
-          emissiveIntensity: distKey === 'downtown' ? 0.55 : 0.36,
+          emissiveIntensity: distKey === 'downtown' ? 0.58 : 0.36,
           roughness: distKey === 'downtown' ? 0.28 : 0.62,
           metalness: distKey === 'downtown' ? 0.48 : 0.14,
         }),
@@ -1311,7 +1528,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // Reusable striped retro shopfront awning materials & projecting neon storefront sign materials
+  // Reusable striped shopfront awning materials & projecting neon storefront sign materials
   const awningMats = ['#ff2e63', '#0ea5e9', '#f59e0b', '#14b8a6'].map(
     (hex) =>
       new THREE.MeshStandardMaterial({
@@ -1350,7 +1567,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   const autumnTrees: Array<{ x: number; z: number; scale: number; color: number }> = [];
   const pineTrees: Array<{ x: number; z: number; scale: number }> = [];
   const palmTrees: Array<{ x: number; z: number; scale: number; yaw: number }> = [];
-  const autumnColors = [0xff5e5b, 0xff9f1c, 0xd8315b, 0xffbe0b, 0xc77dff];
+  const villageFoliageColors = [0x2d6a4f, 0x40916c, 0x52b788, 0xd97706, 0xe76f51, 0xb5651d];
 
   // Track placed building centers to avoid overlapping structures along junctions
   const placedBuildings: Array<{ x: number; z: number; r: number }> = [];
@@ -1378,30 +1595,33 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       const rx = -tz;
       const rz = tx;
 
-      // Iconic retro boulevard palms & sunset foliage every ~56m right beside the sidewalk!
-      if (treeAcc >= 56) {
+      // Roadside trees & foliage clusters spaced along avenues (respecting railway clearance!)
+      if (treeAcc >= 50) {
         treeAcc = 0;
         for (const side of [-1, 1]) {
           plotSeed++;
           const r1 = seededRand(plotSeed * 11);
           const r2 = seededRand(plotSeed * 17);
-          const fx = p.x + rx * side * (ROAD_HALF_WIDTH + 6.4 + r1 * 5.2);
-          const fz = p.z + rz * side * (ROAD_HALF_WIDTH + 6.4 + r1 * 5.2);
+          const fx = p.x + rx * side * (ROAD_HALF_WIDTH + 6.8 + r1 * 6.4);
+          const fz = p.z + rz * side * (ROAD_HALF_WIDTH + 6.8 + r1 * 6.4);
           const uvX = fx / WORLD_SIZE + 0.5;
           const uvZ = fz / WORLD_SIZE + 0.5;
           if (uvX > 0.92 || (uvZ > 0.89 && uvX > 0.55)) continue;
-          if (projectOntoRoadNetwork(fx, fz, true).dist < ROAD_HALF_WIDTH + 5.2) continue;
+          if (projectOntoRoadNetwork(fx, fz, true).dist < ROAD_HALF_WIDTH + 5.6) continue;
+          if (getDistanceToRailway(fx, fz) < 13) continue;
+          if (Math.hypot(fx - RAILWAY_STATION_POS.x, fz - RAILWAY_STATION_POS.z) < 62) continue;
 
           const biome = getBiomeAt(fx, fz);
           if (biome === 'rosewood') {
+            // Lush countryside mix of oak/autumn broadleaf trees & tall pines
             if (plotSeed % 3 === 0) {
-              palmTrees.push({ x: fx, z: fz, scale: 0.95 + r2 * 0.35, yaw: r1 * Math.PI * 2 });
+              pineTrees.push({ x: fx, z: fz, scale: 1.0 + r2 * 0.58 });
             } else {
               autumnTrees.push({
                 x: fx,
                 z: fz,
-                scale: 1.05 + r2 * 0.55,
-                color: autumnColors[plotSeed % autumnColors.length],
+                scale: 1.0 + r2 * 0.55,
+                color: villageFoliageColors[plotSeed % villageFoliageColors.length],
               });
             }
           } else if (biome === 'graypoint') {
@@ -1411,26 +1631,38 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
               pineTrees.push({ x: fx, z: fz, scale: 1.05 + r2 * 0.6 });
             }
           } else {
-            // Iconic OutRun Palm Boulevards in both Downtown & Point Camden!
+            // Coastal palms & urban trees in Downtown & Point Camden
             palmTrees.push({ x: fx, z: fz, scale: 1.05 + r2 * 0.48, yaw: r1 * Math.PI * 2 });
           }
         }
       }
 
-      // Lively Retro Street-Front Buildings placed close to the boulevard sidewalk (up to 440 buildings!)
-      if (bldgAcc >= 98 && buildingCount < 440) {
+      // District-Specific Street-Front Buildings (Cozy Village Cottages in Rosewood, Skyscrapers in Downtown!)
+      if (bldgAcc >= 96 && buildingCount < 450) {
         bldgAcc = 0;
         for (const side of [-1, 1]) {
-          if (buildingCount >= 440) break;
+          if (buildingCount >= 450) break;
           plotSeed++;
           const r1 = seededRand(plotSeed * 7);
           const r2 = seededRand(plotSeed * 13 + 3);
 
-          const biomePre = getBiomeAt(p.x + rx * side * (ROAD_HALF_WIDTH + 22), p.z + rz * side * (ROAD_HALF_WIDTH + 22));
-          const bw = biomePre === 'downtown' ? 24 + r1 * 18 : 20 + r1 * 16;
-          const bd = biomePre === 'downtown' ? 26 + r2 * 20 : 22 + r2 * 18;
-          // Bring storefronts right up along the boulevard sidewalk so it feels like a real retro street!
-          const distOff = ROAD_HALF_WIDTH + 7.5 + bw * 0.5 + r1 * 6.5;
+          const biomePre = getBiomeAt(
+            p.x + rx * side * (ROAD_HALF_WIDTH + 22),
+            p.z + rz * side * (ROAD_HALF_WIDTH + 22),
+          );
+          const isVillageCottage = biomePre === 'rosewood' && r2 < 0.78;
+          const bw = isVillageCottage
+            ? 14 + r1 * 9
+            : biomePre === 'downtown'
+              ? 24 + r1 * 18
+              : 20 + r1 * 15;
+          const bd = isVillageCottage
+            ? 16 + r2 * 10
+            : biomePre === 'downtown'
+              ? 26 + r2 * 20
+              : 22 + r2 * 16;
+
+          const distOff = ROAD_HALF_WIDTH + 8.0 + bw * 0.5 + r1 * 6.5;
           const px = p.x + rx * side * distOff;
           const pz = p.z + rz * side * distOff;
 
@@ -1443,9 +1675,11 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           const biome = getBiomeAt(px, pz);
           if (biome === 'camden' && uvX > 0.845) continue; // Keep sandy palm beach open!
 
-          const footprintR = Math.hypot(bw * 0.5, bd * 0.5) + 3.2;
+          const footprintR = Math.hypot(bw * 0.5, bd * 0.5) + 3.4;
 
           if (projectOntoRoadNetwork(px, pz, true).dist < ROAD_HALF_WIDTH + footprintR) continue;
+          if (getDistanceToRailway(px, pz) < footprintR + 15) continue;
+          if (Math.hypot(px - RAILWAY_STATION_POS.x, pz - RAILWAY_STATION_POS.z) < footprintR + 58) continue;
 
           let overlaps = false;
           for (const pb of placedBuildings) {
@@ -1459,104 +1693,150 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           placedBuildings.push({ x: px, z: pz, r: footprintR });
           buildingCount++;
 
-          // Gray Point Canyon -> mix of stylized retro sunset sandstone outcrops & Route-66 retro motels!
+          // Gray Point Canyon -> sandstone rock outcrops & roadside motels
           if (biome === 'graypoint' && r1 < 0.45) {
             const rockR = 13 + r1 * 20;
             const rockH = 18 + r2 * 34;
             const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rockR, 0), mesaMat);
             rock.scale.set(1.25, rockH / rockR, 0.92);
-            rock.position.set(px, rockH * 0.4, pz);
+            rock.position.set(px, rockH * 0.36 - 1.2, pz);
             rock.rotation.y = r1 * Math.PI;
             root.add(rock);
             continue;
           }
 
-          const bh =
-            biome === 'downtown'
-              ? 64 + r1 * 105
-              : biome === 'camden'
-                ? 22 + r1 * 28
-                : biome === 'graypoint'
-                  ? 16 + r1 * 18
-                  : 22 + r1 * 26;
-
-          const matPool = facadeMats[biome];
-          const wallMat = matPool[plotSeed % matPool.length];
           const bGroup = new THREE.Group();
-          const body = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), [
-            wallMat,
-            wallMat,
-            roofMat,
-            roofMat,
-            wallMat,
-            wallMat,
-          ]);
-          body.position.y = bh * 0.5;
-          body.castShadow = true;
-          body.receiveShadow = true;
-          bGroup.add(body);
 
-          // Rooftop mechanical crown + glowing retro neon parapet band!
-          const topH = biome === 'downtown' ? 9 + r2 * 14 : 3.5;
-          const crown = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.58, topH, bd * 0.58), roofMat);
-          crown.position.y = bh + topH * 0.5;
-          bGroup.add(crown);
+          if (biome === 'rosewood' && isVillageCottage) {
+            // --- COZY VILLAGE COTTAGE (Pitched Roof, Chimney, Stone Garden Wall, Warm Porch Lamp) ---
+            const ch = 7.4 + r1 * 4.4;
+            const cWallMat = cottageFacadeMats[plotSeed % cottageFacadeMats.length];
+            const cRoofMat = cottageRoofMats[plotSeed % cottageRoofMats.length];
 
-          const trimMat =
-            biome === 'downtown'
-              ? roofNeonMats[plotSeed % 2]
-              : biome === 'camden'
-                ? roofNeonMats[plotSeed % 2 === 0 ? 1 : 3]
-                : biome === 'rosewood'
-                  ? roofNeonMats[plotSeed % 2 === 0 ? 2 : 1]
-                  : roofNeonMats[plotSeed % 2 === 0 ? 3 : 2];
-          const trimBand = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.55, 0.85, bd + 0.55), trimMat);
-          trimBand.position.y = bh - 1.1;
-          bGroup.add(trimBand);
+            // Deep grounded foundation plinth so cottage never floats
+            const plinth = new THREE.Mesh(new THREE.BoxGeometry(bw + 1.4, 2.2, bd + 1.4), plinthMat);
+            plinth.position.y = -0.85;
+            bGroup.add(plinth);
 
-          // Street-facing retro shopfront awning (local +side*X faces directly toward the boulevard!)
-          const streetFaceX = side * (bw * 0.5 + 1.45);
-          const awning = new THREE.Mesh(
-            new THREE.BoxGeometry(3.1, 0.75, bd * 0.86),
-            awningMats[plotSeed % awningMats.length],
-          );
-          awning.position.set(streetFaceX, 5.2, 0);
-          awning.rotation.z = side * -0.26;
-          bGroup.add(awning);
+            const body = new THREE.Mesh(new THREE.BoxGeometry(bw, ch, bd), cWallMat);
+            body.position.y = ch * 0.5;
+            body.castShadow = true;
+            body.receiveShadow = true;
+            bGroup.add(body);
 
-          // Glowing Retro Neon Storefront Sign (alternating projecting blade sign + wide storefront marquee!)
-          const signMat = retroSignMats[plotSeed % retroSignMats.length];
-          if (plotSeed % 2 === 0) {
-            // Projecting perpendicular neon blade sign over the sidewalk (visible from down the street!)
-            const bladeSign = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 0.38), [
-              signCaseMat,
-              signCaseMat,
-              signCaseMat,
-              signCaseMat,
-              signMat,
-              signMat,
-            ]);
-            bladeSign.position.set(side * (bw * 0.5 + 2.5), 8.6 + (r2 * 3.0), (r1 - 0.5) * bd * 0.35);
-            bGroup.add(bladeSign);
+            // Pitched 4-sided hip/gable roof overhanging walls
+            const roofH = 4.6 + r2 * 2.4;
+            const roofRadius = Math.hypot(bw * 0.58, bd * 0.58);
+            const pitchedRoof = new THREE.Mesh(new THREE.ConeGeometry(roofRadius, roofH, 4), cRoofMat);
+            pitchedRoof.position.y = ch + roofH * 0.5 - 0.15;
+            pitchedRoof.rotation.y = Math.PI / 4;
+            pitchedRoof.scale.set(bw / (roofRadius * 1.32), 1, bd / (roofRadius * 1.32));
+            bGroup.add(pitchedRoof);
+
+            // Brick fireplace chimney
+            const chim = new THREE.Mesh(new THREE.BoxGeometry(1.8, roofH + 2.6, 1.8), chimneyRedMat);
+            chim.position.set(-side * bw * 0.22, ch + roofH * 0.55, bd * 0.22);
+            bGroup.add(chim);
+
+            // Low rustic stone garden wall facing the road + glowing warm porch lamp!
+            const gardenWall = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.45, bd + 4.4), stoneWallMat);
+            gardenWall.position.set(side * (bw * 0.5 + 2.8), 0.65, 0);
+            const porchLight = new THREE.Mesh(new THREE.SphereGeometry(0.42, 6, 6), warmPorchMat);
+            porchLight.position.set(side * (bw * 0.5 + 0.5), 3.4, 0);
+            bGroup.add(gardenWall, porchLight);
           } else {
-            // Wide glowing retro marquee sign mounted above the shopfront awning!
-            const marqueeSign = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.5, Math.min(11.5, bd * 0.74)), [
-              signMat,
-              signMat,
-              signCaseMat,
-              signCaseMat,
-              signCaseMat,
-              signCaseMat,
-            ]);
-            marqueeSign.position.set(side * (bw * 0.5 + 0.35), 7.6, 0);
-            bGroup.add(marqueeSign);
-          }
+            // --- DOWNTOWN SKYSCRAPER / CAMDEN & ROSEWOOD TOWNHOUSE ---
+            const bh =
+              biome === 'downtown'
+                ? 68 + r1 * 112
+                : biome === 'camden'
+                  ? 22 + r1 * 28
+                  : biome === 'graypoint'
+                    ? 16 + r1 * 18
+                    : 18 + r1 * 18;
 
-          if (r1 > 0.65 && (biome === 'rosewood' || biome === 'camden')) {
-            const stackH = 14 + r2 * 16;
-            const stack = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.6, stackH, 7), chimneyRedMat);
-            stack.position.set(-side * bw * 0.24, bh + stackH * 0.5, -bd * 0.24);
-            bGroup.add(stack);
+            const matPool = facadeMats[biome];
+            const wallMat = matPool[plotSeed % matPool.length];
+
+            // Deep grounded foundation plinth (zero floating from any angle)
+            const plinth = new THREE.Mesh(new THREE.BoxGeometry(bw + 1.8, 2.4, bd + 1.8), plinthMat);
+            plinth.position.y = -0.95;
+            bGroup.add(plinth);
+
+            const body = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), [
+              wallMat,
+              wallMat,
+              roofMat,
+              roofMat,
+              wallMat,
+              wallMat,
+            ]);
+            body.position.y = bh * 0.5;
+            body.castShadow = true;
+            body.receiveShadow = true;
+            bGroup.add(body);
+
+            // Stepped upper architectural tower crown & spire on Downtown skyscrapers!
+            const topH = biome === 'downtown' ? 12 + r2 * 22 : 3.5;
+            const crown = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.58, topH, bd * 0.58), wallMat);
+            crown.position.y = bh + topH * 0.5;
+            bGroup.add(crown);
+
+            if (biome === 'downtown' && bh > 115) {
+              const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.7, 24, 6), metalRailMat);
+              antenna.position.y = bh + topH + 12;
+              const tip = new THREE.Mesh(new THREE.SphereGeometry(0.8, 6, 6), roofNeonMats[plotSeed % 2]);
+              tip.position.y = bh + topH + 24;
+              bGroup.add(antenna, tip);
+            }
+
+            const trimMat =
+              biome === 'downtown'
+                ? roofNeonMats[plotSeed % 2]
+                : biome === 'camden'
+                  ? roofNeonMats[plotSeed % 2 === 0 ? 1 : 3]
+                  : biome === 'rosewood'
+                    ? roofNeonMats[plotSeed % 2 === 0 ? 2 : 1]
+                    : roofNeonMats[plotSeed % 2 === 0 ? 3 : 2];
+            const trimBand = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.55, 0.9, bd + 0.55), trimMat);
+            trimBand.position.y = bh - 1.1;
+            bGroup.add(trimBand);
+
+            // Street-facing shopfront awning
+            const streetFaceX = side * (bw * 0.5 + 1.45);
+            const awning = new THREE.Mesh(
+              new THREE.BoxGeometry(3.1, 0.75, bd * 0.86),
+              awningMats[plotSeed % awningMats.length],
+            );
+            awning.position.set(streetFaceX, 5.2, 0);
+            awning.rotation.z = side * -0.26;
+            bGroup.add(awning);
+
+            // Glowing Neon Storefront Sign
+            const signMat = retroSignMats[plotSeed % retroSignMats.length];
+            if (plotSeed % 2 === 0) {
+              const bladeSign = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 0.38), [
+                signCaseMat,
+                signCaseMat,
+                signCaseMat,
+                signCaseMat,
+                signMat,
+                signMat,
+              ]);
+              bladeSign.position.set(side * (bw * 0.5 + 2.5), 8.6 + r2 * 3.0, (r1 - 0.5) * bd * 0.35);
+              bGroup.add(bladeSign);
+            } else {
+              const marqueeSign = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.5, Math.min(11.5, bd * 0.74)), [
+                signMat,
+                signMat,
+                signCaseMat,
+                signCaseMat,
+                signCaseMat,
+                signCaseMat,
+              ]);
+              marqueeSign.position.set(side * (bw * 0.5 + 0.35), 7.6, 0);
+              bGroup.add(marqueeSign);
+            }
           }
 
           bGroup.position.set(px, 0, pz);
@@ -1574,27 +1854,130 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // Instanced Retro Twilight Autumn Trees (Rosewood)
+  // 6B. COUNTRYSIDE FARMS, RED BARNS, SILOS, WHEAT FIELDS & DENSE ROSEWOOD WOODLANDS!
+  {
+    const barnRedMat = new THREE.MeshStandardMaterial({ color: 0x9b2226, roughness: 0.8 });
+    const barnTrimMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.7 });
+    const siloMetalMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.38, metalness: 0.78 });
+    const cropFieldMat = new THREE.MeshStandardMaterial({ color: 0x9a7b32, roughness: 0.94 });
+    const pastureFieldMat = new THREE.MeshStandardMaterial({ color: 0x3b6b3a, roughness: 0.94 });
+    const hayMat = new THREE.MeshStandardMaterial({ color: 0xd4a348, roughness: 0.92 });
+    const woodFenceMat = new THREE.MeshStandardMaterial({ color: 0x6b4f35, roughness: 0.88 });
+
+    const farmCandidates: Array<[number, number, number]> = [
+      [0.14, 0.22, 0.3],
+      [0.24, 0.16, -0.4],
+      [0.37, 0.19, 0.6],
+      [0.44, 0.32, 0.1],
+      [0.18, 0.44, -0.25],
+      [0.38, 0.48, 0.5],
+      [0.11, 0.35, 0.8],
+      [0.46, 0.14, -0.6],
+      [0.31, 0.28, 0.2],
+      [0.21, 0.33, -0.5],
+    ];
+
+    for (let fi = 0; fi < farmCandidates.length; fi++) {
+      const [fu, fv, fRot] = farmCandidates[fi];
+      const fPt = uvToWorld(fu, fv);
+      if (projectOntoRoadNetwork(fPt.x, fPt.z, true).dist < ROAD_HALF_WIDTH + 48) continue;
+      if (getDistanceToRailway(fPt.x, fPt.z) < 42) continue;
+      if (Math.hypot(fPt.x - RAILWAY_STATION_POS.x, fPt.z - RAILWAY_STATION_POS.z) < 110) continue;
+
+      const farmG = new THREE.Group();
+      farmG.position.set(fPt.x, 0, fPt.z);
+      farmG.rotation.y = fRot;
+
+      // Golden wheat / green pasture field patch
+      const field = new THREE.Mesh(
+        new THREE.PlaneGeometry(78, 56),
+        fi % 2 === 0 ? cropFieldMat : pastureFieldMat,
+      );
+      field.rotation.x = -Math.PI / 2;
+      field.position.set(22, -0.14, 0);
+      farmG.add(field);
+
+      // Grounded Red Countryside Barn with white trim & pitched roof
+      const barnPlinth = new THREE.Mesh(new THREE.BoxGeometry(19, 1.8, 26), plinthMat);
+      barnPlinth.position.set(-16, -0.7, 0);
+      const barnBody = new THREE.Mesh(new THREE.BoxGeometry(18, 10.5, 24), barnRedMat);
+      barnBody.position.set(-16, 5.25, 0);
+      const barnRoof = new THREE.Mesh(new THREE.ConeGeometry(16, 6.2, 4), cottageRoofMats[1]);
+      barnRoof.position.set(-16, 13.4, 0);
+      barnRoof.rotation.y = Math.PI / 4;
+      barnRoof.scale.set(0.86, 1, 1.12);
+      const barnDoor = new THREE.Mesh(new THREE.BoxGeometry(0.4, 6.2, 7.2), barnTrimMat);
+      barnDoor.position.set(-6.9, 3.1, 0);
+      farmG.add(barnPlinth, barnBody, barnRoof, barnDoor);
+
+      // Tall Cylindrical Steel Grain Silo beside the barn
+      const silo = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.4, 20, 14), siloMetalMat);
+      silo.position.set(-22, 10, -16);
+      const siloDome = new THREE.Mesh(
+        new THREE.SphereGeometry(4.4, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        siloMetalMat,
+      );
+      siloDome.position.set(-22, 20, -16);
+      farmG.add(silo, siloDome);
+
+      // Round Golden Hay Bales & Wooden Ranch Fence Rails
+      for (let hb = 0; hb < 4; hb++) {
+        const bale = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.55, 2.2, 10), hayMat);
+        bale.rotation.z = Math.PI / 2;
+        bale.position.set(4 + hb * 7.5, 1.5, -14 + (hb % 2) * 8);
+        farmG.add(bale);
+      }
+      for (const zf of [-27, 27]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(76, 1.35, 0.35), woodFenceMat);
+        rail.position.set(22, 0.85, zf);
+        farmG.add(rail);
+      }
+      root.add(farmG);
+    }
+
+    // Dense Organic Rosewood Valley & Countryside Woodland Clusters (adds ~260 extra varied trees!)
+    for (let wi = 0; wi < 320; wi++) {
+      const wu = 0.04 + seededRand(wi * 29 + 1) * 0.5;
+      const wv = 0.04 + seededRand(wi * 43 + 7) * 0.5;
+      const wp = uvToWorld(wu, wv);
+      if (projectOntoRoadNetwork(wp.x, wp.z, true).dist < ROAD_HALF_WIDTH + 18) continue;
+      if (getDistanceToRailway(wp.x, wp.z) < 16) continue;
+      if (Math.hypot(wp.x - RAILWAY_STATION_POS.x, wp.z - RAILWAY_STATION_POS.z) < 75) continue;
+      const scale = 0.95 + seededRand(wi * 17) * 0.95;
+      if (wi % 3 === 0) {
+        pineTrees.push({ x: wp.x, z: wp.z, scale });
+      } else {
+        autumnTrees.push({
+          x: wp.x,
+          z: wp.z,
+          scale,
+          color: villageFoliageColors[wi % villageFoliageColors.length],
+        });
+      }
+    }
+  }
+
+  // Instanced Broadleaf Village & Woodland Trees (Rosewood)
   if (autumnTrees.length > 0) {
     const trunkInst = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.42, 0.72, 6.2, 6),
-      new THREE.MeshStandardMaterial({ color: 0x2d1e33, roughness: 0.92 }),
+      new THREE.MeshStandardMaterial({ color: 0x3c2a21, roughness: 0.92 }),
       autumnTrees.length,
     );
     const canopyInst = new THREE.InstancedMesh(
       new THREE.DodecahedronGeometry(4.4, 1),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 }),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 }),
       autumnTrees.length,
     );
     for (let i = 0; i < autumnTrees.length; i++) {
       const tp = autumnTrees[i];
-      dummy.position.set(tp.x, 3.1 * tp.scale, tp.z);
+      dummy.position.set(tp.x, 3.0 * tp.scale, tp.z);
       dummy.scale.setScalar(tp.scale);
       dummy.rotation.set(0, seededRand(i * 19) * Math.PI * 2, 0);
       dummy.updateMatrix();
       trunkInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(tp.x, 7.6 * tp.scale, tp.z);
+      dummy.position.set(tp.x, 7.5 * tp.scale, tp.z);
       dummy.scale.set(tp.scale * 1.15, tp.scale * 0.95, tp.scale * 1.15);
       dummy.updateMatrix();
       canopyInst.setMatrixAt(i, dummy.matrix);
@@ -1604,19 +1987,21 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     trunkInst.instanceMatrix.needsUpdate = true;
     canopyInst.instanceMatrix.needsUpdate = true;
     if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
+    trunkInst.computeBoundingSphere();
+    canopyInst.computeBoundingSphere();
     root.add(trunkInst, canopyInst);
   }
 
-  // Instanced Twilight Canyon Pines (Gray Point)
+  // Instanced Evergreen Pines (Rosewood Woods & Gray Point Canyon)
   if (pineTrees.length > 0) {
     const trunkInst = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.38, 0.65, 5.5, 6),
-      new THREE.MeshStandardMaterial({ color: 0x331f2e, roughness: 0.92 }),
+      new THREE.MeshStandardMaterial({ color: 0x3b271e, roughness: 0.92 }),
       pineTrees.length,
     );
     const coneInst = new THREE.InstancedMesh(
       new THREE.ConeGeometry(3.8, 12.5, 7),
-      new THREE.MeshStandardMaterial({ color: 0x1c4a4f, roughness: 0.84 }),
+      new THREE.MeshStandardMaterial({ color: 0x1e4d3a, roughness: 0.84 }),
       pineTrees.length,
     );
     for (let i = 0; i < pineTrees.length; i++) {
@@ -1633,20 +2018,22 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
     trunkInst.instanceMatrix.needsUpdate = true;
     coneInst.instanceMatrix.needsUpdate = true;
+    trunkInst.computeBoundingSphere();
+    coneInst.computeBoundingSphere();
     root.add(trunkInst, coneInst);
   }
 
-  // Instanced Iconic OutRun Retro Boulevard Palm Trees (multi-frond layered silhouettes!)
+  // Instanced Coastal & Downtown Boulevard Palm Trees
   if (palmTrees.length > 0) {
     const trunkInst = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.24, 0.56, 13.4, 6),
-      new THREE.MeshStandardMaterial({ color: 0x3b2438, roughness: 0.86 }),
+      new THREE.MeshStandardMaterial({ color: 0x4a3438, roughness: 0.86 }),
       palmTrees.length,
     );
     const crownMat = new THREE.MeshStandardMaterial({
-      color: 0x155e63,
+      color: 0x1a6b5c,
       emissive: 0x0b2e3b,
-      emissiveIntensity: 0.35,
+      emissiveIntensity: 0.25,
       roughness: 0.72,
     });
     const frondGeo = new THREE.BoxGeometry(0.95, 0.22, 6.2);
@@ -1680,10 +2067,12 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
     trunkInst.instanceMatrix.needsUpdate = true;
     frondInst.instanceMatrix.needsUpdate = true;
+    trunkInst.computeBoundingSphere();
+    frondInst.computeBoundingSphere();
     root.add(trunkInst, frondInst);
   }
 
-  // Instanced Retro Boulevard Street Lamps with Cantilever Arm & Vibrant Glowing Globes!
+  // Instanced Boulevard & Bridge Street Lamps seated cleanly at road/bridge elevation!
   if (streetLampPositions.length > 0) {
     const lampCount = streetLampPositions.length;
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x252842, roughness: 0.42, metalness: 0.78 });
@@ -1700,21 +2089,20 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     );
     for (let i = 0; i < lampCount; i++) {
       const lp = streetLampPositions[i];
-      dummy.position.set(lp.x, 5.3, lp.z);
+      dummy.position.set(lp.x, lp.y + 5.3, lp.z);
       dummy.scale.set(1, 1, 1);
       dummy.rotation.set(0, lp.yaw, 0);
       dummy.updateMatrix();
       poleInst.setMatrixAt(i, dummy.matrix);
 
-      // Cantilever arm reaching back over the street curb
       const armDirX = Math.cos(lp.yaw) * lp.side;
       const armDirZ = -Math.sin(lp.yaw) * lp.side;
-      dummy.position.set(lp.x + armDirX * 1.45, 10.45, lp.z + armDirZ * 1.45);
+      dummy.position.set(lp.x + armDirX * 1.45, lp.y + 10.45, lp.z + armDirZ * 1.45);
       dummy.rotation.set(0, lp.yaw, 0);
       dummy.updateMatrix();
       armInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(lp.x + armDirX * 2.85, 10.15, lp.z + armDirZ * 2.85);
+      dummy.position.set(lp.x + armDirX * 2.85, lp.y + 10.15, lp.z + armDirZ * 2.85);
       dummy.updateMatrix();
       bulbInst.setMatrixAt(i, dummy.matrix);
       tempColor.setHex(
@@ -1736,6 +2124,9 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     armInst.instanceMatrix.needsUpdate = true;
     bulbInst.instanceMatrix.needsUpdate = true;
     if (bulbInst.instanceColor) bulbInst.instanceColor.needsUpdate = true;
+    poleInst.computeBoundingSphere();
+    armInst.computeBoundingSphere();
+    bulbInst.computeBoundingSphere();
     root.add(poleInst, armInst, bulbInst);
   }
 
@@ -2064,7 +2455,8 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         mesh.add(plank, legL, legR);
       }
 
-      mesh.position.set(cx, 0, cz);
+      const cy = getElevatedBridgeHeight(cx, cz);
+      mesh.position.set(cx, cy, cz);
       mesh.rotation.y = rotY;
       root.add(mesh);
 
@@ -2075,7 +2467,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         homeZ: cz,
         homeRotY: rotY,
         x: cx,
-        y: 0,
+        y: cy,
         z: cz,
         vx: 0,
         vy: 0,
@@ -2090,6 +2482,10 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
+  // 12. ROCKPORT CENTRAL RAILWAY STATION, CONTINUOUS RAILROAD LOOP, BRIDGES, CROSSINGS & LIVE TRAINS!
+  const railway = buildRailwaySystem(maxAniso);
+  root.add(railway.group);
+
   return {
     root,
     pursuitBreakers,
@@ -2100,6 +2496,8 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     tunnelEdgeIds,
     lighthouseBeam,
     bridgeBarricade,
+    railway,
+    waterTexture,
     isBridgeOpen: () => bridgeOpen,
     setBridgeOpen: (open: boolean) => {
       bridgeOpen = open;

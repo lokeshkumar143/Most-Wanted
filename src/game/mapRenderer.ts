@@ -5,6 +5,7 @@ import {
   uvToWorld,
   worldToUv,
 } from './rockportGraph';
+import { RAILWAY_STATION_POS, RAILWAY_TRACK_POINTS } from './railwaySystem';
 
 let cachedMapUrl: string | null = null;
 
@@ -268,6 +269,42 @@ export function getCustomRockportMapUrl(): string {
   drawRoadPass((e) => e.isEscapeBridge, 'rgba(255, 0, 127, 0.78)', 15, [18, 12]);
   drawRoadPass((e) => e.isEscapeBridge, '#f8fafc', 2.4);
 
+  // Pass H: Continuous Rockport Railway Loop (exact 1-to-1 tracks, bridges & level crossings)
+  if (RAILWAY_TRACK_POINTS.length >= 2) {
+    const drawRailPass = (color: string, width: number, dash?: number[]) => {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'round';
+      if (dash) ctx.setLineDash(dash);
+      ctx.beginPath();
+      RAILWAY_TRACK_POINTS.forEach((pt, idx) => {
+        const [rx, ry] = toPx(pt.x, pt.z);
+        if (idx === 0) ctx.moveTo(rx, ry);
+        else ctx.lineTo(rx, ry);
+      });
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+    };
+    drawRailPass('rgba(8, 11, 17, 0.92)', 11);
+    drawRailPass('rgba(251, 191, 36, 0.72)', 3.6);
+    drawRailPass('rgba(248, 250, 252, 0.85)', 7.5, [2.5, 9.5]);
+
+    // Highlight Rockport Central Station terminal footprint along the tracks
+    const [sx, sy] = toPx(RAILWAY_STATION_POS.x, RAILWAY_STATION_POS.z);
+    ctx.save();
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 3;
+    ctx.fillRect(sx - 13, sy - 13, 26, 26);
+    ctx.strokeRect(sx - 13, sy - 13, 26, 26);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(sx - 5, sy - 5, 10, 10);
+    ctx.restore();
+  }
+
   // 6. Clean Flush Vector Intersections & Signalized Junction Markers
   for (const node of ROCKPORT_NODES) {
     if (node.isEscapeBridge) continue;
@@ -364,7 +401,7 @@ export function getCustomRockportMapUrl(): string {
 
   // 8. Minimalist Quiet District Titles (clean dark-mode cartography)
   const districtLabels = [
-    { text: 'ROSEWOOD', sub: 'HILLS & STADIUM', u: 0.22, v: 0.495 },
+    { text: 'ROSEWOOD', sub: 'VILLAGE, VALLEY & RAIL HUB', u: 0.22, v: 0.495 },
     { text: 'DOWNTOWN', sub: 'FINANCIAL CORE & ARENA', u: 0.19, v: 0.625 },
     { text: 'GRAY POINT', sub: 'CANYON & LIGHTHOUSE', u: 0.72, v: 0.34 },
     { text: 'POINT CAMDEN', sub: 'BEACH & CARGO PORT', u: 0.81, v: 0.895 },

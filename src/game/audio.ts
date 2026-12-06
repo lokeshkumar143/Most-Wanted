@@ -16,6 +16,7 @@ export class SoundEngine {
   private screechGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
+  private tunnelWetGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
   private started = false;
@@ -102,6 +103,25 @@ export class SoundEngine {
       this.engineSubOsc = subOsc;
       this.engineFilter = engFilter;
       this.engineGain = engGain;
+
+      // Subtle tunnel acoustic slapback echo (smoothly faded in while inside 3D tunnels)
+      const tunnelDelay = ctx.createDelay(0.5);
+      tunnelDelay.delayTime.value = 0.088;
+      const tunnelFb = ctx.createGain();
+      tunnelFb.gain.value = 0.34;
+      const tunnelTone = ctx.createBiquadFilter();
+      tunnelTone.type = 'bandpass';
+      tunnelTone.frequency.value = 620;
+      tunnelTone.Q.value = 0.9;
+      const tunnelWet = ctx.createGain();
+      tunnelWet.gain.value = 0;
+      engGain.connect(tunnelDelay);
+      tunnelDelay.connect(tunnelTone);
+      tunnelTone.connect(tunnelFb);
+      tunnelFb.connect(tunnelDelay);
+      tunnelTone.connect(tunnelWet);
+      tunnelWet.connect(master);
+      this.tunnelWetGain = tunnelWet;
 
       // Straight-cut gear / supercharger whine (iconic M3 GTR signature!)
       const whineOsc = ctx.createOscillator();
@@ -199,6 +219,7 @@ export class SoundEngine {
       this.windGain?.gain.setTargetAtTime(0, now, 0.08);
       this.sirenGain?.gain.setTargetAtTime(0, now, 0.08);
       this.screechGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.tunnelWetGain?.gain.setTargetAtTime(0, now, 0.08);
       return;
     }
 
@@ -222,6 +243,7 @@ export class SoundEngine {
     const targetVol =
       (params.throttle ? 0.13 + rpmNorm * 0.16 : 0.065 + rpmNorm * 0.055) * shiftDip;
     this.engineGain.gain.setTargetAtTime(targetVol, now, 0.035);
+    this.tunnelWetGain?.gain.setTargetAtTime(params.inTunnel ? 0.42 : 0.0, now, 0.12);
 
     if (this.whineOsc && this.whineGain) {
       const whineFreq = (240 + rpmNorm * (params.isGtr ? 940 : 640)) * pitchScale;

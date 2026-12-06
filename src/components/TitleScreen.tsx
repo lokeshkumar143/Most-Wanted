@@ -55,8 +55,8 @@ export function TitleScreen({
         }}
       />
 
-      {/* Minimal Top Edge Bar */}
-      <div className="relative z-10 flex items-center justify-between px-8 md:px-12 pt-6">
+      {/* Minimal Top Edge Bar — left-padded to stay cleanly clear of top-left Preview pill */}
+      <div className="relative z-10 flex items-center justify-between pl-28 md:pl-32 pr-8 md:pr-12 pt-6">
         <div className="flex items-center gap-3 text-xs font-mono-num text-[#cbd5e1]">
           <span className="text-[#ff2e4c] font-bold">ROCKPORT COUNTY</span>
           <span className="text-white/25">·</span>
@@ -167,7 +167,7 @@ export function TitleScreen({
         {/* Quiet Single-Line Control Reference */}
         <div className="pt-3.5 flex items-center justify-between text-xs font-mono-num text-[#94a3b8]">
           <div>
-            WASD Drive · Space Drift · Shift Nitrous · X Focus · Tab Map · E Interact · P Pursuit · C Camera · Esc Pause
+            WASD Drive · Space Drift · Shift Nitrous · X Focus · Drag / Q·E 360° Cam · C View · Tab Map · E Interact · P Pursuit
           </div>
           <div className="hidden md:block text-[#64748b]">Press Enter or Space</div>
         </div>

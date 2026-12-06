@@ -208,7 +208,141 @@ export function getRetroGroundTexture(
   biome: 'rosewood' | 'downtown' | 'graypoint' | 'camden',
   maxAniso = 8,
 ): THREE.CanvasTexture {
-  const key = `retro_ground_${biome}_v1`;
+  const key = `natural_terrain_ground_${biome}_v2`;
+  if (textureCache.has(key)) return textureCache.get(key)!;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  const palettes = {
+    // Rosewood: Lush twilight countryside meadow grass, rolling turf & farmland soil
+    rosewood: {
+      base: '#1e3322',
+      patches: ['#254029', '#192b1d', '#2c4a2e', '#324424', '#233622'],
+      speckA: 'rgba(116, 178, 92, 0.16)',
+      speckB: 'rgba(18, 30, 18, 0.24)',
+    },
+    // Downtown: Realistic dark urban concrete plazas & courtyard flagstones (no flat wireframe grid)
+    downtown: {
+      base: '#1c222e',
+      patches: ['#232a38', '#181e29', '#262e3d', '#1f2633', '#2a3242'],
+      speckA: 'rgba(148, 163, 184, 0.12)',
+      speckB: 'rgba(10, 14, 24, 0.28)',
+    },
+    // Gray Point: Warm stratified sandstone earth, ochre canyon soil & desert scrub
+    graypoint: {
+      base: '#4a2b25',
+      patches: ['#5c352c', '#3d221f', '#6b3e2e', '#462b26', '#543528'],
+      speckA: 'rgba(217, 138, 92, 0.16)',
+      speckB: 'rgba(34, 15, 14, 0.25)',
+    },
+    // Point Camden: Weathered coastal concrete, harbor tarmac & warm dune sand patches
+    camden: {
+      base: '#242e3b',
+      patches: ['#2c3847', '#1f2834', '#313d4d', '#293543', '#23303d'],
+      speckA: 'rgba(164, 198, 214, 0.12)',
+      speckB: 'rgba(12, 18, 28, 0.25)',
+    },
+  };
+  const pal = palettes[biome];
+
+  ctx.fillStyle = pal.base;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Seeded organic terrain blotches & meadow/earth variation (seamless tileable wrapping)
+  let s = biome === 'rosewood' ? 11 : biome === 'downtown' ? 29 : biome === 'graypoint' ? 47 : 73;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  if (biome === 'downtown') {
+    // Urban architectural courtyard paver slabs & subtle concrete expansion joints
+    const block = 64;
+    for (let y = 0; y < 512; y += block) {
+      for (let x = 0; x < 512; x += block) {
+        ctx.fillStyle = pal.patches[Math.floor(rand() * pal.patches.length)];
+        ctx.fillRect(x + 1, y + 1, block - 2, block - 2);
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 1, y + 1, block - 2, block - 2);
+      }
+    }
+  } else {
+    // Organic rolling terrain patches (meadows, fields, canyon strata, coastal turf)
+    for (let i = 0; i < 120; i++) {
+      const cx = rand() * 512;
+      const cy = rand() * 512;
+      const rx = 28 + rand() * 76;
+      const ry = 22 + rand() * 64;
+      const rot = rand() * Math.PI;
+      ctx.fillStyle = pal.patches[Math.floor(rand() * pal.patches.length)];
+      ctx.globalAlpha = 0.42;
+      for (const ox of [-512, 0, 512]) {
+        for (const oy of [-512, 0, 512]) {
+          if (cx + ox + rx < 0 || cx + ox - rx > 512 || cy + oy + ry < 0 || cy + oy - ry > 512) continue;
+          ctx.beginPath();
+          ctx.ellipse(cx + ox, cy + oy, rx, ry, rot, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Fine natural grain (grass blades, pebbles, concrete aggregate)
+  for (let i = 0; i < 6200; i++) {
+    const x = rand() * 512;
+    const y = rand() * 512;
+    ctx.fillStyle = i % 2 === 0 ? pal.speckA : pal.speckB;
+    ctx.fillRect(x, y, biome === 'rosewood' ? 2 : 3, biome === 'rosewood' ? 5 : 2);
+  }
+
+  const tex = finalizeTexture(canvas, 32, 32, maxAniso);
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function getWaterShimmerTexture(maxAniso = 8): THREE.CanvasTexture {
+  const key = 'rockport_water_shimmer_v1';
+  if (textureCache.has(key)) return textureCache.get(key)!;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0, '#0a2244');
+  grad.addColorStop(0.5, '#0f3057');
+  grad.addColorStop(1, '#091d3b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Soft sunset & twilight sky shimmer ripples across the water surface
+  for (let i = 0; i < 420; i++) {
+    const x = (Math.sin(i * 91.7) * 0.5 + 0.5) * 512;
+    const y = (Math.cos(i * 47.3) * 0.5 + 0.5) * 512;
+    const w = 18 + (i % 7) * 9;
+    const h = 2 + (i % 3);
+    ctx.fillStyle =
+      i % 5 === 0
+        ? 'rgba(255, 176, 118, 0.22)'
+        : i % 3 === 0
+          ? 'rgba(103, 232, 249, 0.24)'
+          : 'rgba(186, 230, 253, 0.14)';
+    ctx.fillRect(x, y, w, h);
+  }
+
+  const tex = finalizeTexture(canvas, 18, 18, maxAniso);
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function getCottageFacadeTexture(variant: number, maxAniso = 8): THREE.CanvasTexture {
+  const key = `village_cottage_facade_v1_${variant}`;
   if (textureCache.has(key)) return textureCache.get(key)!;
 
   const canvas = document.createElement('canvas');
@@ -216,41 +350,117 @@ export function getRetroGroundTexture(
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  const palettes = {
-    rosewood: { base: '#211834', alt: '#281d3e', line: 'rgba(255, 148, 92, 0.22)', glow: 'rgba(244, 114, 182, 0.12)' },
-    downtown: { base: '#12152b', alt: '#181c38', line: 'rgba(56, 189, 248, 0.24)', glow: 'rgba(232, 121, 249, 0.14)' },
-    graypoint: { base: '#38192e', alt: '#451f36', line: 'rgba(255, 126, 71, 0.26)', glow: 'rgba(255, 196, 87, 0.12)' },
-    camden: { base: '#19253d', alt: '#21314d', line: 'rgba(45, 212, 191, 0.24)', glow: 'rgba(255, 92, 147, 0.14)' },
-  };
-  const pal = palettes[biome];
+  const wallColors = ['#d8cbb8', '#c8b8a2', '#d2c2aa', '#c2b29b'];
+  const trimColors = ['#4a3525', '#3b2c22', '#2f3d36', '#523428'];
+  const wall = wallColors[variant % wallColors.length];
+  const trim = trimColors[variant % trimColors.length];
 
-  ctx.fillStyle = pal.base;
+  // Warm plaster / stucco upper wall
+  ctx.fillStyle = wall;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle checkerboard / city-lot paving
-  ctx.fillStyle = pal.alt;
-  ctx.fillRect(0, 0, 128, 128);
-  ctx.fillRect(128, 128, 128, 128);
-
-  // Iconic subtle synthwave retro grid lines
-  ctx.strokeStyle = pal.line;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(2, 2, 252, 252);
-
-  ctx.strokeStyle = pal.glow;
-  ctx.lineWidth = 1.5;
-  for (let i = 64; i < 256; i += 64) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, 256);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(256, i);
-    ctx.stroke();
+  // Natural stone foundation band along the bottom
+  ctx.fillStyle = '#5c5854';
+  ctx.fillRect(0, 184, 256, 72);
+  ctx.strokeStyle = '#3b3835';
+  ctx.lineWidth = 2;
+  for (let y = 188; y < 256; y += 16) {
+    for (let x = ((y / 16) % 2) * 14; x < 256; x += 28) {
+      ctx.fillStyle = (x + y) % 3 === 0 ? '#6b655f' : '#534f4a';
+      ctx.fillRect(x + 1, y + 1, 25, 13);
+      ctx.strokeRect(x + 1, y + 1, 25, 13);
+    }
   }
 
-  const tex = finalizeTexture(canvas, 34, 34, maxAniso);
+  // Timber framing beams
+  ctx.fillStyle = trim;
+  ctx.fillRect(0, 0, 256, 10);
+  ctx.fillRect(0, 178, 256, 8);
+  ctx.fillRect(0, 0, 10, 184);
+  ctx.fillRect(246, 0, 10, 184);
+  ctx.fillRect(123, 0, 10, 184);
+
+  // Warm cozy illuminated cottage windows with wooden shutters & muntins
+  const drawWindow = (wx: number, wy: number, ww: number, wh: number) => {
+    // Shutters
+    ctx.fillStyle = trim;
+    ctx.fillRect(wx - 12, wy - 2, 10, wh + 4);
+    ctx.fillRect(wx + ww + 2, wy - 2, 10, wh + 4);
+    // Warm amber interior glow
+    const g = ctx.createLinearGradient(wx, wy, wx, wy + wh);
+    g.addColorStop(0, '#fff3b0');
+    g.addColorStop(0.65, '#f59e0b');
+    g.addColorStop(1, '#d97706');
+    ctx.fillStyle = g;
+    ctx.fillRect(wx, wy, ww, wh);
+    // Window frame & mullions
+    ctx.strokeStyle = '#36261b';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(wx, wy, ww, wh);
+    ctx.beginPath();
+    ctx.moveTo(wx + ww * 0.5, wy);
+    ctx.lineTo(wx + ww * 0.5, wy + wh);
+    ctx.moveTo(wx, wy + wh * 0.5);
+    ctx.lineTo(wx + ww, wy + wh * 0.5);
+    ctx.stroke();
+  };
+
+  drawWindow(36, 36, 56, 52);
+  drawWindow(164, 36, 56, 52);
+  drawWindow(36, 112, 56, 50);
+
+  // Timber cottage front door on bottom-right half
+  ctx.fillStyle = '#472c1b';
+  ctx.fillRect(168, 124, 48, 128);
+  ctx.strokeStyle = '#29170d';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(168, 124, 48, 128);
+  ctx.fillStyle = '#fde68a';
+  ctx.fillRect(180, 138, 24, 24);
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.arc(206, 192, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  const tex = finalizeTexture(canvas, 1, 1, maxAniso);
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function getStationSignTexture(
+  title: string,
+  subtitle: string,
+  maxAniso = 8,
+): THREE.CanvasTexture {
+  const key = `station_sign_${title}_${subtitle}`;
+  if (textureCache.has(key)) return textureCache.get(key)!;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(6, 6, 500, 116);
+
+  ctx.fillStyle = '#fbbf24';
+  ctx.fillRect(14, 14, 484, 8);
+  ctx.fillRect(14, 106, 484, 8);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '900 36px "Chakra Petch", sans-serif';
+  ctx.fillText(title, 256, 52);
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = '700 20px "JetBrains Mono", monospace';
+  ctx.fillText(subtitle, 256, 86);
+
+  const tex = finalizeTexture(canvas, 1, 1, maxAniso);
   textureCache.set(key, tex);
   return tex;
 }
