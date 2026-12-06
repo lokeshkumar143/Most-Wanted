@@ -2937,10 +2937,13 @@ export class MostWantedEngine {
         }
       }
 
-      // Update glowing 3D traffic light lamp materials
-      sig.redMat.color.setHex(sig.state === 'red' ? 0xef4444 : 0x2e0f0f);
-      sig.yellowMat.color.setHex(sig.state === 'yellow' ? 0xfacc15 : 0x332b0a);
-      sig.greenMat.color.setHex(sig.state === 'green' ? 0x22c55e : 0x0c2916);
+      // Update vivid glowing 3D traffic light LED lenses & luminous glow halos
+      sig.redMat.color.setHex(sig.state === 'red' ? 0xff2438 : 0x380c12);
+      sig.yellowMat.color.setHex(sig.state === 'yellow' ? 0xffd000 : 0x3b2f08);
+      sig.greenMat.color.setHex(sig.state === 'green' ? 0x16f56b : 0x0a2e18);
+      if (sig.redGlowMat) sig.redGlowMat.opacity = sig.state === 'red' ? 0.94 : 0.0;
+      if (sig.yellowGlowMat) sig.yellowGlowMat.opacity = sig.state === 'yellow' ? 0.9 : 0.0;
+      if (sig.greenGlowMat) sig.greenGlowMat.opacity = sig.state === 'green' ? 0.9 : 0.0;
 
       const dx = sig.x - this.px;
       const dz = sig.z - this.pz;
@@ -4832,6 +4835,13 @@ export class MostWantedEngine {
       speedbreaker: this.pSpeedbreaker,
       speedbreakerActive: this.keys.speedbreaker && this.pSpeedbreaker > 0.04 && Math.abs(this.pSpeed) > 6,
       drifting: this.keys.handbrake && Math.abs(this.pSpeed) > 12,
+      driftScore: 0,
+      driftMultiplier: 1,
+      airTimeSec: 0,
+      stuntCallout: null,
+      stuntCalloutPoints: 0,
+      totalStuntScore: 0,
+      onShoulder: !this.customTrack && roadProjNow.dist > roadProjNow.edgeHalfWidth + 0.3,
       district: getDistrictAt(this.px, this.pz),
       districtName: this.customTrack ? 'Custom Track' : getBiomeDisplayName(liveBiome),
       areaName: this.customTrack ? this.customTrack.sourceSummary : nearestNode.areaName,

@@ -325,49 +325,21 @@ export function getCustomRockportMapUrl(): string {
     }
   }
 
-  // 7. Crisp Subtle Street, Highway, Bridge & Tunnel Labels (never competing with route lines)
-  const labeledEdgeIds = new Set([
-    'e_rw_2',
-    'e_rw_3',
-    'e_rw_4',
-    'e_rw_7',
-    'e_rw_10',
-    'e_rw_17',
-    'e_ext_rw_3',
-    'e_ext_rw_5',
-    'e_old_bridge',
-    'e_gp_1',
-    'e_gp_3',
-    'e_gp_4',
-    'e_ext_gp_1',
-    'e_ext_gp_3',
-    'e_ext_gp_5',
-    'e_pc_2',
-    'e_pc_3',
-    'e_pc_5',
-    'e_pc_6',
-    'e_pc_10',
-    'e_ext_pc_tunnel',
-    'e_ext_pc_6',
-    'e_dt_1',
-    'e_dt_3',
-    'e_dt_4',
-    'e_dt_7',
-    'e_dt_8',
-    'e_dt_12',
-    'e_ext_dt_1',
-    'e_ext_dt_3',
-    'e_ext_dt_8',
-    'e_ext_dt_9',
-    'e_ext_dt_10',
-  ]);
-
+  // 7. Crisp Collision-Free Labels for EVERY Unique Rockport Street, Highway, Bridge & Tunnel
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '600 15px "JetBrains Mono", monospace';
-  for (const edge of EDGE_POLYLINES) {
-    if (!labeledEdgeIds.has(edge.id) || edge.points.length < 4) continue;
+  ctx.font = '600 14px "JetBrains Mono", monospace';
+  const placedBoxes: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+  const labeledStreetNames = new Set<string>();
+  const sortedEdges = [...EDGE_POLYLINES].sort((a, b) => {
+    const scoreA = (a.isTunnel || a.isBridge ? 2000 : 0) + (a.isHighway ? 1000 : 0) + a.points.length * 10;
+    const scoreB = (b.isTunnel || b.isBridge ? 2000 : 0) + (b.isHighway ? 1000 : 0) + b.points.length * 10;
+    return scoreB - scoreA;
+  });
+
+  for (const edge of sortedEdges) {
+    if (edge.points.length < 2 || labeledStreetNames.has(edge.streetName)) continue;
     const mid = Math.floor(edge.points.length / 2);
     const p0 = edge.points[Math.max(0, mid - 1)];
     const p1 = edge.points[Math.min(edge.points.length - 1, mid + 1)];
@@ -380,21 +352,40 @@ export function getCustomRockportMapUrl(): string {
     if (angle > Math.PI / 2) angle -= Math.PI;
     if (angle < -Math.PI / 2) angle += Math.PI;
 
+    const label = edge.streetName.toUpperCase();
+    const tw = ctx.measureText(label).width;
+    const absC = Math.abs(Math.cos(angle));
+    const absS = Math.abs(Math.sin(angle));
+    const halfW = (tw * absC + 16 * absS) * 0.5 + 8;
+    const halfH = (tw * absS + 16 * absC) * 0.5 + 8;
+    const box = { x0: mx - halfW, y0: my - halfH, x1: mx + halfW, y1: my + halfH };
+
+    let overlaps = false;
+    for (const b of placedBoxes) {
+      if (box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (overlaps) continue;
+    placedBoxes.push(box);
+    labeledStreetNames.add(edge.streetName);
+
     ctx.save();
     ctx.translate(mx, my);
     ctx.rotate(angle);
-    ctx.translate(0, -17);
-    ctx.lineWidth = 5;
+    ctx.translate(0, -16);
+    ctx.lineWidth = 4.5;
     ctx.strokeStyle = 'rgba(8, 11, 17, 0.94)';
-    ctx.strokeText(edge.streetName.toUpperCase(), 0, 0);
+    ctx.strokeText(label, 0, 0);
     ctx.fillStyle = edge.isTunnel
-      ? 'rgba(103, 232, 249, 0.85)'
+      ? 'rgba(103, 232, 249, 0.9)'
       : edge.isBridge
-        ? 'rgba(186, 230, 253, 0.8)'
+        ? 'rgba(186, 230, 253, 0.86)'
         : edge.isHighway
-          ? 'rgba(226, 232, 240, 0.82)'
-          : 'rgba(148, 163, 184, 0.78)';
-    ctx.fillText(edge.streetName.toUpperCase(), 0, 0);
+          ? 'rgba(226, 232, 240, 0.88)'
+          : 'rgba(148, 163, 184, 0.82)';
+    ctx.fillText(label, 0, 0);
     ctx.restore();
   }
   ctx.restore();

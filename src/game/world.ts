@@ -11,6 +11,7 @@ import {
   getBiomeDisplayName,
   getElevatedBridgeHeight,
   getEscapeBridgeProgress,
+  getRoadEdgeHalfWidth,
   LANDMARK_BY_ID,
   NODE_BY_ID,
   projectOntoRoadNetwork,
@@ -75,6 +76,9 @@ export interface TrafficSignal {
   redMat: THREE.MeshBasicMaterial;
   yellowMat: THREE.MeshBasicMaterial;
   greenMat: THREE.MeshBasicMaterial;
+  redGlowMat?: THREE.MeshBasicMaterial;
+  yellowGlowMat?: THREE.MeshBasicMaterial;
+  greenGlowMat?: THREE.MeshBasicMaterial;
   violationCooldown: number;
 }
 
@@ -489,6 +493,37 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   ];
   const riverGeo = createRoadRibbonGeometry(riverPts, 134, -0.09, 0.014);
   root.add(new THREE.Mesh(riverGeo, waterMat));
+
+  // Accurate water-body exclusion check so trees, lamps & props never spawn inside ocean, harbor, or river
+  const harborCos = Math.cos(-0.16);
+  const harborSin = Math.sin(-0.16);
+  const isPointInRockportWater = (x: number, z: number): boolean => {
+    const uvX = x / WORLD_SIZE + 0.5;
+    const uvZ = z / WORLD_SIZE + 0.5;
+    if (uvX > 0.905 || uvX < 0.025 || uvZ < 0.025 || uvZ > 0.96) return true;
+    if (uvZ > 0.89 && uvX > 0.55) return true;
+
+    // Point Camden Harbor Shipping Inlet (rotated rectangle)
+    const hdx = x - harborCenter.x;
+    const hdz = z - harborCenter.z;
+    const hlx = hdx * harborCos - hdz * harborSin;
+    const hlz = hdx * harborSin + hdz * harborCos;
+    if (Math.abs(hlx) < 395 && Math.abs(hlz) < 975) return true;
+
+    // Rockport River curved channel (134m half-width + 24m bank clearance)
+    for (let i = 0; i < riverPts.length - 1; i++) {
+      const a = riverPts[i];
+      const b = riverPts[i + 1];
+      const abx = b.x - a.x;
+      const abz = b.z - a.z;
+      const lenSq = abx * abx + abz * abz || 1;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / lenSq));
+      const cx = a.x + abx * t;
+      const cz = a.z + abz * t;
+      if ((x - cx) * (x - cx) + (z - cz) * (z - cz) < 158 * 158) return true;
+    }
+    return false;
+  };
 
   // FULL 360° LAYERED DISTANT HILLS, MOUNTAIN RANGE & HORIZON SKYLINE RING (Zero Empty Horizon!)
   const innerHillMat = new THREE.MeshStandardMaterial({
@@ -982,11 +1017,13 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           tx /= tl;
           tz /= tl;
           const side = i % 2 === 0 ? 1 : -1;
-          const lx = p.x + -tz * side * (roadHalfW + 2.4);
-          const lz = p.z + tx * side * (roadHalfW + 2.4);
+          const lx = p.x + -tz * side * (roadHalfW + 2.45);
+          const lz = p.z + tx * side * (roadHalfW + 2.45);
+          const lampProj = projectOntoRoadNetwork(lx, lz, true);
           if (
-            projectOntoRoadNetwork(lx, lz, true).dist > ROAD_HALF_WIDTH + 0.5 &&
-            getDistanceToRailway(lx, lz) > 10.5
+            lampProj.dist > getRoadEdgeHalfWidth(lampProj.edgeId) + 0.95 &&
+            getDistanceToRailway(lx, lz) > 11.5 &&
+            !isPointInRockportWater(lx, lz)
           ) {
             const ly = elevFn ? elevFn(lx, lz) : 0;
             streetLampPositions.push({
@@ -1083,67 +1120,309 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  const discGeo = new THREE.CircleGeometry(ROAD_HALF_WIDTH + 1.4, 20);
-  const sigPoleGeo = new THREE.CylinderGeometry(0.24, 0.32, 9.6, 6);
-  const sigArmGeo = new THREE.BoxGeometry(8.5, 0.34, 0.34);
-  const sigHousingGeo = new THREE.BoxGeometry(1.1, 3.0, 0.9);
-  const sigLampGeo = new THREE.SphereGeometry(0.38, 8, 8);
-  const sigHousingMat = new THREE.MeshStandardMaterial({ color: 0x16181d, roughness: 0.55, metalness: 0.4 });
-  const sigPoleMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.45, metalness: 0.72 });
+  const discGeo = new THREE.CircleGeometry(ROAD_HALF_WIDTH + 2.4, 24);
+  const sigPedestalGeo = new THREE.CylinderGeometry(0.46, 0.58, 1.35, 8);
+  const sigPoleGeo = new THREE.CylinderGeometry(0.22, 0.31, 9.5, 8);
+  const sigCapGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.24, 8);
+  const sigBraceGeo = new THREE.BoxGeometry(2.6, 0.18, 0.18);
+  const sigBackplateGeo = new THREE.BoxGeometry(1.36, 3.22, 0.12);
+  const sigBackplateBorderGeo = new THREE.BoxGeometry(1.46, 3.32, 0.08);
+  const sigHousingGeo = new THREE.BoxGeometry(0.94, 2.86, 0.56);
+  const sigLensGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.14, 14);
+  sigLensGeo.rotateX(Math.PI / 2);
+  const sigVisorGeo = new THREE.CylinderGeometry(
+    0.37,
+    0.37,
+    0.42,
+    12,
+    1,
+    true,
+    -Math.PI * 0.62,
+    Math.PI * 1.24,
+  );
+  sigVisorGeo.rotateX(Math.PI / 2);
+  const sigHaloGeo = new THREE.PlaneGeometry(1.85, 1.85);
+  const sigSideHousingGeo = new THREE.BoxGeometry(0.68, 2.05, 0.44);
+  const sigSideLensGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.12, 12);
+  sigSideLensGeo.rotateX(Math.PI / 2);
+  const stopBarMat = new THREE.MeshBasicMaterial({
+    color: 0xe2e8f0,
+    transparent: true,
+    opacity: 0.78,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+
+  // Soft radial luminous glow texture for vivid Red/Yellow/Green traffic light beacons
+  const signalGlowTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d');
+    if (g) {
+      const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+      grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+      grad.addColorStop(0.32, 'rgba(255,255,255,0.55)');
+      grad.addColorStop(0.7, 'rgba(255,255,255,0.14)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 64, 64);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.needsUpdate = true;
+    return tex;
+  })();
+
+  const sigPedestalMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85, metalness: 0.12 });
+  const sigPoleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.38, metalness: 0.78 });
+  const sigHousingMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.48, metalness: 0.45 });
+  const sigBackplateMat = new THREE.MeshStandardMaterial({ color: 0x090b10, roughness: 0.65, metalness: 0.25 });
+  const sigBorderMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+  const sigVisorMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0e14,
+    roughness: 0.55,
+    metalness: 0.4,
+    side: THREE.DoubleSide,
+  });
+
+  const buildSignalHead = (
+    redMat: THREE.MeshBasicMaterial,
+    yellowMat: THREE.MeshBasicMaterial,
+    greenMat: THREE.MeshBasicMaterial,
+    redGlowMat: THREE.MeshBasicMaterial,
+    yellowGlowMat: THREE.MeshBasicMaterial,
+    greenGlowMat: THREE.MeshBasicMaterial,
+  ) => {
+    const head = new THREE.Group();
+    const border = new THREE.Mesh(sigBackplateBorderGeo, sigBorderMat);
+    const backplate = new THREE.Mesh(sigBackplateGeo, sigBackplateMat);
+    const housing = new THREE.Mesh(sigHousingGeo, sigHousingMat);
+    head.add(border, backplate, housing);
+
+    const lampSpecs: Array<{ y: number; mat: THREE.MeshBasicMaterial; glow: THREE.MeshBasicMaterial }> = [
+      { y: 0.88, mat: redMat, glow: redGlowMat },
+      { y: 0.0, mat: yellowMat, glow: yellowGlowMat },
+      { y: -0.88, mat: greenMat, glow: greenGlowMat },
+    ];
+
+    // Mount protruding LED lenses, sun visors, and glow halos on BOTH front (+Z) and back (-Z)
+    // so oncoming AND cross-intersection views see crystal-clear glowing lights!
+    for (const faceDir of [1, -1]) {
+      for (const spec of lampSpecs) {
+        const lens = new THREE.Mesh(sigLensGeo, spec.mat);
+        lens.position.set(0, spec.y, faceDir * 0.31);
+        head.add(lens);
+
+        const visor = new THREE.Mesh(sigVisorGeo, sigVisorMat);
+        visor.position.set(0, spec.y + 0.04, faceDir * 0.46);
+        if (faceDir < 0) visor.rotation.z = Math.PI;
+        head.add(visor);
+
+        const halo = new THREE.Mesh(sigHaloGeo, spec.glow);
+        halo.position.set(0, spec.y, faceDir * 0.44);
+        if (faceDir < 0) halo.rotation.y = Math.PI;
+        head.add(halo);
+      }
+    }
+    return head;
+  };
 
   let sigIndex = 0;
   for (const node of ROCKPORT_NODES) {
     if (node.isEscapeBridge) continue;
+
+    // Inspect real connected roads at this junction so intersection discs & signals align 1-to-1!
+    const approaches: Array<{ dirX: number; dirZ: number; halfW: number }> = [];
+    let maxRoadHalfW = ROAD_HALF_WIDTH;
+    for (const edge of EDGE_POLYLINES) {
+      if (edge.isEscapeBridge || edge.isTunnel || edge.points.length < 3) continue;
+      const isFrom = edge.from === node.id;
+      const isTo = edge.to === node.id;
+      if (!isFrom && !isTo) continue;
+      const hw = getRoadEdgeHalfWidth(edge.id);
+      if (hw > maxRoadHalfW) maxRoadHalfW = hw;
+      if (edge.isBridge) continue;
+      const p0 = isFrom ? edge.points[0] : edge.points[edge.points.length - 1];
+      const idxNext = isFrom
+        ? Math.min(2, edge.points.length - 1)
+        : Math.max(0, edge.points.length - 3);
+      const p1 = edge.points[idxNext];
+      const dx = p1.x - p0.x;
+      const dz = p1.z - p0.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 1) continue;
+      const dirX = dx / len;
+      const dirZ = dz / len;
+      // Avoid duplicate near-collinear approach vectors
+      const duplicate = approaches.some((a) => a.dirX * dirX + a.dirZ * dirZ > 0.86);
+      if (!duplicate) {
+        approaches.push({ dirX, dirZ, halfW: hw });
+      }
+    }
+
     const disc = new THREE.Mesh(discGeo, interMat);
     disc.rotation.x = -Math.PI / 2;
+    const discScale = (maxRoadHalfW + 2.2) / (ROAD_HALF_WIDTH + 2.4);
+    disc.scale.set(discScale, discScale, 1);
     disc.position.set(node.x, 0.055, node.z);
     disc.receiveShadow = true;
     root.add(disc);
 
-    // Real-World Working 3D Traffic Signals at signalized intersections!
+    // Real-World Working 3D Traffic Signals aligned directly to each incoming street at signalized junctions!
     if (node.hasTrafficSignal) {
-      const redMat = new THREE.MeshBasicMaterial({ color: 0x3b1010 });
-      const yellowMat = new THREE.MeshBasicMaterial({ color: 0x3b310c });
-      const greenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+      const initPhase = sigIndex % 3;
+      const initState: TrafficSignal['state'] =
+        initPhase === 0 ? 'green' : initPhase === 1 ? 'red' : 'yellow';
+
+      const redMat = new THREE.MeshBasicMaterial({
+        color: initState === 'red' ? 0xff2438 : 0x380c12,
+      });
+      const yellowMat = new THREE.MeshBasicMaterial({
+        color: initState === 'yellow' ? 0xffd000 : 0x3b2f08,
+      });
+      const greenMat = new THREE.MeshBasicMaterial({
+        color: initState === 'green' ? 0x16f56b : 0x0a2e18,
+      });
+
+      const redGlowMat = new THREE.MeshBasicMaterial({
+        map: signalGlowTex,
+        color: 0xff2a3c,
+        transparent: true,
+        opacity: initState === 'red' ? 0.92 : 0.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const yellowGlowMat = new THREE.MeshBasicMaterial({
+        map: signalGlowTex,
+        color: 0xffd000,
+        transparent: true,
+        opacity: initState === 'yellow' ? 0.88 : 0.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const greenGlowMat = new THREE.MeshBasicMaterial({
+        map: signalGlowTex,
+        color: 0x16f56b,
+        transparent: true,
+        opacity: initState === 'green' ? 0.88 : 0.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
 
       const sigGroup = new THREE.Group();
       sigGroup.position.set(node.x, 0, node.z);
 
-      // Place 2 overhanging cantilever traffic-light gantries on diagonal corners
-      // so drivers see glowing Red / Yellow / Green lights from EVERY approach!
-      const corners: Array<[number, number, number]> = [
-        [ROAD_HALF_WIDTH + 1.4, ROAD_HALF_WIDTH + 1.4, Math.PI * 0.75],
-        [-(ROAD_HALF_WIDTH + 1.4), -(ROAD_HALF_WIDTH + 1.4), -Math.PI * 0.25],
-      ];
+      // Select up to 4 real street approaches (or fallback to 2 opposing axes)
+      const activeApproaches =
+        approaches.length > 0
+          ? approaches.slice(0, 4)
+          : [
+              { dirX: 1, dirZ: 0, halfW: ROAD_HALF_WIDTH },
+              { dirX: -1, dirZ: 0, halfW: ROAD_HALF_WIDTH },
+            ];
 
-      for (const [cx, cz, ry] of corners) {
+      for (const app of activeApproaches) {
+        // Right-hand curb relative to drivers exiting along (dirX, dirZ) -> sits on right curb for incoming drivers!
+        const rightX = -app.dirZ;
+        const rightZ = app.dirX;
+        let setback = maxRoadHalfW + 3.4;
+        let poleX = node.x + app.dirX * setback + rightX * (app.halfW + 2.2);
+        let poleZ = node.z + app.dirZ * setback + rightZ * (app.halfW + 2.2);
+
+        // Ensure pole base clears any acute intersecting road asphalt cleanly
+        const poleCheck = projectOntoRoadNetwork(poleX, poleZ, true);
+        if (poleCheck.dist < getRoadEdgeHalfWidth(poleCheck.edgeId) + 0.9) {
+          setback += 4.5;
+          poleX = node.x + app.dirX * setback + rightX * (app.halfW + 2.6);
+          poleZ = node.z + app.dirZ * setback + rightZ * (app.halfW + 2.6);
+        }
+
         const cornerG = new THREE.Group();
-        cornerG.position.set(cx, 0, cz);
-        cornerG.rotation.y = ry;
+        cornerG.position.set(poleX - node.x, 0, poleZ - node.z);
+        // Local +Z faces ALONG app.dir (facing oncoming traffic), local +X extends INWARD over the road lanes!
+        cornerG.rotation.y = Math.atan2(app.dirX, app.dirZ);
 
+        const armLen = app.halfW + 3.8;
+        const pedestal = new THREE.Mesh(sigPedestalGeo, sigPedestalMat);
+        pedestal.position.y = 0.36;
         const pole = new THREE.Mesh(sigPoleGeo, sigPoleMat);
-        pole.position.y = 4.8;
-        const arm = new THREE.Mesh(sigArmGeo, sigPoleMat);
-        arm.position.set(4.1, 9.2, 0);
-        const housing = new THREE.Mesh(sigHousingGeo, sigHousingMat);
-        housing.position.set(7.4, 8.2, 0);
+        pole.position.y = 4.75;
+        const cap = new THREE.Mesh(sigCapGeo, sigPoleMat);
+        cap.position.y = 9.58;
 
-        const rLamp = new THREE.Mesh(sigLampGeo, redMat);
-        rLamp.position.set(7.4, 9.05, 0);
-        const yLamp = new THREE.Mesh(sigLampGeo, yellowMat);
-        yLamp.position.set(7.4, 8.2, 0);
-        const gLamp = new THREE.Mesh(sigLampGeo, greenMat);
-        gLamp.position.set(7.4, 7.35, 0);
+        const armGeo = new THREE.BoxGeometry(armLen, 0.34, 0.34);
+        const arm = new THREE.Mesh(armGeo, sigPoleMat);
+        arm.position.set(armLen * 0.5, 9.05, 0);
 
-        cornerG.add(pole, arm, housing, rLamp, yLamp, gLamp);
+        const brace = new THREE.Mesh(sigBraceGeo, sigPoleMat);
+        brace.position.set(1.25, 8.2, 0);
+        brace.rotation.z = 0.58;
+
+        // Primary Overhead Dual-Lane Signal Heads over the oncoming lanes
+        const outerHead = buildSignalHead(
+          redMat,
+          yellowMat,
+          greenMat,
+          redGlowMat,
+          yellowGlowMat,
+          greenGlowMat,
+        );
+        outerHead.position.set(armLen * 0.52, 7.65, 0);
+
+        const innerHead = buildSignalHead(
+          redMat,
+          yellowMat,
+          greenMat,
+          redGlowMat,
+          yellowGlowMat,
+          greenGlowMat,
+        );
+        innerHead.position.set(armLen - 0.85, 7.65, 0);
+
+        // Low Curbside Auxiliary Signal Head at driver eye-level
+        const sideHead = new THREE.Group();
+        sideHead.position.set(0.62, 4.65, 0);
+        const sideBox = new THREE.Mesh(sigSideHousingGeo, sigHousingMat);
+        sideHead.add(sideBox);
+        for (const faceDir of [1, -1]) {
+          const sR = new THREE.Mesh(sigSideLensGeo, redMat);
+          sR.position.set(0, 0.62, faceDir * 0.24);
+          const sY = new THREE.Mesh(sigSideLensGeo, yellowMat);
+          sY.position.set(0, 0.0, faceDir * 0.24);
+          const sG = new THREE.Mesh(sigSideLensGeo, greenMat);
+          sG.position.set(0, -0.62, faceDir * 0.24);
+          sideHead.add(sR, sY, sG);
+        }
+
+        cornerG.add(pedestal, pole, cap, arm, brace, outerHead, innerHead, sideHead);
         sigGroup.add(cornerG);
+
+        // Crisp painted white asphalt stop-bar & crosswalk blocks across this approach road
+        const stopGroup = new THREE.Group();
+        stopGroup.position.set(app.dirX * (maxRoadHalfW + 1.8), 0.068, app.dirZ * (maxRoadHalfW + 1.8));
+        stopGroup.rotation.y = Math.atan2(app.dirX, app.dirZ);
+        const stopLine = new THREE.Mesh(new THREE.PlaneGeometry(app.halfW * 1.82, 0.9), stopBarMat);
+        stopLine.rotation.x = -Math.PI / 2;
+        stopLine.position.set(0, 0, 2.8);
+        stopGroup.add(stopLine);
+
+        const stripeCount = 6;
+        for (let si = 0; si < stripeCount; si++) {
+          const sx = -app.halfW * 0.82 + (si / (stripeCount - 1)) * (app.halfW * 1.64);
+          const cw = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 3.2), stopBarMat);
+          cw.rotation.x = -Math.PI / 2;
+          cw.position.set(sx, 0, 0);
+          stopGroup.add(cw);
+        }
+        sigGroup.add(stopGroup);
       }
+
       root.add(sigGroup);
 
-      // Stagger initial phases so intersections across Rockport cycle realistically
-      const initPhase = sigIndex % 3;
-      const initState: TrafficSignal['state'] =
-        initPhase === 0 ? 'green' : initPhase === 1 ? 'red' : 'yellow';
       trafficSignals.push({
         id: `sig_${node.id}`,
         nodeId: node.id,
@@ -1154,6 +1433,9 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         redMat,
         yellowMat,
         greenMat,
+        redGlowMat,
+        yellowGlowMat,
+        greenGlowMat,
         violationCooldown: 0,
       });
       sigIndex++;
@@ -1595,44 +1877,53 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       const rx = -tz;
       const rz = tx;
 
-      // Roadside trees & foliage clusters spaced along avenues (respecting railway clearance!)
-      if (treeAcc >= 50) {
+      // Roadside trees & foliage clusters spaced cleanly outside exact highway/road curbs, railway, and water!
+      if (treeAcc >= 52) {
         treeAcc = 0;
+        const curEdgeHalfW = getRoadEdgeHalfWidth(edge.id);
         for (const side of [-1, 1]) {
           plotSeed++;
           const r1 = seededRand(plotSeed * 11);
           const r2 = seededRand(plotSeed * 17);
-          const fx = p.x + rx * side * (ROAD_HALF_WIDTH + 6.8 + r1 * 6.4);
-          const fz = p.z + rz * side * (ROAD_HALF_WIDTH + 6.8 + r1 * 6.4);
-          const uvX = fx / WORLD_SIZE + 0.5;
-          const uvZ = fz / WORLD_SIZE + 0.5;
-          if (uvX > 0.92 || (uvZ > 0.89 && uvX > 0.55)) continue;
-          if (projectOntoRoadNetwork(fx, fz, true).dist < ROAD_HALF_WIDTH + 5.6) continue;
-          if (getDistanceToRailway(fx, fz) < 13) continue;
-          if (Math.hypot(fx - RAILWAY_STATION_POS.x, fz - RAILWAY_STATION_POS.z) < 62) continue;
+          const fx = p.x + rx * side * (curEdgeHalfW + 8.6 + r1 * 7.2);
+          const fz = p.z + rz * side * (curEdgeHalfW + 8.6 + r1 * 7.2);
+          if (isPointInRockportWater(fx, fz)) continue;
+          const roadProj = projectOntoRoadNetwork(fx, fz, true);
+          if (roadProj.dist < getRoadEdgeHalfWidth(roadProj.edgeId) + 7.2) continue;
+          if (getDistanceToRailway(fx, fz) < 15.5) continue;
+          if (Math.hypot(fx - RAILWAY_STATION_POS.x, fz - RAILWAY_STATION_POS.z) < 68) continue;
 
           const biome = getBiomeAt(fx, fz);
           if (biome === 'rosewood') {
-            // Lush countryside mix of oak/autumn broadleaf trees & tall pines
+            // Lush countryside mix of oak/autumn broadleaf trees & tall layered pines
             if (plotSeed % 3 === 0) {
-              pineTrees.push({ x: fx, z: fz, scale: 1.0 + r2 * 0.58 });
+              pineTrees.push({ x: fx, z: fz, scale: 0.95 + r2 * 0.55 });
             } else {
               autumnTrees.push({
                 x: fx,
                 z: fz,
-                scale: 1.0 + r2 * 0.55,
+                scale: 0.95 + r2 * 0.52,
                 color: villageFoliageColors[plotSeed % villageFoliageColors.length],
               });
             }
           } else if (biome === 'graypoint') {
             if (plotSeed % 2 === 0) {
-              palmTrees.push({ x: fx, z: fz, scale: 1.0 + r2 * 0.35, yaw: r1 * Math.PI * 2 });
+              palmTrees.push({ x: fx, z: fz, scale: 0.98 + r2 * 0.34, yaw: r1 * Math.PI * 2 });
             } else {
-              pineTrees.push({ x: fx, z: fz, scale: 1.05 + r2 * 0.6 });
+              pineTrees.push({ x: fx, z: fz, scale: 1.0 + r2 * 0.55 });
             }
           } else {
-            // Coastal palms & urban trees in Downtown & Point Camden
-            palmTrees.push({ x: fx, z: fz, scale: 1.05 + r2 * 0.48, yaw: r1 * Math.PI * 2 });
+            // Coastal palms & urban broadleaf trees in Downtown & Point Camden
+            if (biome === 'downtown' && plotSeed % 3 === 0) {
+              autumnTrees.push({
+                x: fx,
+                z: fz,
+                scale: 0.85 + r2 * 0.35,
+                color: plotSeed % 2 === 0 ? 0x2d6a4f : 0x40916c,
+              });
+            } else {
+              palmTrees.push({ x: fx, z: fz, scale: 1.0 + r2 * 0.44, yaw: r1 * Math.PI * 2 });
+            }
           }
         }
       }
@@ -1935,15 +2226,18 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       root.add(farmG);
     }
 
-    // Dense Organic Rosewood Valley & Countryside Woodland Clusters (adds ~260 extra varied trees!)
-    for (let wi = 0; wi < 320; wi++) {
-      const wu = 0.04 + seededRand(wi * 29 + 1) * 0.5;
-      const wv = 0.04 + seededRand(wi * 43 + 7) * 0.5;
+    // Dense Organic Rosewood Valley & Countryside Woodland Clusters (strict road/water/building clearance!)
+    for (let wi = 0; wi < 340; wi++) {
+      const wu = 0.045 + seededRand(wi * 29 + 1) * 0.48;
+      const wv = 0.045 + seededRand(wi * 43 + 7) * 0.48;
       const wp = uvToWorld(wu, wv);
-      if (projectOntoRoadNetwork(wp.x, wp.z, true).dist < ROAD_HALF_WIDTH + 18) continue;
-      if (getDistanceToRailway(wp.x, wp.z) < 16) continue;
-      if (Math.hypot(wp.x - RAILWAY_STATION_POS.x, wp.z - RAILWAY_STATION_POS.z) < 75) continue;
-      const scale = 0.95 + seededRand(wi * 17) * 0.95;
+      if (isPointInRockportWater(wp.x, wp.z)) continue;
+      const wpProj = projectOntoRoadNetwork(wp.x, wp.z, true);
+      if (wpProj.dist < getRoadEdgeHalfWidth(wpProj.edgeId) + 18) continue;
+      if (getDistanceToRailway(wp.x, wp.z) < 18) continue;
+      if (Math.hypot(wp.x - RAILWAY_STATION_POS.x, wp.z - RAILWAY_STATION_POS.z) < 78) continue;
+      if (placedBuildings.some((b) => Math.hypot(wp.x - b.x, wp.z - b.z) < b.r + 12)) continue;
+      const scale = 0.92 + seededRand(wi * 17) * 0.85;
       if (wi % 3 === 0) {
         pineTrees.push({ x: wp.x, z: wp.z, scale });
       } else {
@@ -1957,139 +2251,346 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // Instanced Broadleaf Village & Woodland Trees (Rosewood)
+  // Helper to build an organically sculpted foliage lobe geometry (no flat geometric balls!)
+  const createOrganicCrownGeo = (radius: number) => {
+    const geo = new THREE.IcosahedronGeometry(radius, 1);
+    const pos = geo.attributes.position;
+    for (let vi = 0; vi < pos.count; vi++) {
+      const vx = pos.getX(vi);
+      const vy = pos.getY(vi);
+      const vz = pos.getZ(vi);
+      const wobble = 1.0 + 0.16 * Math.sin(vx * 1.9 + vy * 1.3) * Math.cos(vz * 1.7 - vy * 0.9);
+      const squashY = vy < 0 ? 0.78 : 1.04;
+      pos.setXYZ(vi, vx * wobble, vy * wobble * squashY, vz * wobble);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  // Instanced Multi-Cluster Broadleaf Woodland & Boulevard Trees (Grounded trunks + branched forks + 3 foliage clusters!)
   if (autumnTrees.length > 0) {
-    const trunkInst = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.42, 0.72, 6.2, 6),
-      new THREE.MeshStandardMaterial({ color: 0x3c2a21, roughness: 0.92 }),
-      autumnTrees.length,
-    );
+    const barkMat = new THREE.MeshStandardMaterial({ color: 0x432f24, roughness: 0.92, metalness: 0.04 });
+    const trunkGeo = new THREE.CylinderGeometry(0.32, 0.78, 6.8, 7);
+    trunkGeo.translate(0, 3.0, 0); // Base seated cleanly at y = -0.4 below ground
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, barkMat, autumnTrees.length);
+
+    const branchGeo = new THREE.CylinderGeometry(0.14, 0.28, 3.2, 5);
+    branchGeo.translate(0, 1.4, 0);
+    const branchInst = new THREE.InstancedMesh(branchGeo, barkMat, autumnTrees.length * 2);
+
+    const canopyGeo = createOrganicCrownGeo(3.25);
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84, metalness: 0.02 });
+    const clustersPerTree = 3;
     const canopyInst = new THREE.InstancedMesh(
-      new THREE.DodecahedronGeometry(4.4, 1),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 }),
-      autumnTrees.length,
+      canopyGeo,
+      canopyMat,
+      autumnTrees.length * clustersPerTree,
     );
+
+    const clusterOffsets: Array<[number, number, number, number, number, number]> = [
+      [0.0, 8.1, 0.0, 1.18, 0.96, 1.18],
+      [-1.75, 6.45, 0.95, 0.92, 0.82, 0.92],
+      [1.65, 6.65, -0.85, 0.88, 0.8, 0.88],
+    ];
+
+    let bIdx = 0;
+    let cIdx = 0;
     for (let i = 0; i < autumnTrees.length; i++) {
       const tp = autumnTrees[i];
-      dummy.position.set(tp.x, 3.0 * tp.scale, tp.z);
+      const yaw = seededRand(i * 19 + 3) * Math.PI * 2;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+
+      dummy.position.set(tp.x, 0, tp.z);
       dummy.scale.setScalar(tp.scale);
-      dummy.rotation.set(0, seededRand(i * 19) * Math.PI * 2, 0);
+      dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
       trunkInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(tp.x, 7.5 * tp.scale, tp.z);
-      dummy.scale.set(tp.scale * 1.15, tp.scale * 0.95, tp.scale * 1.15);
-      dummy.updateMatrix();
-      canopyInst.setMatrixAt(i, dummy.matrix);
-      tempColor.setHex(tp.color);
-      canopyInst.setColorAt(i, tempColor);
+      // Two forked upper wooden branches supporting the outer canopy lobes
+      for (let bi = 0; bi < 2; bi++) {
+        const bAng = yaw + bi * Math.PI + 0.5;
+        dummy.position.set(tp.x, 4.4 * tp.scale, tp.z);
+        dummy.rotation.set(0.58, bAng, 0);
+        dummy.scale.setScalar(tp.scale);
+        dummy.updateMatrix();
+        branchInst.setMatrixAt(bIdx++, dummy.matrix);
+      }
+
+      // Three layered overlapping foliage crowns with sunlit top & shaded lower clusters
+      for (let ci = 0; ci < clustersPerTree; ci++) {
+        const [ox, oy, oz, sx, sy, sz] = clusterOffsets[ci];
+        const rx = ox * cosY - oz * sinY;
+        const rz = ox * sinY + oz * cosY;
+        dummy.position.set(tp.x + rx * tp.scale, oy * tp.scale, tp.z + rz * tp.scale);
+        dummy.scale.set(tp.scale * sx, tp.scale * sy, tp.scale * sz);
+        dummy.rotation.set(ci * 0.4, yaw + ci * 1.9, ci * 0.25);
+        dummy.updateMatrix();
+        canopyInst.setMatrixAt(cIdx, dummy.matrix);
+        tempColor.setHex(tp.color);
+        if (ci === 0) tempColor.offsetHSL(0, 0.04, 0.05);
+        else tempColor.offsetHSL(0, -0.02, -0.05);
+        canopyInst.setColorAt(cIdx, tempColor);
+        cIdx++;
+      }
     }
     trunkInst.instanceMatrix.needsUpdate = true;
+    branchInst.instanceMatrix.needsUpdate = true;
     canopyInst.instanceMatrix.needsUpdate = true;
     if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
     trunkInst.computeBoundingSphere();
+    branchInst.computeBoundingSphere();
     canopyInst.computeBoundingSphere();
-    root.add(trunkInst, canopyInst);
+    trunkInst.frustumCulled = false;
+    branchInst.frustumCulled = false;
+    canopyInst.frustumCulled = false;
+    root.add(trunkInst, branchInst, canopyInst);
   }
 
-  // Instanced Evergreen Pines (Rosewood Woods & Gray Point Canyon)
+  // Instanced 3-Tier Layered Evergreen Pines (Rosewood Woods & Gray Point Canyon)
   if (pineTrees.length > 0) {
+    const pineTrunkGeo = new THREE.CylinderGeometry(0.28, 0.68, 7.2, 7);
+    pineTrunkGeo.translate(0, 3.2, 0); // Seated cleanly at y = -0.4 below ground
     const trunkInst = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.38, 0.65, 5.5, 6),
+      pineTrunkGeo,
       new THREE.MeshStandardMaterial({ color: 0x3b271e, roughness: 0.92 }),
       pineTrees.length,
     );
-    const coneInst = new THREE.InstancedMesh(
-      new THREE.ConeGeometry(3.8, 12.5, 7),
-      new THREE.MeshStandardMaterial({ color: 0x1e4d3a, roughness: 0.84 }),
-      pineTrees.length,
-    );
+
+    const boughMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0.02 });
+    const tierLowGeo = new THREE.ConeGeometry(4.2, 5.8, 8);
+    const tierMidGeo = new THREE.ConeGeometry(3.25, 5.4, 8);
+    const tierTopGeo = new THREE.ConeGeometry(2.15, 4.9, 8);
+    const lowInst = new THREE.InstancedMesh(tierLowGeo, boughMat, pineTrees.length);
+    const midInst = new THREE.InstancedMesh(tierMidGeo, boughMat, pineTrees.length);
+    const topInst = new THREE.InstancedMesh(tierTopGeo, boughMat, pineTrees.length);
+    const pinePalette = [0x1a4d36, 0x1f5c41, 0x16422f, 0x266346];
+
     for (let i = 0; i < pineTrees.length; i++) {
       const tp = pineTrees[i];
-      dummy.position.set(tp.x, 2.75 * tp.scale, tp.z);
+      const yaw = seededRand(i * 13 + 7) * Math.PI * 2;
+      const baseHex = pinePalette[i % pinePalette.length];
+
+      dummy.position.set(tp.x, 0, tp.z);
       dummy.scale.setScalar(tp.scale);
-      dummy.rotation.set(0, i * 0.8, 0);
+      dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
       trunkInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(tp.x, 9.2 * tp.scale, tp.z);
+      dummy.position.set(tp.x, 5.5 * tp.scale, tp.z);
+      dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
-      coneInst.setMatrixAt(i, dummy.matrix);
+      lowInst.setMatrixAt(i, dummy.matrix);
+      tempColor.setHex(baseHex).offsetHSL(0, 0, -0.03);
+      lowInst.setColorAt(i, tempColor);
+
+      dummy.position.set(tp.x, 8.7 * tp.scale, tp.z);
+      dummy.rotation.set(0, yaw + 0.4, 0);
+      dummy.updateMatrix();
+      midInst.setMatrixAt(i, dummy.matrix);
+      tempColor.setHex(baseHex);
+      midInst.setColorAt(i, tempColor);
+
+      dummy.position.set(tp.x, 11.6 * tp.scale, tp.z);
+      dummy.rotation.set(0, yaw + 0.8, 0);
+      dummy.updateMatrix();
+      topInst.setMatrixAt(i, dummy.matrix);
+      tempColor.setHex(baseHex).offsetHSL(0, 0.03, 0.04);
+      topInst.setColorAt(i, tempColor);
     }
     trunkInst.instanceMatrix.needsUpdate = true;
-    coneInst.instanceMatrix.needsUpdate = true;
+    lowInst.instanceMatrix.needsUpdate = true;
+    midInst.instanceMatrix.needsUpdate = true;
+    topInst.instanceMatrix.needsUpdate = true;
+    if (lowInst.instanceColor) lowInst.instanceColor.needsUpdate = true;
+    if (midInst.instanceColor) midInst.instanceColor.needsUpdate = true;
+    if (topInst.instanceColor) topInst.instanceColor.needsUpdate = true;
     trunkInst.computeBoundingSphere();
-    coneInst.computeBoundingSphere();
-    root.add(trunkInst, coneInst);
+    lowInst.computeBoundingSphere();
+    midInst.computeBoundingSphere();
+    topInst.computeBoundingSphere();
+    trunkInst.frustumCulled = false;
+    lowInst.frustumCulled = false;
+    midInst.frustumCulled = false;
+    topInst.frustumCulled = false;
+    root.add(trunkInst, lowInst, midInst, topInst);
   }
 
-  // Instanced Coastal & Downtown Boulevard Palm Trees
+  // Instanced Authentic Curved-Trunk Coastal & Boulevard Palm Trees (100% Attached Arched Fronds + Coconuts!)
   if (palmTrees.length > 0) {
+    // 1. Gracefully curving tapered ringed palm trunk from (0, -0.45, 0) up to exact crown apex (0, 11.8, 1.35)
+    const PALM_APEX_Y = 11.8;
+    const PALM_APEX_Z = 1.35;
+    const palmTrunkGeo = (() => {
+      const rings = 10;
+      const radial = 7;
+      const positions: number[] = [];
+      const indices: number[] = [];
+      for (let r = 0; r <= rings; r++) {
+        const t = r / rings;
+        const cy = -0.45 + t * (PALM_APEX_Y + 0.45);
+        const cz = Math.pow(t, 1.65) * PALM_APEX_Z;
+        const baseRad = 0.56 * (1 - t) + 0.24 * t;
+        // Subtle natural bark ring swell every ring
+        const rib = r > 0 && r < rings ? 1.0 + (r % 2 === 0 ? 0.06 : -0.03) : 1.0;
+        const rad = baseRad * rib;
+        for (let s = 0; s <= radial; s++) {
+          const ang = (s / radial) * Math.PI * 2;
+          positions.push(Math.cos(ang) * rad, cy, cz + Math.sin(ang) * rad);
+        }
+      }
+      const stride = radial + 1;
+      for (let r = 0; r < rings; r++) {
+        for (let s = 0; s < radial; s++) {
+          const a = r * stride + s;
+          const b = a + 1;
+          const c = (r + 1) * stride + s;
+          const d = c + 1;
+          indices.push(a, c, b, b, c, d);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    })();
+
+    // 2. Arched, V-folded tapered palm frond radiating directly from local origin (0, 0, 0) along +Z!
+    const palmFrondGeo = (() => {
+      const segs = 7;
+      const length = 5.4;
+      const positions: number[] = [];
+      const indices: number[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const z = t * length;
+        // Graceful arch rising +0.9m then drooping down to -1.55m at tip
+        const yCenter = Math.sin(t * Math.PI * 0.75) * 1.15 - t * t * 1.9;
+        const halfW = Math.sin(Math.pow(t, 0.72) * Math.PI) * 0.88;
+        const droopEdge = halfW * 0.34;
+        // 3 vertices across width: left edge, center rib, right edge (slight V-fold for realistic lighting)
+        positions.push(-halfW, yCenter - droopEdge, z);
+        positions.push(0, yCenter, z);
+        positions.push(halfW, yCenter - droopEdge, z);
+      }
+      for (let i = 0; i < segs; i++) {
+        const row = i * 3;
+        const next = (i + 1) * 3;
+        indices.push(row, next, row + 1, row + 1, next, next + 1);
+        indices.push(row + 1, next + 1, row + 2, row + 2, next + 1, next + 2);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    })();
+
     const trunkInst = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.24, 0.56, 13.4, 6),
-      new THREE.MeshStandardMaterial({ color: 0x4a3438, roughness: 0.86 }),
+      palmTrunkGeo,
+      new THREE.MeshStandardMaterial({ color: 0x6b4f3e, roughness: 0.88, metalness: 0.04 }),
       palmTrees.length,
     );
     const crownMat = new THREE.MeshStandardMaterial({
-      color: 0x1a6b5c,
-      emissive: 0x0b2e3b,
-      emissiveIntensity: 0.25,
-      roughness: 0.72,
+      color: 0xffffff,
+      roughness: 0.74,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
     });
-    const frondGeo = new THREE.BoxGeometry(0.95, 0.22, 6.2);
-    const frondsPerPalm = 5;
-    const frondInst = new THREE.InstancedMesh(frondGeo, crownMat, palmTrees.length * frondsPerPalm);
+    const frondsPerPalm = 8;
+    const frondInst = new THREE.InstancedMesh(
+      palmFrondGeo,
+      crownMat,
+      palmTrees.length * frondsPerPalm,
+    );
+    const coconutGeo = new THREE.SphereGeometry(0.28, 7, 6);
+    const coconutInst = new THREE.InstancedMesh(
+      coconutGeo,
+      new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.85 }),
+      palmTrees.length * 3,
+    );
+    const palmGreens = [0x1f7a5a, 0x268a63, 0x1b6b50, 0x2f9466];
 
     let fIdx = 0;
+    let cocoIdx = 0;
     for (let i = 0; i < palmTrees.length; i++) {
       const tp = palmTrees[i];
-      dummy.position.set(tp.x, 6.6 * tp.scale, tp.z);
+      const cosY = Math.cos(tp.yaw);
+      const sinY = Math.sin(tp.yaw);
+
+      dummy.position.set(tp.x, 0, tp.z);
       dummy.scale.setScalar(tp.scale);
-      dummy.rotation.set(0.08, tp.yaw, 0.05);
+      dummy.rotation.set(0, tp.yaw, 0);
       dummy.updateMatrix();
       trunkInst.setMatrixAt(i, dummy.matrix);
 
-      const topX = tp.x + Math.sin(tp.yaw) * 0.85 * tp.scale;
-      const topY = 13.0 * tp.scale;
-      const topZ = tp.z + Math.cos(tp.yaw) * 0.85 * tp.scale;
+      // Exact crown apex transformed by the EXACT same rotation.y = tp.yaw!
+      const apexX = tp.x + sinY * PALM_APEX_Z * tp.scale;
+      const apexY = PALM_APEX_Y * tp.scale;
+      const apexZ = tp.z + cosY * PALM_APEX_Z * tp.scale;
+
+      // 8 lush fronds arranged in 2 slightly staggered vertical tiers radiating right out of the crown
       for (let f = 0; f < frondsPerPalm; f++) {
-        const ang = tp.yaw + (f / frondsPerPalm) * Math.PI * 2;
+        const ang = tp.yaw + (f / frondsPerPalm) * Math.PI * 2 + (f % 2) * 0.14;
+        const pitchUp = f % 2 === 0 ? -0.18 : 0.08;
+        dummy.position.set(apexX, apexY + (f % 2 === 0 ? 0.15 : -0.12) * tp.scale, apexZ);
+        dummy.rotation.set(pitchUp, ang, 0);
+        dummy.scale.set(tp.scale * (0.92 + (f % 3) * 0.06), tp.scale, tp.scale * (0.95 + (f % 2) * 0.1));
+        dummy.updateMatrix();
+        frondInst.setMatrixAt(fIdx, dummy.matrix);
+        tempColor.setHex(palmGreens[(i + f) % palmGreens.length]);
+        frondInst.setColorAt(fIdx, tempColor);
+        fIdx++;
+      }
+
+      // 3 dark coconuts nestled directly under the palm crown
+      for (let ci = 0; ci < 3; ci++) {
+        const cAng = tp.yaw + (ci / 3) * Math.PI * 2;
         dummy.position.set(
-          topX + Math.sin(ang) * 2.5 * tp.scale,
-          topY - 0.35 * tp.scale,
-          topZ + Math.cos(ang) * 2.5 * tp.scale,
+          apexX + Math.sin(cAng) * 0.34 * tp.scale,
+          apexY - 0.42 * tp.scale,
+          apexZ + Math.cos(cAng) * 0.34 * tp.scale,
         );
-        dummy.rotation.set(0.32, ang, 0);
+        dummy.rotation.set(0, cAng, 0);
         dummy.scale.setScalar(tp.scale);
         dummy.updateMatrix();
-        frondInst.setMatrixAt(fIdx++, dummy.matrix);
+        coconutInst.setMatrixAt(cocoIdx++, dummy.matrix);
       }
     }
     trunkInst.instanceMatrix.needsUpdate = true;
     frondInst.instanceMatrix.needsUpdate = true;
+    coconutInst.instanceMatrix.needsUpdate = true;
+    if (frondInst.instanceColor) frondInst.instanceColor.needsUpdate = true;
     trunkInst.computeBoundingSphere();
     frondInst.computeBoundingSphere();
-    root.add(trunkInst, frondInst);
+    coconutInst.computeBoundingSphere();
+    trunkInst.frustumCulled = false;
+    frondInst.frustumCulled = false;
+    coconutInst.frustumCulled = false;
+    root.add(trunkInst, frondInst, coconutInst);
   }
 
-  // Instanced Boulevard & Bridge Street Lamps seated cleanly at road/bridge elevation!
+  // Instanced Boulevard & Bridge Street Lamps seated cleanly at road/bridge elevation with Cobra-Head Fixtures!
   if (streetLampPositions.length > 0) {
     const lampCount = streetLampPositions.length;
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x252842, roughness: 0.42, metalness: 0.78 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a3248, roughness: 0.4, metalness: 0.8 });
+    const fixtureMat = new THREE.MeshStandardMaterial({ color: 0x161c2c, roughness: 0.45, metalness: 0.72 });
     const poleInst = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.16, 0.24, 10.6, 6),
+      new THREE.CylinderGeometry(0.15, 0.25, 11.0, 6),
       poleMat,
       lampCount,
     );
-    const armInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.2, 0.22, 0.22), poleMat, lampCount);
+    const armInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.3, 0.2, 0.2), poleMat, lampCount);
+    const headInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.15, 0.26, 0.56), fixtureMat, lampCount);
     const bulbInst = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.62, 8, 8),
+      new THREE.BoxGeometry(0.92, 0.14, 0.42),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
       lampCount,
     );
     for (let i = 0; i < lampCount; i++) {
       const lp = streetLampPositions[i];
-      dummy.position.set(lp.x, lp.y + 5.3, lp.z);
+      dummy.position.set(lp.x, lp.y + 5.15, lp.z);
       dummy.scale.set(1, 1, 1);
       dummy.rotation.set(0, lp.yaw, 0);
       dummy.updateMatrix();
@@ -2097,37 +2598,47 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
       const armDirX = Math.cos(lp.yaw) * lp.side;
       const armDirZ = -Math.sin(lp.yaw) * lp.side;
-      dummy.position.set(lp.x + armDirX * 1.45, lp.y + 10.45, lp.z + armDirZ * 1.45);
+      dummy.position.set(lp.x + armDirX * 1.5, lp.y + 10.55, lp.z + armDirZ * 1.5);
       dummy.rotation.set(0, lp.yaw, 0);
       dummy.updateMatrix();
       armInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(lp.x + armDirX * 2.85, lp.y + 10.15, lp.z + armDirZ * 2.85);
+      dummy.position.set(lp.x + armDirX * 3.1, lp.y + 10.58, lp.z + armDirZ * 3.1);
+      dummy.updateMatrix();
+      headInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(lp.x + armDirX * 3.1, lp.y + 10.42, lp.z + armDirZ * 3.1);
       dummy.updateMatrix();
       bulbInst.setMatrixAt(i, dummy.matrix);
       tempColor.setHex(
         lp.biome === 'downtown'
           ? i % 2 === 0
-            ? 0x38bdf8
+            ? 0x7dd3fc
             : 0xf472b6
           : lp.biome === 'camden'
             ? i % 2 === 0
-              ? 0xff5c93
-              : 0x2dd4bf
+              ? 0xff7aa8
+              : 0x5eead4
             : lp.biome === 'graypoint'
-              ? 0xff9f43
-              : 0xffd166,
+              ? 0xffb35c
+              : 0xffe08a,
       );
       bulbInst.setColorAt(i, tempColor);
     }
     poleInst.instanceMatrix.needsUpdate = true;
     armInst.instanceMatrix.needsUpdate = true;
+    headInst.instanceMatrix.needsUpdate = true;
     bulbInst.instanceMatrix.needsUpdate = true;
     if (bulbInst.instanceColor) bulbInst.instanceColor.needsUpdate = true;
     poleInst.computeBoundingSphere();
     armInst.computeBoundingSphere();
+    headInst.computeBoundingSphere();
     bulbInst.computeBoundingSphere();
-    root.add(poleInst, armInst, bulbInst);
+    poleInst.frustumCulled = false;
+    armInst.frustumCulled = false;
+    headInst.frustumCulled = false;
+    bulbInst.frustumCulled = false;
+    root.add(poleInst, armInst, headInst, bulbInst);
   }
 
   // 7. Pursuit Breakers placed directly on 10 key Rockport road junctions!

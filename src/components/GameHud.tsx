@@ -381,11 +381,68 @@ export function GameHud({
           ctx.fillStyle = '#212d42';
           ctx.fill();
           if (node.hasTrafficSignal) {
+            ctx.save();
+            ctx.translate(nx, ny);
+            ctx.fillStyle = '#090d16';
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.78)';
+            ctx.lineWidth = 0.9;
             ctx.beginPath();
-            ctx.arc(nx, ny, 2.2, 0, Math.PI * 2);
-            ctx.fillStyle = '#38bdf8';
+            ctx.roundRect(-2.4, -5.2, 4.8, 10.4, 1.4);
             ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#ff2a3c';
+            ctx.beginPath();
+            ctx.arc(0, -2.9, 1.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ffd000';
+            ctx.beginPath();
+            ctx.arc(0, 0, 1.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#16f56b';
+            ctx.beginPath();
+            ctx.arc(0, 2.9, 1.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
           }
+        }
+
+        // Subtle nearby street labels on the HUD GPS minimap (collision-checked so map stays clean)
+        {
+          ctx.save();
+          ctx.font = '700 8px ui-sans-serif, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const placedMiniLabels: Array<{ x: number; y: number }> = [];
+          const seenMiniStreets = new Set<string>();
+          for (const e of visibleEdges) {
+            if (e.points.length < 3 || seenMiniStreets.has(e.streetName)) continue;
+            const mid = Math.floor(e.points.length / 2);
+            const pm = e.points[mid];
+            const [mx, my] = toMini(pm.x, pm.z);
+            if (mx < 34 || mx > canvasW - 34 || my < 22 || my > canvasH - 22) continue;
+            if (placedMiniLabels.some((p) => Math.abs(p.x - mx) < 74 && Math.abs(p.y - my) < 22)) {
+              continue;
+            }
+            const [x0, y0] = toMini(e.points[mid - 1].x, e.points[mid - 1].z);
+            const [x1, y1] = toMini(e.points[mid + 1].x, e.points[mid + 1].z);
+            let ang = Math.atan2(y1 - y0, x1 - x0);
+            if (ang > Math.PI * 0.5) ang -= Math.PI;
+            if (ang < -Math.PI * 0.5) ang += Math.PI;
+            placedMiniLabels.push({ x: mx, y: my });
+            seenMiniStreets.add(e.streetName);
+            ctx.save();
+            ctx.translate(mx, my);
+            ctx.rotate(ang);
+            ctx.translate(0, -6);
+            ctx.lineWidth = 2.6;
+            ctx.strokeStyle = 'rgba(5, 8, 14, 0.92)';
+            ctx.strokeText(e.streetName, 0, 0);
+            ctx.fillStyle = e.isHighway ? 'rgba(226, 232, 240, 0.78)' : 'rgba(148, 163, 184, 0.72)';
+            ctx.fillText(e.streetName, 0, 0);
+            ctx.restore();
+            if (placedMiniLabels.length >= 6) break;
+          }
+          ctx.restore();
         }
 
         // Real 1-to-1 Rockport Railway Loop (sleepers & steel rails matching moving trains!)

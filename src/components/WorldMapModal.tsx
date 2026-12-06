@@ -14,7 +14,9 @@ import {
   Plus,
   RotateCcw,
   Route,
+  Search,
   Store,
+  TrainFront,
   Trash2,
   Undo2,
   Upload,
@@ -33,10 +35,14 @@ import {
   RACE_EVENTS,
   SAFEHOUSE_POS,
 } from '../game/data';
+import { RAILWAY_STATION_POS, RAILWAY_TRACK_POINTS } from '../game/railwaySystem';
 import {
   computeExactRoadRoute,
   EDGE_POLYLINES,
+  getBiomeAt,
+  getStreetNameForEdge,
   NODE_BY_ID,
+  projectOntoRoadNetwork,
   ROAD_WIDTH,
   ROCKPORT_LANDMARKS,
   ROCKPORT_NODES,
@@ -160,20 +166,104 @@ export function WorldMapModal({
   });
   const [selectedPlace, setSelectedPlace] = useState<SelectedPlace | null>(null);
 
-  // Default to full 2D Overhead Map so every street, district, checkpoint & route is clearly visible immediately
-  const [cameraView, setCameraView] = useState<'top2d' | 'nav3d'>('top2d');
+  // Default to full 2D Overhead Map; supports 2D Overhead, zoomed Street View, and Forward Nav
+  const [cameraView, setCameraView] = useState<'top2d' | 'street' | 'nav3d'>('top2d');
   const [navPlaying, setNavPlaying] = useState(true);
   const [navFollowTarget, setNavFollowTarget] = useState<'route' | 'car'>('route');
 
-  // 2D Overhead camera pan & zoom state (world center + zoom factor where 1.0 = full 10x10km map fits viewport)
+  // 2D Overhead / Street View camera pan & zoom state (1.0 = full 10x10km map fits viewport)
   const [camCenter, setCamCenter] = useState<{ x: number; z: number }>({ x: 0, z: 0 });
   const [camZoom, setCamZoom] = useState<number>(1.04);
   const [hoveredLabel, setHoveredLabel] = useState<string | null>(null);
 
+  // Selected street highlight & sidebar directory tabs
+  const [selectedStreetName, setSelectedStreetName] = useState<string | null>(null);
+  const [sidebarTab, setSidebarTab] = useState<'routes' | 'streets' | 'places'>('routes');
+  const [streetQuery, setStreetQuery] = useState('');
+
   // Layer toggles
+  const [showStreetNames, setShowStreetNames] = useState(true);
+  const [showSignals, setShowSignals] = useState(true);
   const [showBrakingZones, setShowBrakingZones] = useState(true);
   const [showCornerMarkers, setShowCornerMarkers] = useState(true);
   const [showCheckpoints, setShowCheckpoints] = useState(true);
+
+  const allStreets = useMemo(() => {
+    const biomeLabel = (b: string) =>
+      b === 'rosewood'
+        ? 'Rosewood'
+        : b === 'graypoint'
+          ? 'Gray Point'
+          : b === 'camden'
+            ? 'Point Camden'
+            : 'Downtown';
+
+    const byName = new Map<
+      string,
+      {
+        streetName: string;
+        district: string;
+        isHighway: boolean;
+        isBridge: boolean;
+        isTunnel: boolean;
+        centerX: number;
+        centerZ: number;
+        totalLengthM: number;
+        longestSegM: number;
+      }
+    >();
+
+    for (const edge of EDGE_POLYLINES) {
+      if (edge.points.length < 2) continue;
+      let segLen = 0;
+      for (let i = 1; i < edge.points.length; i++) {
+        segLen += Math.hypot(
+          edge.points[i].x - edge.points[i - 1].x,
+          edge.points[i].z - edge.points[i - 1].z,
+        );
+      }
+      const mid = edge.points[Math.floor(edge.points.length / 2)];
+      const existing = byName.get(edge.streetName);
+      if (!existing) {
+        byName.set(edge.streetName, {
+          streetName: edge.streetName,
+          district: biomeLabel(getBiomeAt(mid.x, mid.z)),
+          isHighway: edge.isHighway,
+          isBridge: edge.isBridge,
+          isTunnel: !!edge.isTunnel,
+          centerX: mid.x,
+          centerZ: mid.z,
+          totalLengthM: segLen,
+          longestSegM: segLen,
+        });
+      } else {
+        existing.totalLengthM += segLen;
+        existing.isHighway = existing.isHighway || edge.isHighway;
+        existing.isBridge = existing.isBridge || edge.isBridge;
+        existing.isTunnel = existing.isTunnel || !!edge.isTunnel;
+        if (segLen > existing.longestSegM) {
+          existing.longestSegM = segLen;
+          existing.centerX = mid.x;
+          existing.centerZ = mid.z;
+        }
+      }
+    }
+
+    return Array.from(byName.values()).sort((a, b) => a.streetName.localeCompare(b.streetName));
+  }, []);
+
+  const filteredStreets = useMemo(() => {
+    const q = streetQuery.trim().toLowerCase();
+    if (!q) return allStreets;
+    return allStreets.filter(
+      (s) => s.streetName.toLowerCase().includes(q) || s.district.toLowerCase().includes(q),
+    );
+  }, [allStreets, streetQuery]);
+
+  const selectedStreetInfo = useMemo(
+    () => (selectedStreetName ? allStreets.find((s) => s.streetName === selectedStreetName) ?? null : null),
+    [allStreets, selectedStreetName],
+  );
 
   // Interactive Route Tracing mode (for uploaded maps or custom routes)
   const [traceMode, setTraceMode] = useState(false);
@@ -771,12 +861,12 @@ export function WorldMapModal({
         }
       }
 
-      // Set up world-to-canvas transform depending on mode ('top2d' vs 'nav3d')
+      // Set up world-to-canvas transform depending on mode ('top2d' | 'street' vs 'nav3d')
       let pxPerMeter: number;
       let screenOf: (wx: number, wz: number) => { sx: number; sy: number };
 
       ctx.save();
-      if (cameraView === 'top2d') {
+      if (cameraView === 'top2d' || cameraView === 'street') {
         const tf = getTop2DTransform(w, h);
         pxPerMeter = tf.pxPerMeter;
         screenOf = tf.worldToScreen;
@@ -785,7 +875,7 @@ export function WorldMapModal({
         ctx.translate(-camCenter.x, -camCenter.z);
       } else {
         // Forward-facing GPS Nav mode: vehicle positioned lower-center, heading straight UP
-        pxPerMeter = ((Math.min(w, h) * 0.94) / WORLD_SIZE) * Math.max(2.2, camZoom * 2.2);
+        pxPerMeter = ((Math.min(w, h) * 0.94) / WORLD_SIZE) * Math.max(2.4, camZoom * 2.3);
         const anchorX = w * 0.5;
         const anchorY = h * 0.72;
         const rot = -st.camHeadingRad - Math.PI * 0.5;
@@ -982,26 +1072,71 @@ export function WorldMapModal({
 
         // Road shoulders / borders
         strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#3b4a62', 4.6, 56);
-        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#526582', 6.4, 78);
+        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#586c8c', 6.8, 82);
         // Asphalt decks
         strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#1e2839', 3.2, 40);
-        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#2a374d', 4.6, 56);
+        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#2a374d', 5.0, 60);
+        // Crisp dashed lane centerlines
+        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge, 'rgba(148, 163, 184, 0.25)', 0.9, 6, [5, 7]);
+        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge, 'rgba(226, 232, 240, 0.36)', 1.2, 8, [7, 6]);
         // Bridges
-        strokeEdges((e) => e.isBridge && !e.isEscapeBridge, 'rgba(56, 189, 248, 0.65)', 6.8, 76, [6, 5]);
-        strokeEdges((e) => e.isBridge && !e.isEscapeBridge, '#24344c', 4.2, 48);
-        // Tunnels
-        strokeEdges((e) => !!e.isTunnel, '#0b1324', 6.4, 72);
-        strokeEdges((e) => !!e.isTunnel, 'rgba(34, 211, 238, 0.78)', 2.4, 24, [8, 6]);
+        strokeEdges((e) => e.isBridge && !e.isEscapeBridge, 'rgba(56, 189, 248, 0.7)', 7.0, 80, [6, 5]);
+        strokeEdges((e) => e.isBridge && !e.isEscapeBridge, '#24344c', 4.4, 52);
+        // Tunnels + portal rings
+        strokeEdges((e) => !!e.isTunnel, '#0b1324', 6.8, 76);
+        strokeEdges((e) => !!e.isTunnel, 'rgba(34, 211, 238, 0.82)', 2.4, 24, [8, 6]);
+        for (const edge of EDGE_POLYLINES) {
+          if (!edge.isTunnel || edge.points.length < 4) continue;
+          for (const pt of [edge.points[1], edge.points[edge.points.length - 2]]) {
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.z, Math.max(36, 4 / pxPerMeter), 0, Math.PI * 2);
+            ctx.fillStyle = '#070b14';
+            ctx.fill();
+            ctx.strokeStyle = '#22d3ee';
+            ctx.lineWidth = Math.max(12, 1.5 / pxPerMeter);
+            ctx.stroke();
+          }
+        }
         // Old Escape Bridge (dashed magenta)
-        strokeEdges((e) => !!e.isEscapeBridge, 'rgba(255, 0, 127, 0.75)', 4.2, 48, [8, 6]);
+        strokeEdges((e) => !!e.isEscapeBridge, 'rgba(255, 0, 127, 0.78)', 4.4, 50, [8, 6]);
+
+        // Highlight currently selected street across ALL of its segments!
+        if (selectedStreetName) {
+          strokeEdges((e) => e.streetName === selectedStreetName, 'rgba(251, 191, 36, 0.34)', 14, 130);
+          strokeEdges((e) => e.streetName === selectedStreetName, '#fbbf24', 5.2, 54);
+          strokeEdges((e) => e.streetName === selectedStreetName, '#fef3c7', 1.6, 16);
+        }
+
+        // Continuous Rockport Railway Loop (sleepers + steel rail matching live moving trains!)
+        if (RAILWAY_TRACK_POINTS.length >= 2) {
+          const drawRail = (color: string, minPx: number, worldW: number, dashPx?: number[]) => {
+            ctx.save();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = Math.max(worldW, minPx / pxPerMeter);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            if (dashPx) ctx.setLineDash(dashPx.map((d) => d / pxPerMeter));
+            ctx.beginPath();
+            RAILWAY_TRACK_POINTS.forEach((pt, idx) => {
+              if (idx === 0) ctx.moveTo(pt.x, pt.z);
+              else ctx.lineTo(pt.x, pt.z);
+            });
+            ctx.closePath();
+            ctx.stroke();
+            ctx.restore();
+          };
+          drawRail('rgba(8, 12, 20, 0.94)', 5.2, 56);
+          drawRail('rgba(251, 191, 36, 0.75)', 2.0, 22);
+          drawRail('rgba(248, 250, 252, 0.85)', 3.6, 36, [2, 6]);
+        }
 
         // Intersection node discs
         for (const node of ROCKPORT_NODES) {
           ctx.beginPath();
-          ctx.arc(node.x, node.z, Math.max(26, 2.8 / pxPerMeter), 0, Math.PI * 2);
+          ctx.arc(node.x, node.z, Math.max(28, 3.0 / pxPerMeter), 0, Math.PI * 2);
           ctx.fillStyle = '#243044';
           ctx.fill();
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.48)';
           ctx.lineWidth = 1 / pxPerMeter;
           ctx.stroke();
         }
@@ -1103,15 +1238,17 @@ export function WorldMapModal({
       ctx.restore(); // Back to crisp screen-space coordinates for labels, pins, icons & player arrow
 
       // ────────────────────────────────────────────────────────────────────────
-      // LAYER 3: SCREEN-SPACE LABELS, PINS, CHECKPOINTS, FLAGS & PLAYER ARROW
+      // LAYER 3: SCREEN-SPACE STREET NAMES, SIGNALS, RAILWAY, PINS & PLAYER ARROW (VISIBLE IN ALL VIEWS!)
       // ────────────────────────────────────────────────────────────────────────
-      if (!customTrack && cameraView === 'top2d') {
-        // District Labels
+      if (!customTrack) {
+        const effectiveZoom = cameraView === 'nav3d' ? Math.max(2.4, camZoom * 2.3) : camZoom;
+
+        // 1. District Labels (subtle backdrop in every view)
         const districtLabels: Array<{ name: string; sub: string; u: number; v: number; color: string }> = [
-          { name: 'ROSEWOOD', sub: 'HILLS & CAMPUS', u: 0.28, v: 0.24, color: 'rgba(148, 163, 184, 0.58)' },
-          { name: 'GRAY POINT', sub: 'CANYON & CLIFFS', u: 0.76, v: 0.24, color: 'rgba(148, 163, 184, 0.58)' },
-          { name: 'DOWNTOWN', sub: 'ROCKPORT CORE', u: 0.27, v: 0.76, color: 'rgba(148, 163, 184, 0.58)' },
-          { name: 'POINT CAMDEN', sub: 'BEACH & PORT', u: 0.76, v: 0.72, color: 'rgba(148, 163, 184, 0.58)' },
+          { name: 'ROSEWOOD', sub: 'HILLS & CAMPUS', u: 0.26, v: 0.23, color: 'rgba(148, 163, 184, 0.52)' },
+          { name: 'GRAY POINT', sub: 'CANYON & CLIFFS', u: 0.76, v: 0.23, color: 'rgba(148, 163, 184, 0.52)' },
+          { name: 'DOWNTOWN', sub: 'ROCKPORT CORE', u: 0.27, v: 0.76, color: 'rgba(148, 163, 184, 0.52)' },
+          { name: 'POINT CAMDEN', sub: 'BEACH & PORT', u: 0.77, v: 0.73, color: 'rgba(148, 163, 184, 0.52)' },
         ];
         ctx.save();
         ctx.textAlign = 'center';
@@ -1119,6 +1256,7 @@ export function WorldMapModal({
         for (const dl of districtLabels) {
           const wp = uvToWorld(dl.u, dl.v);
           const { sx, sy } = screenOf(wp.x, wp.z);
+          if (sx < -80 || sx > w + 80 || sy < -40 || sy > h + 40) continue;
           ctx.font = '800 12px ui-sans-serif, system-ui, sans-serif';
           ctx.fillStyle = dl.color;
           ctx.fillText(dl.name, sx, sy);
@@ -1128,7 +1266,215 @@ export function WorldMapModal({
         }
         ctx.restore();
 
-        // Landmarks
+        // 2. Traffic Signal Junction Indicators (showing every signalized intersection!)
+        if (showSignals) {
+          for (const node of ROCKPORT_NODES) {
+            if (!node.hasTrafficSignal || node.isEscapeBridge) continue;
+            const { sx, sy } = screenOf(node.x, node.z);
+            if (sx < -16 || sx > w + 16 || sy < -16 || sy > h + 16) continue;
+            ctx.save();
+            ctx.translate(sx, sy);
+            if (effectiveZoom >= 1.75) {
+              // Crisp mini 3-lens traffic signal housing badge at street zoom!
+              ctx.fillStyle = '#090d16';
+              ctx.strokeStyle = 'rgba(148, 163, 184, 0.8)';
+              ctx.lineWidth = 1.1;
+              ctx.beginPath();
+              ctx.roundRect(-3.6, -7.8, 7.2, 15.6, 2.2);
+              ctx.fill();
+              ctx.stroke();
+
+              ctx.fillStyle = '#ff2a3c';
+              ctx.beginPath();
+              ctx.arc(0, -4.4, 1.65, 0, Math.PI * 2);
+              ctx.fill();
+
+              ctx.fillStyle = '#ffd000';
+              ctx.beginPath();
+              ctx.arc(0, 0, 1.65, 0, Math.PI * 2);
+              ctx.fill();
+
+              ctx.fillStyle = '#16f56b';
+              ctx.beginPath();
+              ctx.arc(0, 4.4, 1.65, 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              // Clean compact traffic light beacon dot in full-city view
+              ctx.beginPath();
+              ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
+              ctx.fillStyle = '#090d16';
+              ctx.fill();
+              ctx.beginPath();
+              ctx.arc(0, 0, 1.7, 0, Math.PI * 2);
+              ctx.fillStyle = '#22c55e';
+              ctx.fill();
+            }
+            ctx.restore();
+          }
+        }
+
+        // 3. ALL Street Names aligned cleanly to every street with screen-space overlap avoidance!
+        if (showStreetNames) {
+          const placedBoxes: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+          const labeledNames = new Set<string>();
+          const candidates = EDGE_POLYLINES.map((edge) => {
+            const pFirst = edge.points[0];
+            const pLast = edge.points[edge.points.length - 1];
+            const span = Math.hypot(pLast.x - pFirst.x, pLast.z - pFirst.z);
+            const isSel = selectedStreetName === edge.streetName;
+            const priority =
+              (isSel ? 10000 : 0) +
+              (edge.isTunnel || edge.isBridge ? 2200 : 0) +
+              (edge.isHighway ? 1400 : 0) +
+              span;
+            return { edge, priority, isSel };
+          }).sort((a, b) => b.priority - a.priority);
+
+          ctx.save();
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const fontSize = effectiveZoom >= 2.2 ? 10 : effectiveZoom >= 1.45 ? 9.2 : 8.4;
+
+          for (const { edge, isSel } of candidates) {
+            if (edge.points.length < 2) continue;
+            // In full city zoom, deduplicate multi-segment streets; zoomed in, label repeat long segments too
+            if (effectiveZoom < 2.2 && labeledNames.has(edge.streetName) && !isSel) continue;
+
+            const mid = Math.floor(edge.points.length / 2);
+            const pm = edge.points[mid];
+            const pPrev = edge.points[Math.max(0, mid - 1)];
+            const pNext = edge.points[Math.min(edge.points.length - 1, mid + 1)];
+            const sMid = screenOf(pm.x, pm.z);
+            if (sMid.sx < 22 || sMid.sx > w - 22 || sMid.sy < 20 || sMid.sy > h - 20) continue;
+
+            const sStart = screenOf(edge.points[0].x, edge.points[0].z);
+            const sEnd = screenOf(
+              edge.points[edge.points.length - 1].x,
+              edge.points[edge.points.length - 1].z,
+            );
+            const screenLen = Math.hypot(sEnd.sx - sStart.sx, sEnd.sy - sStart.sy);
+            if (!isSel && screenLen < (effectiveZoom >= 2.0 ? 28 : 42)) continue;
+
+            const s0 = screenOf(pPrev.x, pPrev.z);
+            const s1 = screenOf(pNext.x, pNext.z);
+            let ang = Math.atan2(s1.sy - s0.sy, s1.sx - s0.sx);
+            if (ang > Math.PI * 0.5) ang -= Math.PI;
+            if (ang < -Math.PI * 0.5) ang += Math.PI;
+
+            const labelText = edge.streetName;
+            ctx.font = `${isSel ? '800' : '700'} ${isSel ? fontSize + 1.2 : fontSize}px ui-sans-serif, system-ui, sans-serif`;
+            const tw = ctx.measureText(labelText).width;
+            const padX = effectiveZoom >= 2.2 ? 4 : 6;
+            const padY = effectiveZoom >= 2.2 ? 3 : 5;
+            // Screen-space bounding box of rotated label
+            const absC = Math.abs(Math.cos(ang));
+            const absS = Math.abs(Math.sin(ang));
+            const halfW = (tw * absC + fontSize * absS) * 0.5 + padX;
+            const halfH = (tw * absS + fontSize * absC) * 0.5 + padY;
+            const box = {
+              x0: sMid.sx - halfW,
+              y0: sMid.sy - halfH,
+              x1: sMid.sx + halfW,
+              y1: sMid.sy + halfH,
+            };
+
+            if (!isSel) {
+              let overlaps = false;
+              for (const b of placedBoxes) {
+                if (box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0) {
+                  overlaps = true;
+                  break;
+                }
+              }
+              if (overlaps) continue;
+            }
+            placedBoxes.push(box);
+            labeledNames.add(edge.streetName);
+
+            ctx.save();
+            ctx.translate(sMid.sx, sMid.sy);
+            ctx.rotate(ang);
+            ctx.translate(0, -7);
+
+            if (isSel) {
+              ctx.fillStyle = 'rgba(12, 18, 30, 0.94)';
+              ctx.strokeStyle = '#fbbf24';
+              ctx.lineWidth = 1.4;
+              ctx.beginPath();
+              ctx.roundRect(-tw * 0.5 - 6, -fontSize * 0.72, tw + 12, fontSize * 1.45, 4);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = '#fef3c7';
+              ctx.fillText(labelText, 0, 0.5);
+            } else {
+              ctx.lineWidth = 3.2;
+              ctx.strokeStyle = 'rgba(5, 8, 15, 0.94)';
+              ctx.strokeText(labelText, 0, 0);
+              ctx.fillStyle = edge.isTunnel
+                ? '#67e8f9'
+                : edge.isBridge
+                  ? '#bae6fd'
+                  : edge.isHighway
+                    ? '#e2e8f0'
+                    : '#94a3b8';
+              ctx.fillText(labelText, 0, 0);
+            }
+            ctx.restore();
+          }
+          ctx.restore();
+        }
+
+        // 4. Rockport Central Station & Live Moving Trains on the Railway Loop!
+        {
+          const { sx, sy } = screenOf(RAILWAY_STATION_POS.x, RAILWAY_STATION_POS.z);
+          if (sx >= -24 && sx <= w + 24 && sy >= -24 && sy <= h + 24) {
+            ctx.save();
+            ctx.translate(sx, sy);
+            ctx.fillStyle = '#0c1322';
+            ctx.strokeStyle = '#fbbf24';
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.roundRect(-7, -7, 14, 14, 3);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#fbbf24';
+            ctx.font = '900 8px ui-monospace, SFMono-Regular, monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('R', 0, 0.5);
+            if (effectiveZoom >= 1.2) {
+              ctx.font = '700 9px ui-sans-serif, system-ui, sans-serif';
+              ctx.lineWidth = 2.8;
+              ctx.strokeStyle = 'rgba(5, 8, 15, 0.92)';
+              ctx.strokeText('Central Station', 0, -13);
+              ctx.fillStyle = '#fde68a';
+              ctx.fillText('Central Station', 0, -13);
+            }
+            ctx.restore();
+          }
+
+          // Live Moving Trains from HUD minimap entities
+          const liveTrains = (hud?.minimap ?? []).filter((e) => e.kind === 'train');
+          for (const tr of liveTrains) {
+            const { sx: tx, sy: ty } = screenOf(tr.x, tr.z);
+            if (tx < -18 || tx > w + 18 || ty < -18 || ty > h + 18) continue;
+            ctx.save();
+            ctx.translate(tx, ty);
+            const rotOff =
+              cameraView === 'nav3d' ? -st.camHeadingRad - Math.PI * 0.5 : 0;
+            ctx.rotate(tr.heading + rotOff);
+            ctx.fillStyle = '#fbbf24';
+            ctx.strokeStyle = '#050810';
+            ctx.lineWidth = 1.2;
+            ctx.fillRect(-3.2, -9, 6.4, 18);
+            ctx.strokeRect(-3.2, -9, 6.4, 18);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(-2, 5.5, 4, 2.5);
+            ctx.restore();
+          }
+        }
+
+        // 5. Landmarks
         for (const lm of landmarkPlaces) {
           const { sx, sy } = screenOf(lm.x, lm.z);
           if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
@@ -1142,16 +1488,19 @@ export function WorldMapModal({
           ctx.fill();
           ctx.stroke();
 
-          if (camZoom >= 1.35 || isSel) {
+          if (effectiveZoom >= 1.25 || isSel) {
             ctx.font = '700 9.5px ui-sans-serif, system-ui, sans-serif';
-            ctx.fillStyle = '#e2e8f0';
+            ctx.lineWidth = 2.8;
+            ctx.strokeStyle = 'rgba(5, 8, 15, 0.9)';
             ctx.textAlign = 'center';
+            ctx.strokeText(lm.name, sx, sy - 10);
+            ctx.fillStyle = '#e2e8f0';
             ctx.fillText(lm.name, sx, sy - 10);
           }
           ctx.restore();
         }
 
-        // Shops & Safehouse
+        // 6. Shops & Safehouse
         for (const sh of shops) {
           const { sx, sy } = screenOf(sh.x, sh.z);
           if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
@@ -1171,31 +1520,36 @@ export function WorldMapModal({
           ctx.fill();
 
           ctx.font = '700 9.5px ui-sans-serif, system-ui, sans-serif';
-          ctx.fillStyle = sh.color;
+          ctx.lineWidth = 2.8;
+          ctx.strokeStyle = 'rgba(5, 8, 15, 0.92)';
           ctx.textAlign = 'center';
+          ctx.strokeText(sh.name.replace('Rockport ', ''), 0, 17);
+          ctx.fillStyle = sh.color;
           ctx.fillText(sh.name.replace('Rockport ', ''), 0, 17);
           ctx.restore();
         }
 
-        // Old Broken Bridge pin
+        // 7. Old Broken Bridge pin
         {
           const { sx, sy } = screenOf(brokenBridgePlace.x, brokenBridgePlace.z);
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(sx, sy, 6, 0, Math.PI * 2);
-          ctx.fillStyle = '#190713';
-          ctx.strokeStyle = '#ff007f';
-          ctx.lineWidth = 2;
-          ctx.fill();
-          ctx.stroke();
-          ctx.font = '700 9px ui-monospace, SFMono-Regular, monospace';
-          ctx.fillStyle = '#ff7ab8';
-          ctx.textAlign = 'center';
-          ctx.fillText('OLD BRIDGE', sx, sy - 10);
-          ctx.restore();
+          if (sx >= -24 && sx <= w + 24 && sy >= -24 && sy <= h + 24) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+            ctx.fillStyle = '#190713';
+            ctx.strokeStyle = '#ff007f';
+            ctx.lineWidth = 2;
+            ctx.fill();
+            ctx.stroke();
+            ctx.font = '700 9px ui-monospace, SFMono-Regular, monospace';
+            ctx.fillStyle = '#ff7ab8';
+            ctx.textAlign = 'center';
+            ctx.fillText('OLD BRIDGE', sx, sy - 10);
+            ctx.restore();
+          }
         }
 
-        // Available Race Event Start Pins
+        // 8. Available Race Event Start Pins
         for (const ev of availableEvents) {
           const startPt = (ev.routePoints ?? ev.waypoints)[0];
           if (!startPt) continue;
@@ -1221,9 +1575,27 @@ export function WorldMapModal({
           ctx.restore();
         }
 
-        // Live Accidents
+        // 9. Live Police Cruisers & Accidents
+        const liveCops = (hud?.minimap ?? []).filter(
+          (e) => e.kind === 'cop' || e.kind === 'rhino',
+        );
+        for (const cop of liveCops) {
+          const { sx, sy } = screenOf(cop.x, cop.z);
+          if (sx < -16 || sx > w + 16 || sy < -16 || sy > h + 16) continue;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
+          ctx.fillStyle = Math.floor(now / 180) % 2 === 0 ? '#ef4444' : '#3b82f6';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.2;
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
         for (const acc of liveAccidents) {
           const { sx, sy } = screenOf(acc.x, acc.z);
+          if (sx < -18 || sx > w + 18 || sy < -18 || sy > h + 18) continue;
           ctx.save();
           ctx.translate(sx, sy);
           ctx.beginPath();
@@ -1352,7 +1724,7 @@ export function WorldMapModal({
         const { sx, sy } = screenOf(previewPos.x, previewPos.z);
         ctx.save();
         ctx.translate(sx, sy);
-        if (cameraView === 'top2d') {
+        if (cameraView === 'top2d' || cameraView === 'street') {
           ctx.rotate(previewPos.headingRad + Math.PI * 0.5);
         }
         ctx.beginPath();
@@ -1396,6 +1768,9 @@ export function WorldMapModal({
     customImgVersion,
     primaryAnalysis,
     primaryRoutePoints,
+    showStreetNames,
+    showSignals,
+    selectedStreetName,
     showBrakingZones,
     showCornerMarkers,
     showCheckpoints,
@@ -1417,17 +1792,18 @@ export function WorldMapModal({
     career.completedEventIds,
     hud?.gpsTarget,
     hud?.race,
+    hud?.minimap,
     getTop2DTransform,
   ]);
 
-  // Pointer interaction on the 2D canvas (Pan, Zoom, Hit-Testing Pins, Trace Route Waypoints)
+  // Pointer interaction on the 2D / Street canvas (Pan, Zoom, Hit-Testing Pins, Trace Route Waypoints)
   const getCanvasLocal = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     return { lx: e.clientX - rect.left, ly: e.clientY - rect.top };
   };
 
   const handlePointerDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (cameraView !== 'top2d') return;
+    if (cameraView === 'nav3d') return;
     dragRef.current = {
       active: true,
       moved: false,
@@ -1439,7 +1815,7 @@ export function WorldMapModal({
   };
 
   const handlePointerMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (cameraView !== 'top2d') return;
+    if (cameraView === 'nav3d') return;
     const { lx, ly } = getCanvasLocal(e);
     const tf = getTop2DTransform(canvasSize.w, canvasSize.h);
 
@@ -1492,6 +1868,23 @@ export function WorldMapModal({
         return;
       }
     }
+    // Live Street Name Hover Readout over any Rockport street, highway, bridge, or tunnel!
+    const wHover = tf.screenToWorld(lx, ly);
+    const roadHit = projectOntoRoadNetwork(wHover.x, wHover.z, true);
+    if (roadHit.dist < Math.max(95, 220 / camZoom)) {
+      const b = getBiomeAt(wHover.x, wHover.z);
+      const bName =
+        b === 'rosewood'
+          ? 'Rosewood'
+          : b === 'graypoint'
+            ? 'Gray Point'
+            : b === 'camden'
+              ? 'Point Camden'
+              : 'Downtown';
+      const streetLabel = getStreetNameForEdge(roadHit.edgeId);
+      setHoveredLabel(`${streetLabel} · ${bName}`);
+      return;
+    }
     setHoveredLabel(null);
   };
 
@@ -1499,7 +1892,7 @@ export function WorldMapModal({
     const wasMoved = dragRef.current.moved;
     dragRef.current.active = false;
     dragRef.current.moved = false;
-    if (cameraView !== 'top2d' || wasMoved) return;
+    if (cameraView === 'nav3d' || wasMoved) return;
 
     const { lx, ly } = getCanvasLocal(e);
     const tf = getTop2DTransform(canvasSize.w, canvasSize.h);
@@ -1675,17 +2068,20 @@ export function WorldMapModal({
               className={`block w-full h-full ${
                 traceMode
                   ? 'cursor-crosshair'
-                  : cameraView === 'top2d'
+                  : cameraView !== 'nav3d'
                     ? 'cursor-grab active:cursor-grabbing'
                     : 'cursor-default'
               }`}
             />
 
-            {/* TOP-LEFT CAMERA & TRACE CONTROLS */}
+            {/* TOP-LEFT CAMERA & TRACE CONTROLS (3 FULL VIEWS: 2D OVERHEAD, STREET VIEW, FORWARD NAV) */}
             <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5">
               <div className="flex items-center rounded-lg bg-[#070b14]/94 border border-slate-700/80 p-0.5">
                 <button
-                  onClick={() => setCameraView('top2d')}
+                  onClick={() => {
+                    setCameraView('top2d');
+                    if (camZoom > 2.2) setCamZoom(1.04);
+                  }}
                   className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     cameraView === 'top2d'
                       ? 'bg-[#00f0ff] text-[#050810]'
@@ -1693,6 +2089,25 @@ export function WorldMapModal({
                   }`}
                 >
                   2D Overhead
+                </button>
+                <button
+                  onClick={() => {
+                    setTraceMode(false);
+                    setCameraView('street');
+                    if (selectedStreetInfo) {
+                      setCamCenter({ x: selectedStreetInfo.centerX, z: selectedStreetInfo.centerZ });
+                    } else {
+                      setCamCenter({ x: playerX, z: playerZ });
+                    }
+                    setCamZoom(3.0);
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    cameraView === 'street'
+                      ? 'bg-[#00f0ff] text-[#050810]'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Street View
                 </button>
                 <button
                   onClick={() => {
@@ -1840,10 +2255,34 @@ export function WorldMapModal({
               </div>
             )}
 
-            {/* BOTTOM-LEFT LAYER TOGGLES & HOVER READOUT */}
+            {/* BOTTOM-LEFT LAYER TOGGLES & LIVE STREET HOVER READOUT */}
             {!traceMode && (
               <div className="absolute bottom-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-                <div className="flex items-center gap-1.5 pointer-events-auto">
+                <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+                  {!customTrack && (
+                    <>
+                      <button
+                        onClick={() => setShowStreetNames((v) => !v)}
+                        className={`px-2 py-1 rounded-md text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
+                          showStreetNames
+                            ? 'bg-[#091c2a]/95 text-sky-300 border-sky-400/60'
+                            : 'bg-[#070b14]/90 text-slate-400 border-slate-700/80'
+                        }`}
+                      >
+                        Streets
+                      </button>
+                      <button
+                        onClick={() => setShowSignals((v) => !v)}
+                        className={`px-2 py-1 rounded-md text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
+                          showSignals
+                            ? 'bg-[#081f17]/95 text-emerald-300 border-emerald-500/60'
+                            : 'bg-[#070b14]/90 text-slate-400 border-slate-700/80'
+                        }`}
+                      >
+                        Signals
+                      </button>
+                    </>
+                  )}
                   <button
                     onClick={() => setShowBrakingZones((v) => !v)}
                     className={`px-2 py-1 rounded-md text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
@@ -1876,12 +2315,12 @@ export function WorldMapModal({
                   </button>
                 </div>
 
-                <div className="px-2.5 py-1 rounded-md bg-[#070b14]/92 border border-slate-800 text-[11px] font-mono-num text-slate-300 truncate max-w-[260px]">
+                <div className="px-2.5 py-1 rounded-md bg-[#070b14]/94 border border-slate-700/90 text-[11px] font-mono-num text-cyan-200 truncate max-w-[290px]">
                   {hoveredLabel
                     ? hoveredLabel
                     : customTrack
                       ? 'Drag to pan · Scroll to zoom'
-                      : 'Click any road for GPS · Drag to pan'}
+                      : 'Hover any street · Click road for GPS'}
                 </div>
               </div>
             )}
@@ -2088,8 +2527,104 @@ export function WorldMapModal({
                 </section>
               )}
 
-              {/* STREET RACE ROUTES LIST */}
+              {/* SIDEBAR NAVIGATION TABS: ROUTES | ALL STREETS | PLACES */}
               {!customTrack && (
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0c121e] border border-slate-800/90">
+                  <button
+                    onClick={() => setSidebarTab('routes')}
+                    className={`py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      sidebarTab === 'routes'
+                        ? 'bg-[#00f0ff] text-[#050810]'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Routes ({availableEvents.length})
+                  </button>
+                  <button
+                    onClick={() => setSidebarTab('streets')}
+                    className={`py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      sidebarTab === 'streets'
+                        ? 'bg-[#00f0ff] text-[#050810]'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Streets ({allStreets.length})
+                  </button>
+                  <button
+                    onClick={() => setSidebarTab('places')}
+                    className={`py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      sidebarTab === 'places'
+                        ? 'bg-[#00f0ff] text-[#050810]'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Places
+                  </button>
+                </div>
+              )}
+
+              {/* SELECTED STREET INSPECTOR CARD */}
+              {!customTrack && selectedStreetInfo && (
+                <section className="rounded-xl bg-[#18140a] border border-amber-400/55 p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-amber-300">
+                        {selectedStreetInfo.district} ·{' '}
+                        {selectedStreetInfo.isTunnel
+                          ? 'Tunnel'
+                          : selectedStreetInfo.isBridge
+                            ? 'Bridge'
+                            : selectedStreetInfo.isHighway
+                              ? 'Highway'
+                              : 'City Street'}
+                      </div>
+                      <h3 className="text-base font-bold text-white truncate mt-0.5">
+                        {selectedStreetInfo.streetName}
+                      </h3>
+                      <p className="text-xs font-mono-num text-slate-400 mt-0.5">
+                        {(selectedStreetInfo.totalLengthM / 1000).toFixed(2)} km highlighted on map
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => setSelectedStreetName(null)}
+                      className="text-slate-400 hover:text-white p-1 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      onClick={() =>
+                        onSetGps(
+                          selectedStreetInfo.centerX,
+                          selectedStreetInfo.centerZ,
+                          selectedStreetInfo.streetName,
+                        )
+                      }
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#00f0ff] hover:bg-[#5ef7ff] text-[#050810] cursor-pointer whitespace-nowrap"
+                    >
+                      <Route className="w-3.5 h-3.5" />
+                      <span>Set GPS</span>
+                    </button>
+                    <button
+                      onClick={() =>
+                        onTeleport(
+                          selectedStreetInfo.centerX,
+                          selectedStreetInfo.centerZ,
+                          selectedStreetInfo.streetName,
+                        )
+                      }
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#162033] hover:bg-[#1e2c45] text-white border border-slate-700 cursor-pointer whitespace-nowrap"
+                    >
+                      <Compass className="w-3.5 h-3.5 text-amber-300" />
+                      <span>Fast Travel</span>
+                    </button>
+                  </div>
+                </section>
+              )}
+
+              {/* TAB 1: STREET RACE ROUTES LIST */}
+              {!customTrack && sidebarTab === 'routes' && (
                 <section className="space-y-2">
                   <div className="flex items-center justify-between">
                     <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
@@ -2143,9 +2678,151 @@ export function WorldMapModal({
                 </section>
               )}
 
-              {/* FAST TRAVEL · DISTRICTS & TUNNELS (GUARANTEED NEVER CUT OFF!) */}
+              {/* TAB 2: COMPLETE ALL-STREETS DIRECTORY (EVERY ROCKPORT STREET, HIGHWAY, BRIDGE & TUNNEL) */}
+              {!customTrack && sidebarTab === 'streets' && (
+                <section className="space-y-2.5">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={streetQuery}
+                      onChange={(e) => setStreetQuery(e.target.value)}
+                      placeholder="Search any street, highway, bridge..."
+                      className="w-full pl-8 pr-3 py-2 rounded-lg bg-[#0c121e] border border-slate-700/90 focus:border-[#00f0ff] outline-none text-xs text-white placeholder:text-slate-500"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    {filteredStreets.map((st) => {
+                      const isSel = selectedStreetName === st.streetName;
+                      return (
+                        <button
+                          key={st.streetName}
+                          onClick={() => {
+                            setSelectedStreetName(st.streetName);
+                            setCameraView('street');
+                            setCamCenter({ x: st.centerX, z: st.centerZ });
+                            setCamZoom(2.8);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                            isSel
+                              ? 'bg-[#1a1509] border-amber-400/80 text-white'
+                              : 'bg-[#0c121e] border-slate-800/90 hover:border-slate-600 text-slate-200'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold truncate">{st.streetName}</div>
+                            <div className="text-[10px] font-mono-num text-slate-400 mt-0.5">
+                              {st.district} · {(st.totalLengthM / 1000).toFixed(2)} km
+                            </div>
+                          </div>
+                          <span
+                            className={`text-[9px] font-mono-num font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                              st.isTunnel
+                                ? 'bg-cyan-950 text-cyan-300 border border-cyan-500/40'
+                                : st.isBridge
+                                  ? 'bg-sky-950 text-sky-300 border border-sky-500/40'
+                                  : st.isHighway
+                                    ? 'bg-amber-950 text-amber-300 border border-amber-500/40'
+                                    : 'bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            {st.isTunnel
+                              ? 'Tunnel'
+                              : st.isBridge
+                                ? 'Bridge'
+                                : st.isHighway
+                                  ? 'Hwy'
+                                  : 'Street'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* TAB 3: PLACES, SHOPS, LANDMARKS, RAILWAY STATION & DISTRICTS */}
+              {!customTrack && sidebarTab === 'places' && (
+                <section className="space-y-3">
+                  <div className="space-y-1.5">
+                    <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
+                      Shops &amp; Rail Hub
+                    </h4>
+                    {shops.map((sh) => (
+                      <button
+                        key={sh.id}
+                        onClick={() => {
+                          setSelectedPlace(sh);
+                          setSelectedEvent(null);
+                          setCameraView('street');
+                          setCamCenter({ x: sh.x, z: sh.z });
+                          setCamZoom(2.6);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-lg bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-[#00f0ff]/55 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">{sh.name}</div>
+                          <div className="text-[10px] text-slate-400 truncate">{sh.district}</div>
+                        </div>
+                        <span
+                          className="w-2.5 h-2.5 rounded-sm shrink-0"
+                          style={{ backgroundColor: sh.color }}
+                        />
+                      </button>
+                    ))}
+                    <button
+                      onClick={() => {
+                        setCameraView('street');
+                        setCamCenter({ x: RAILWAY_STATION_POS.x, z: RAILWAY_STATION_POS.z });
+                        setCamZoom(2.8);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-lg bg-[#0c121e] hover:bg-[#1a160c] border border-slate-800 hover:border-amber-400/60 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-amber-200 truncate flex items-center gap-1.5">
+                          <TrainFront className="w-3.5 h-3.5 text-amber-400" />
+                          <span>Rockport Central Station</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate">
+                          Rosewood Rail Loop · Live Express Trains
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
+                      City Landmarks ({landmarkPlaces.length})
+                    </h4>
+                    {landmarkPlaces.map((lm) => (
+                      <button
+                        key={lm.id}
+                        onClick={() => {
+                          setSelectedPlace(lm);
+                          setSelectedEvent(null);
+                          setCameraView('street');
+                          setCamCenter({ x: lm.x, z: lm.z });
+                          setCamZoom(2.5);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-lg bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-slate-600 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">{lm.name}</div>
+                          <div className="text-[10px] text-slate-400 truncate">{lm.district}</div>
+                        </div>
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: lm.color }}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* FAST TRAVEL · DISTRICTS & TUNNELS (ALWAYS ACCESSIBLE!) */}
               {!customTrack && (
-                <section className="space-y-2 pt-1 border-t border-slate-800/80">
+                <section className="space-y-2 pt-2 border-t border-slate-800/80">
                   <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
                     Fast Travel · Districts &amp; Tunnels
                   </h4>
@@ -2172,11 +2849,15 @@ export function WorldMapModal({
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="w-3 h-0.5 bg-[#ff007f] inline-block" />
-                  Braking Zone
+                  Braking
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rotate-45 border border-[#00f0ff] inline-block" />
-                  Checkpoint
+                  <span className="w-3 h-0.5 bg-amber-400 inline-block" />
+                  Railway
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
+                  Traffic Signal
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-[#00f0ff] inline-block" />
