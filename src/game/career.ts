@@ -1,4 +1,4 @@
-import { BLACKLIST_RIVALS, DEFAULT_UPGRADES, getCarSpec } from './data';
+import { BLACKLIST_RIVALS, DEFAULT_UPGRADES, getCarSpec, resolveCarSpecId } from './data';
 import type {
   BlacklistRival,
   CareerState,
@@ -55,7 +55,7 @@ export function createOwnedCar(
 
 export function createInitialCareer(): CareerState {
   const m3 = createOwnedCar('bmw_m3_gtr', undefined, true);
-  const cayman = createOwnedCar('cayman_s', undefined, false);
+  const r8 = createOwnedCar('audi_r8', undefined, false);
   const supra = createOwnedCar('toyota_supra', undefined, false);
   return {
     started: false,
@@ -66,7 +66,7 @@ export function createInitialCareer(): CareerState {
     currentTargetRank: 15,
     finalEscapeActive: false,
     finalEscapeDone: false,
-    ownedCars: [m3, cayman, supra],
+    ownedCars: [m3, r8, supra],
     activeCarId: m3.instanceId,
     completedEventIds: [],
     completedMilestoneIds: [],
@@ -102,10 +102,14 @@ export function loadCareer(): CareerState {
     }
     return {
       ...parsed,
-      ownedCars: parsed.ownedCars.map((c) => ({
-        ...c,
-        visuals: normalizeCarVisuals(c.visuals, c.specId),
-      })),
+      ownedCars: parsed.ownedCars.map((c) => {
+        const canonicalSpecId = resolveCarSpecId(c.specId);
+        return {
+          ...c,
+          specId: canonicalSpecId,
+          visuals: normalizeCarVisuals(c.visuals, canonicalSpecId),
+        };
+      }),
     };
   } catch {
     return createInitialCareer();

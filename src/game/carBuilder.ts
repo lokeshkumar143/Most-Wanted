@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { getBrandBadgeTexture, getBrandWordmarkTexture } from './brandEmblemTextures';
+import { type CarSilhouetteConfig, getCarSilhouette } from './carSilhouettes';
 import {
   createCarLiveryTexture,
   createPoliceLiveryTexture,
@@ -61,7 +63,6 @@ function getHeadlightBeamTexture(): THREE.CanvasTexture {
   canvas.width = 128;
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
-  // Soft longitudinal beam fade: bright near lens (top of open cone), fading smoothly to 0
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
   grad.addColorStop(0.0, 'rgba(245, 251, 255, 0.52)');
   grad.addColorStop(0.22, 'rgba(220, 242, 255, 0.24)');
@@ -96,10 +97,6 @@ function getHeadlightHaloTexture(): THREE.CanvasTexture {
   return cachedHaloTexture;
 }
 
-/**
- * Normalizes ExtrudeGeometry UVs across its post-rotation Z/Y bounding box
- * so vinyl liveries wrap cleanly along the car's sculpted profile.
- */
 function normalizeProfileUVs(geo: THREE.BufferGeometry): void {
   geo.computeBoundingBox();
   const box = geo.boundingBox;
@@ -112,114 +109,279 @@ function normalizeProfileUVs(geo: THREE.BufferGeometry): void {
   for (let i = 0; i < pos.count; i++) {
     const z = pos.getZ(i);
     const y = pos.getY(i);
-    const u = (z - box.min.z) / spanZ;
-    const v = (y - box.min.y) / spanY;
-    uv.setXY(i, u, v);
+    uv.setXY(i, (z - box.min.z) / spanZ, (y - box.min.y) / spanY);
   }
   uv.needsUpdate = true;
 }
 
 /**
- * Smooth curved lower monocoque side profile in exact world coordinates:
- * X = longitudinal car Z (+halfL = front nose, -halfL = rear tail)
- * Y = exact height above road surface (y = 0 is asphalt)
+ * Samples the highest Y vertex of one or more geometries around center X=0 and targetZ
+ * so mounted 3D nose emblems sit 100% flush on every unique car's sculpted hood/nose surface.
  */
-function makeLuxuryBodyProfile(halfL: number, spec: CarSpec): THREE.Shape {
-  const isHatch = spec.bodyStyle === 'hatch';
-  const noseTipY = spec.bodyStyle === 'exotic' ? 0.30 : isHatch ? 0.38 : 0.33;
-  const hoodCrestY = spec.bodyStyle === 'exotic' ? 0.56 : isHatch ? 0.68 : 0.62;
-  const cowlY = spec.bodyStyle === 'exotic' ? 0.72 : isHatch ? 0.80 : 0.76;
-  const haunchY = spec.bodyStyle === 'exotic' ? 0.84 : isHatch ? 0.88 : 0.85;
-  const tailDeckY = isHatch ? 0.86 : 0.80;
+function sampleSurfaceTopY(
+  geos: THREE.BufferGeometry[],
+  targetZ: number,
+  zWindow = 0.14,
+  fallbackY = 0.56,
+): number {
+  let maxY = -Infinity;
+  for (const geo of geos) {
+    const pos = geo.attributes.position;
+    if (!pos) continue;
+    for (let i = 0; i < pos.count; i++) {
+      if (Math.abs(pos.getX(i)) <= 0.22 && Math.abs(pos.getZ(i) - targetZ) <= zWindow) {
+        const y = pos.getY(i);
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  return Number.isFinite(maxY) ? maxY : fallbackY;
+}
 
+/**
+ * Samples the rearmost Z surface coordinate of the extruded body hull around a given Y band
+ * so rear trunk brand badges & chrome brand lettering sit flush on every unique car's tail.
+ */
+function sampleRearFaceZ(
+  geo: THREE.BufferGeometry,
+  minY: number,
+  maxY: number,
+  fallbackZ: number,
+): number {
+  let minZ = Infinity;
+  const pos = geo.attributes.position;
+  if (!pos) return fallbackZ;
+  for (let i = 0; i < pos.count; i++) {
+    if (Math.abs(pos.getX(i)) <= 0.26) {
+      const y = pos.getY(i);
+      if (y >= minY && y <= maxY) {
+        const z = pos.getZ(i);
+        if (z < minZ) minZ = z;
+      }
+    }
+  }
+  return Number.isFinite(minZ) ? minZ : fallbackZ;
+}
+
+/**
+ * Unique per-car lower monocoque fuselage profile driven by CarSilhouetteConfig.
+ */
+function makeCustomBodyProfile(halfL: number, sil: CarSilhouetteConfig): THREE.Shape {
   const s = new THREE.Shape();
-  // Start at low front splitter base
-  s.moveTo(halfL * 0.94, 0.21);
-  // Swept aerodynamic nose lip curving smoothly up to the hood edge
-  s.quadraticCurveTo(halfL * 1.03, 0.26, halfL * 1.0, noseTipY + 0.08);
-  // Low sculpted hood sloping up toward the windshield cowl
-  s.bezierCurveTo(
-    halfL * 0.92,
-    hoodCrestY,
-    halfL * 0.56,
-    cowlY - 0.03,
-    halfL * 0.24,
-    cowlY,
-  );
-  // Sleek waist & rising muscular rear haunch shoulder
-  s.bezierCurveTo(
-    -halfL * 0.06,
-    cowlY + 0.02,
-    -halfL * 0.38,
-    haunchY + 0.03,
-    -halfL * 0.72,
-    haunchY,
-  );
-  // Fastback tail deck tapering cleanly to rear Kammback edge
-  s.quadraticCurveTo(-halfL * 0.94, tailDeckY, -halfL * 1.0, tailDeckY - 0.12);
-  // Rear fascia vertical undercut down to diffuser line
-  s.quadraticCurveTo(-halfL * 1.01, 0.42, -halfL * 0.94, 0.25);
-  // Underbody floorpan hugging road clearance forward to chin splitter
-  s.lineTo(-halfL * 0.76, 0.20);
-  s.lineTo(halfL * 0.78, 0.20);
+  const frontTipZ = halfL * sil.noseExtend;
+  const cowlZ = halfL * sil.cowlZFrac;
+  const rearTipZ = -halfL * sil.tailExtend;
+
+  s.moveTo(halfL * 0.92, 0.2);
+
+  if (sil.frontFascia === 'mustang_shark' || sil.frontFascia === 'gti_redbar') {
+    // Bold vertical squared front nose fascia
+    s.lineTo(frontTipZ, 0.24);
+    s.lineTo(frontTipZ, sil.noseTipY + 0.14);
+    s.quadraticCurveTo(frontTipZ * 0.94, sil.hoodCrestY + 0.02, cowlZ, sil.cowlY);
+  } else if (
+    sil.frontFascia === 'lambo_wedge' ||
+    sil.frontFascia === 'rimac_ev' ||
+    sil.frontFascia === 'mclaren_aero'
+  ) {
+    // Razor-sharp aggressive stealth wedge nose
+    s.lineTo(frontTipZ * 1.02, 0.22);
+    s.lineTo(frontTipZ * 0.97, sil.noseTipY + 0.08);
+    s.lineTo(halfL * 0.72, sil.hoodCrestY);
+    s.lineTo(cowlZ, sil.cowlY);
+  } else if (sil.frontFascia === 'merc_f1') {
+    // Elongated F1-inspired pointed nose cone sweeping up to long hood
+    s.quadraticCurveTo(frontTipZ * 1.03, 0.24, frontTipZ, sil.noseTipY + 0.09);
+    s.bezierCurveTo(
+      halfL * 0.85,
+      sil.hoodCrestY - 0.02,
+      halfL * 0.35,
+      sil.cowlY - 0.03,
+      cowlZ,
+      sil.cowlY,
+    );
+  } else {
+    // Sculpted curved aerodynamic nose sweeping smoothly to hood cowl
+    s.quadraticCurveTo(frontTipZ * 1.02, 0.25, frontTipZ, sil.noseTipY + 0.09);
+    s.bezierCurveTo(
+      halfL * 0.88,
+      sil.hoodCrestY,
+      (halfL * 0.88 + cowlZ) * 0.5,
+      sil.cowlY - 0.02,
+      cowlZ,
+      sil.cowlY,
+    );
+  }
+
+  // Waistline & rear fender haunch + trunk/engine deck
+  if (sil.greenhouse === 'sedan3box') {
+    // Crisp 3-box sedan flat horizontal trunk deck
+    s.lineTo(-halfL * 0.52, sil.cowlY + 0.04);
+    s.lineTo(-halfL * 0.68, sil.haunchY);
+    s.lineTo(rearTipZ * 0.97, sil.tailDeckY);
+    s.lineTo(rearTipZ, sil.tailDeckY - 0.14);
+  } else if (sil.greenhouse === 'hatch') {
+    // Tall upright hatchback tail
+    s.lineTo(-halfL * 0.72, sil.haunchY);
+    s.lineTo(rearTipZ, sil.tailDeckY - 0.06);
+  } else {
+    // Flowing muscular sports car rear haunch to Kammback tail
+    s.bezierCurveTo(
+      cowlZ - halfL * 0.25,
+      sil.cowlY + 0.02,
+      -halfL * 0.38,
+      sil.haunchY + 0.04,
+      -halfL * 0.72,
+      sil.haunchY,
+    );
+    s.quadraticCurveTo(-halfL * 0.94, sil.tailDeckY, rearTipZ, sil.tailDeckY - 0.13);
+  }
+
+  // Rear fascia undercut & flat floorpan
+  s.quadraticCurveTo(rearTipZ * 1.01, 0.4, rearTipZ * 0.94, 0.24);
+  s.lineTo(-halfL * 0.76, 0.2);
+  s.lineTo(halfL * 0.78, 0.2);
   s.closePath();
   return s;
 }
 
 /**
- * Smooth teardrop fastback greenhouse profile (windshield -> low curved roof -> fastback rear glass).
+ * Unique per-car greenhouse cabin silhouette (8 distinct architectural archetypes).
  */
-function makeGreenhouseProfile(halfL: number, roofPeakY: number, spec: CarSpec): THREE.Shape {
-  const isHatch = spec.bodyStyle === 'hatch';
+function makeCustomGreenhouseProfile(halfL: number, sil: CarSilhouetteConfig): THREE.Shape {
   const s = new THREE.Shape();
-  const baseY = 0.72;
-  const frontFootZ = halfL * 0.28;
-  const rearFootZ = isHatch ? -halfL * 0.86 : -halfL * 0.74;
+  const baseY = Math.max(0.66, sil.cowlY - 0.04);
+  const frontFootZ = halfL * (sil.cowlZFrac + 0.04);
+  const roofFrontZ = halfL * sil.roofFrontZFrac;
+  const roofRearZ = halfL * sil.roofRearZFrac;
+  const rearFootZ = halfL * sil.rearGlassFootZFrac;
+  const peakY = sil.roofPeakY;
 
   s.moveTo(frontFootZ, baseY);
-  // Strongly raked aerodynamic windshield
-  s.bezierCurveTo(
-    halfL * 0.14,
-    baseY + (roofPeakY - baseY) * 0.56,
-    halfL * 0.02,
-    roofPeakY - 0.01,
-    -halfL * 0.08,
-    roofPeakY,
-  );
-  // Flowing fastback roofline sweeping smoothly into the rear deck
-  if (isHatch) {
+
+  if (sil.greenhouse === 'hatch') {
+    // Steep hot-hatch windshield, long flat roof, steep tailgate glass
+    s.quadraticCurveTo(
+      (frontFootZ + roofFrontZ) * 0.5,
+      baseY + (peakY - baseY) * 0.62,
+      roofFrontZ,
+      peakY,
+    );
+    s.lineTo(roofRearZ, peakY - 0.02);
+    s.lineTo(rearFootZ, baseY + 0.08);
+  } else if (sil.greenhouse === 'sedan3box') {
+    // Classic 3-box rally/touring sedan: crisp A-pillar, flat roof, distinct steep rear glass
+    s.lineTo(roofFrontZ, peakY);
+    s.lineTo(roofRearZ, peakY - 0.01);
+    s.lineTo(rearFootZ, baseY + 0.05);
+  } else if (sil.greenhouse === 'dtmCoupe') {
+    // Crisp German motorsport coupe with athletic raked glass
+    s.quadraticCurveTo(
+      (frontFootZ + roofFrontZ) * 0.52,
+      baseY + (peakY - baseY) * 0.58,
+      roofFrontZ,
+      peakY,
+    );
+    s.lineTo(roofRearZ, peakY - 0.015);
+    s.quadraticCurveTo(
+      (roofRearZ + rearFootZ) * 0.5,
+      peakY - 0.12,
+      rearFootZ,
+      baseY + 0.05,
+    );
+  } else if (sil.greenhouse === 'sloped911') {
+    // Unmistakable unbroken curved 911 teardrop hump flowing straight into the rear deck
     s.bezierCurveTo(
-      -halfL * 0.42,
-      roofPeakY,
-      -halfL * 0.68,
-      roofPeakY - 0.06,
+      frontFootZ - halfL * 0.14,
+      baseY + (peakY - baseY) * 0.65,
+      roofFrontZ + halfL * 0.08,
+      peakY + 0.01,
+      roofFrontZ - halfL * 0.04,
+      peakY,
+    );
+    s.bezierCurveTo(
+      roofRearZ - halfL * 0.06,
+      peakY - 0.01,
+      -halfL * 0.62,
+      peakY - 0.18,
       rearFootZ,
       baseY + 0.06,
     );
-  } else {
+  } else if (sil.greenhouse === 'wedgeMidEngine') {
+    // Angular razor-raked supercar/hypercar windshield & low cab-forward scissor canopy
+    s.lineTo(roofFrontZ, peakY);
+    s.lineTo(roofRearZ, peakY - 0.015);
+    s.lineTo(rearFootZ, baseY + 0.06);
+  } else if (sil.greenhouse === 'hyperCanopy') {
+    // Fighter-jet teardrop canopy tapering smoothly toward rear engine/aero deck
     s.bezierCurveTo(
-      -halfL * 0.30,
-      roofPeakY + 0.01,
-      -halfL * 0.54,
-      roofPeakY - 0.12,
+      frontFootZ - halfL * 0.18,
+      baseY + (peakY - baseY) * 0.55,
+      roofFrontZ + halfL * 0.06,
+      peakY,
+      roofFrontZ - halfL * 0.06,
+      peakY,
+    );
+    s.bezierCurveTo(
+      roofRearZ,
+      peakY + 0.01,
+      (roofRearZ + rearFootZ) * 0.55,
+      peakY - 0.14,
       rearFootZ,
       baseY + 0.04,
     );
+  } else if (sil.greenhouse === 'longHoodCabBack') {
+    // Extreme cab-rearward GT cockpit (Viper / SLR) perched right above the rear axle
+    s.quadraticCurveTo(
+      (frontFootZ + roofFrontZ) * 0.5,
+      baseY + (peakY - baseY) * 0.62,
+      roofFrontZ,
+      peakY,
+    );
+    s.quadraticCurveTo(
+      (roofFrontZ + roofRearZ) * 0.5,
+      peakY + 0.02,
+      roofRearZ,
+      peakY - 0.02,
+    );
+    s.quadraticCurveTo(
+      (roofRearZ + rearFootZ) * 0.5,
+      peakY - 0.14,
+      rearFootZ,
+      baseY + 0.05,
+    );
+  } else {
+    // Sleek sweeping fastback GT roofline
+    s.bezierCurveTo(
+      frontFootZ - halfL * 0.12,
+      baseY + (peakY - baseY) * 0.58,
+      roofFrontZ + halfL * 0.06,
+      peakY - 0.01,
+      roofFrontZ,
+      peakY,
+    );
+    s.bezierCurveTo(
+      roofRearZ,
+      peakY + 0.01,
+      (roofRearZ + rearFootZ) * 0.5,
+      peakY - 0.11,
+      rearFootZ,
+      baseY + 0.05,
+    );
   }
+
   s.lineTo(frontFootZ, baseY);
   s.closePath();
   return s;
 }
 
-/**
- * Sculpted flared fender haunch (front or rear) that wraps smoothly above the wheel arch.
- */
 function makeFenderHaunchProfile(
   zStart: number,
   zEnd: number,
   archCenterZ: number,
   archRadius: number,
   crestY: number,
+  boxy = false,
 ): THREE.Shape {
   const s = new THREE.Shape();
   const bottomY = 0.21;
@@ -233,36 +395,39 @@ function makeFenderHaunchProfile(
   s.moveTo(zMin, bottomY);
   s.lineTo(archBackZ, bottomY);
   s.lineTo(archBackZ, archCenterY);
-  // Semicircular wheel-arch cutout arching cleanly above the spinning tire
   s.absarc(archCenterZ, archCenterY, archRadius, Math.PI, 0, true);
   s.lineTo(archFrontZ, bottomY);
   s.lineTo(zMax, bottomY);
-  // Smooth outer shoulder rising strictly above the wheel arch cutout
-  s.quadraticCurveTo(zMax + 0.015, safeCrestY * 0.78, archFrontZ, safeCrestY - 0.01);
-  s.quadraticCurveTo(archCenterZ, safeCrestY + 0.055, archBackZ, safeCrestY - 0.01);
-  s.quadraticCurveTo(zMin - 0.015, safeCrestY * 0.76, zMin, bottomY);
+
+  if (boxy) {
+    // Crisp DTM / rally boxed widebody fender flares
+    s.lineTo(zMax, safeCrestY * 0.88);
+    s.lineTo(archFrontZ, safeCrestY + 0.025);
+    s.lineTo(archBackZ, safeCrestY + 0.025);
+    s.lineTo(zMin, safeCrestY * 0.86);
+  } else {
+    s.quadraticCurveTo(zMax + 0.015, safeCrestY * 0.78, archFrontZ, safeCrestY - 0.01);
+    s.quadraticCurveTo(archCenterZ, safeCrestY + 0.055, archBackZ, safeCrestY - 0.01);
+    s.quadraticCurveTo(zMin - 0.015, safeCrestY * 0.76, zMin, bottomY);
+  }
   s.closePath();
   return s;
 }
 
-/**
- * Sculpted hood power-dome longitudinal profile.
- */
-function makeHoodDomeProfile(halfL: number, spec: CarSpec): THREE.Shape {
-  const noseY = spec.bodyStyle === 'exotic' ? 0.50 : 0.55;
-  const cowlY = spec.bodyStyle === 'exotic' ? 0.75 : 0.79;
+function makeHoodDomeProfile(halfL: number, sil: CarSilhouetteConfig): THREE.Shape {
+  const noseY = sil.hoodCrestY - 0.04;
+  const cowlY = sil.cowlY + (sil.hasMustangPowerDome ? 0.065 : 0.025);
+  const cowlZ = halfL * sil.cowlZFrac;
+  const noseZ = halfL * (sil.noseExtend - 0.1);
   const s = new THREE.Shape();
-  s.moveTo(halfL * 0.88, noseY - 0.06);
-  s.quadraticCurveTo(halfL * 0.62, cowlY - 0.04, halfL * 0.25, cowlY + 0.025);
-  s.lineTo(halfL * 0.24, cowlY - 0.06);
-  s.lineTo(halfL * 0.86, noseY - 0.11);
+  s.moveTo(noseZ, noseY - 0.05);
+  s.quadraticCurveTo((noseZ + cowlZ) * 0.5, cowlY - 0.01, cowlZ + 0.04, cowlY);
+  s.lineTo(cowlZ + 0.02, cowlY - 0.075);
+  s.lineTo(noseZ - 0.02, noseY - 0.11);
   s.closePath();
   return s;
 }
 
-/**
- * Airfoil wing section for the sculpted GT rear spoiler.
- */
 function makeWingAirfoilShape(): THREE.Shape {
   const s = new THREE.Shape();
   s.moveTo(0.14, 0.01);
@@ -285,12 +450,14 @@ export function buildVehicleMesh(
   const group = new THREE.Group();
   const maxAniso = options?.maxAniso ?? 8;
   const isRhino = options?.policeVariant === 'rhino';
+  const sil = getCarSilhouette(spec.id);
+
   const bodyScaleW =
     visuals.bodyKit === 'widebody' ? 1.07 : visuals.bodyKit === 'street' ? 1.03 : 1.0;
 
   const w = (isRhino ? 2.2 : spec.width) * bodyScaleW;
   const l = isRhino ? 4.9 : spec.length;
-  const h = isRhino ? 1.85 : Math.min(1.36, spec.height);
+  const h = isRhino ? 1.85 : sil.roofPeakY;
   const halfL = l * 0.5;
 
   // =========================================================================
@@ -379,6 +546,22 @@ export function buildVehicleMesh(
     envMapIntensity: 1.4,
   });
 
+  const redAccentMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0x6b0b0b,
+    emissiveIntensity: 0.45,
+    roughness: 0.28,
+    metalness: 0.4,
+  });
+
+  const evCyanAccentMat = new THREE.MeshStandardMaterial({
+    color: 0x00f0ff,
+    emissive: 0x00d4ff,
+    emissiveIntensity: 2.2,
+    roughness: 0.12,
+    metalness: 0.25,
+  });
+
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0x070d16,
     roughness: 0.05,
@@ -398,7 +581,7 @@ export function buildVehicleMesh(
 
   const drlMat = new THREE.MeshStandardMaterial({
     color: 0xf4fbff,
-    emissive: 0xdff5ff,
+    emissive: sil.frontFascia === 'rimac_ev' ? 0x7ef7ff : 0xdff5ff,
     emissiveIntensity: 3.1,
     roughness: 0.08,
     metalness: 0.1,
@@ -428,20 +611,51 @@ export function buildVehicleMesh(
     metalness: 0.12,
   });
 
+  // Brand emblem & rear wordmark materials (cached Canvas2D textures!)
+  const brandBadgeTex = !options?.policeVariant ? getBrandBadgeTexture(spec.brand, maxAniso) : null;
+  const brandBadgeMat = brandBadgeTex
+    ? new THREE.MeshStandardMaterial({
+        map: brandBadgeTex,
+        transparent: true,
+        roughness: 0.2,
+        metalness: 0.35,
+        emissive: new THREE.Color(0xffffff),
+        emissiveMap: brandBadgeTex,
+        emissiveIntensity: 0.18,
+      })
+    : null;
+
+  const brandWordmarkTex = !options?.policeVariant
+    ? getBrandWordmarkTexture(spec.brand, spec.name, maxAniso)
+    : null;
+  const brandWordmarkMat = brandWordmarkTex
+    ? new THREE.MeshStandardMaterial({
+        map: brandWordmarkTex,
+        transparent: true,
+        roughness: 0.22,
+        metalness: 0.45,
+        emissive: new THREE.Color(0xffffff),
+        emissiveMap: brandWordmarkTex,
+        emissiveIntensity: 0.22,
+      })
+    : null;
+
   // Wheel sizing & track dimensions (exact road contact at y = 0!)
   const wheelRadius = isRhino ? 0.44 : 0.36;
   const frontWheelThick = isRhino ? 0.32 : 0.25;
-  const rearWheelThick = isRhino ? 0.34 : 0.30; // Staggered wider rear rubber
+  const rearWheelThick = isRhino ? 0.34 : 0.3;
   const axleFrontZ = l * 0.305;
   const axleRearZ = -l * 0.305;
   const trackFrontX = w * 0.455;
   const trackRearX = w * 0.468;
 
+  let hullGeoForSample: THREE.BufferGeometry | null = null;
+  let hoodDomeGeoForSample: THREE.BufferGeometry | null = null;
+
   // =========================================================================
-  // 2. SCULPTED AERODYNAMIC BODY SHELL, FENDERS & HOOD
+  // 2. UNIQUE PER-CAR 3D BODY SHELL, FENDERS, GREENHOUSE & SIGNATURE DETAILS
   // =========================================================================
   if (isRhino) {
-    // Armored Police SUV Rhino
     const hull = new THREE.Mesh(new THREE.BoxGeometry(w, 0.96, l), bodyMat);
     hull.position.set(0, 0.86, 0);
     hull.castShadow = true;
@@ -461,50 +675,56 @@ export function buildVehicleMesh(
     roof.position.set(0, 1.98, -l * 0.08);
     group.add(roof);
   } else {
-    // 2A. Sculpted Lower Aerodynamic Monocoque Fuselage
+    // 2A. Unique Lower Monocoque Fuselage
     const mainDepth = w * 0.72;
-    const bodyProfile = makeLuxuryBodyProfile(halfL, spec);
+    const bodyProfile = makeCustomBodyProfile(halfL, sil);
     const hullGeo = new THREE.ExtrudeGeometry(bodyProfile, {
       depth: mainDepth,
       bevelEnabled: true,
-      bevelThickness: 0.14,
-      bevelSize: 0.075,
+      bevelThickness: 0.12 + sil.bodyBevel * 0.45,
+      bevelSize: sil.bodyBevel,
       bevelSegments: 5,
       curveSegments: 24,
     });
-    // Keep exact Y above ground (only center extrusion depth along Z before rotating to X)
     hullGeo.translate(0, 0, -mainDepth * 0.5);
     hullGeo.rotateY(-Math.PI / 2);
     normalizeProfileUVs(hullGeo);
+    hullGeoForSample = hullGeo;
 
     const hullMesh = new THREE.Mesh(hullGeo, bodyMat);
     hullMesh.castShadow = true;
     hullMesh.receiveShadow = true;
     group.add(hullMesh);
 
-    // 2B. Sculpted Wide Flared Front & Rear Fenders (Wheel Arches)
+    // 2B. Sculpted Front & Rear Fenders (Boxy DTM/Rally vs Sculpted Exotic/GT)
+    const isBoxyFender =
+      sil.greenhouse === 'dtmCoupe' ||
+      sil.greenhouse === 'sedan3box' ||
+      sil.frontFascia === 'gti_redbar';
     const archR = wheelRadius + 0.044;
     const frontFenderShape = makeFenderHaunchProfile(
       axleFrontZ - 0.62,
-      halfL * 0.96,
+      halfL * Math.min(0.99, sil.noseExtend - 0.02),
       axleFrontZ,
       archR,
-      0.80,
+      Math.max(0.75, sil.hoodCrestY + 0.12),
+      isBoxyFender,
     );
     const rearFenderShape = makeFenderHaunchProfile(
-      -halfL * 0.96,
-      axleRearZ + 0.66,
+      -halfL * Math.min(0.99, sil.tailExtend - 0.02),
+      axleRearZ + 0.68,
       axleRearZ,
       archR + 0.012,
-      0.86,
+      Math.max(0.8, sil.haunchY + 0.02),
+      isBoxyFender,
     );
 
-    const fenderDepth = 0.12;
+    const fenderDepth = 0.12 + sil.fenderFlare * 0.7;
     const frontFenderGeo = new THREE.ExtrudeGeometry(frontFenderShape, {
       depth: fenderDepth,
       bevelEnabled: true,
       bevelThickness: 0.055,
-      bevelSize: 0.04,
+      bevelSize: 0.036,
       bevelSegments: 4,
       curveSegments: 20,
     });
@@ -513,14 +733,14 @@ export function buildVehicleMesh(
     normalizeProfileUVs(frontFenderGeo);
 
     const rearFenderGeo = new THREE.ExtrudeGeometry(rearFenderShape, {
-      depth: fenderDepth + 0.03,
+      depth: fenderDepth + 0.035,
       bevelEnabled: true,
       bevelThickness: 0.065,
-      bevelSize: 0.045,
+      bevelSize: 0.042,
       bevelSegments: 4,
       curveSegments: 20,
     });
-    rearFenderGeo.translate(0, 0, -(fenderDepth + 0.03) * 0.5);
+    rearFenderGeo.translate(0, 0, -(fenderDepth + 0.035) * 0.5);
     rearFenderGeo.rotateY(-Math.PI / 2);
     normalizeProfileUVs(rearFenderGeo);
 
@@ -544,18 +764,17 @@ export function buildVehicleMesh(
 
     for (const side of [-1, 1]) {
       const fFender = new THREE.Mesh(frontFenderGeo, bodyMat);
-      fFender.position.set(side * (w * 0.425), 0, 0);
+      fFender.position.set(side * (w * 0.42 + sil.fenderFlare * 0.25), 0, 0);
       fFender.castShadow = true;
       fFender.receiveShadow = true;
       group.add(fFender);
 
       const rFender = new THREE.Mesh(rearFenderGeo, bodyMat);
-      rFender.position.set(side * (w * 0.435), 0, 0);
+      rFender.position.set(side * (w * 0.43 + sil.fenderFlare * 0.35), 0, 0);
       rFender.castShadow = true;
       rFender.receiveShadow = true;
       group.add(rFender);
 
-      // Dark recessed wheel-well liners (no gaps visible behind wheels)
       const fWell = new THREE.Mesh(wheelWellGeo, wheelWellMat);
       fWell.position.set(side * (w * 0.36), wheelRadius, axleFrontZ);
       group.add(fWell);
@@ -564,40 +783,82 @@ export function buildVehicleMesh(
       rWell.position.set(side * (w * 0.36), wheelRadius, axleRearZ);
       group.add(rWell);
 
-      // Sculpted carbon front-fender aero air curtain behind front wheel
-      const fVent = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.24, 0.16), carbonMat);
-      fVent.position.set(side * (w * 0.485), 0.44, axleFrontZ - 0.52);
-      fVent.rotation.y = side * 0.14;
-      group.add(fVent);
+      // Brand-specific side architectural features
+      if (sil.hasAudiSideblade) {
+        // Audi R8 signature tall vertical matte-carbon Sideblade behind doors
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.54, 0.44), carbonMat);
+        blade.position.set(side * (w * 0.485), 0.62, -halfL * 0.28);
+        blade.rotation.x = 0.14;
+        group.add(blade);
+      } else if (sil.hasBugattiCLine) {
+        // Bugatti Chiron iconic sweeping chrome/silver C-Line arch
+        const cArch = new THREE.Mesh(
+          new THREE.TorusGeometry(0.46, 0.032, 10, 22, Math.PI * 1.15),
+          chromeMat,
+        );
+        cArch.rotation.y = Math.PI / 2;
+        cArch.rotation.z = -0.15;
+        cArch.position.set(side * (w * 0.485), 0.66, -halfL * 0.14);
+        group.add(cArch);
+      } else if (sil.hasAstonSideStrakes) {
+        // Aston Martin iconic sculpted chrome side fender strake blade
+        const strake = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.045, 0.56), chromeMat);
+        strake.position.set(side * (w * 0.49), 0.58, axleFrontZ - 0.56);
+        strake.rotation.x = 0.05;
+        group.add(strake);
+        const ventRecess = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.32), trimMat);
+        ventRecess.position.set(side * (w * 0.48), 0.56, axleFrontZ - 0.48);
+        group.add(ventRecess);
+      } else if (sil.hasSlrSideGills) {
+        // Mercedes SLR twin aerodynamic side gills behind front arches
+        for (let g = 0; g < 2; g++) {
+          const gill = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.055, 0.44), chromeMat);
+          gill.position.set(side * (w * 0.495), 0.52 + g * 0.11, axleFrontZ - 0.56);
+          gill.rotation.x = -0.06;
+          group.add(gill);
+        }
+      } else {
+        // Tailored side intake scoop / aero vent
+        const fVent = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.16), carbonMat);
+        fVent.position.set(side * (w * 0.485), 0.44, axleFrontZ - 0.52);
+        fVent.rotation.y = side * 0.14;
+        group.add(fVent);
 
-      // Deep sculpted carbon side intake scoop ahead of rear haunch
-      const sideScoop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.48), carbonMat);
-      sideScoop.position.set(side * (w * 0.465), 0.50, axleRearZ + 0.64);
-      sideScoop.rotation.y = -side * 0.12;
-      group.add(sideScoop);
+        const isMidEngine =
+          sil.greenhouse === 'wedgeMidEngine' || sil.greenhouse === 'hyperCanopy';
+        const sideScoop = new THREE.Mesh(
+          new THREE.BoxGeometry(0.09, isMidEngine ? 0.36 : 0.22, isMidEngine ? 0.64 : 0.42),
+          carbonMat,
+        );
+        sideScoop.position.set(side * (w * 0.47), isMidEngine ? 0.54 : 0.46, axleRearZ + 0.64);
+        sideScoop.rotation.y = -side * 0.12;
+        group.add(sideScoop);
+      }
 
       // Sleek flush door handle blade
       const handle = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 0.22), darkChromeMat);
-      handle.position.set(side * (w * 0.49), 0.72, -0.08);
+      handle.position.set(side * (w * 0.49), 0.72, -0.04);
       group.add(handle);
     }
 
-    // 2C. Sculpted Hood Power Dome & Optional Vented / Carbon Hood Package
+    // 2C. Sculpted Hood Power Dome & Per-Car Hood Architecture
     const hoodStyle =
       visuals.hoodStyle ??
       (spec.bodyStyle === 'exotic' || spec.bodyStyle === 'gtr' ? 'vented' : 'stock');
-    const hoodDomeDepth = w * 0.48;
-    const hoodDomeGeo = new THREE.ExtrudeGeometry(makeHoodDomeProfile(halfL, spec), {
+    const hoodDomeDepth = w * (sil.hasMustangPowerDome ? 0.38 : 0.48);
+    const hoodDomeGeo = new THREE.ExtrudeGeometry(makeHoodDomeProfile(halfL, sil), {
       depth: hoodDomeDepth,
       bevelEnabled: true,
-      bevelThickness: 0.07,
-      bevelSize: 0.035,
+      bevelThickness: 0.065,
+      bevelSize: 0.03,
       bevelSegments: 3,
       curveSegments: 14,
     });
     hoodDomeGeo.translate(0, 0, -hoodDomeDepth * 0.5);
     hoodDomeGeo.rotateY(-Math.PI / 2);
     normalizeProfileUVs(hoodDomeGeo);
+    hoodDomeGeoForSample = hoodDomeGeo;
+
     const hoodDome = new THREE.Mesh(
       hoodDomeGeo,
       hoodStyle === 'carbon' && !options?.policeVariant ? carbonMat : bodyMat,
@@ -606,163 +867,297 @@ export function buildVehicleMesh(
     hoodDome.receiveShadow = true;
     group.add(hoodDome);
 
-    if (hoodStyle === 'vented' || hoodStyle === 'carbon') {
+    // Signature per-car hood scoops (Subaru STI giant scoop, Viper NACA scoop, Mustang shaker)
+    const hoodMidZ = halfL * ((sil.noseExtend + sil.cowlZFrac) * 0.5);
+    const hoodMidY = sampleSurfaceTopY([hullGeo, hoodDomeGeo], hoodMidZ, 0.18, sil.hoodCrestY + 0.04);
+
+    if (sil.hasSubaruHoodScoop) {
+      // Unmistakable Subaru WRX STI oversized top-mount intercooler hood scoop
+      const scoopOuter = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.13, 0.52), accentBodyMat);
+      scoopOuter.position.set(0, hoodMidY + 0.045, hoodMidZ - 0.05);
+      scoopOuter.rotation.x = 0.09;
+      group.add(scoopOuter);
+      const scoopMouth = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 0.08), trimMat);
+      scoopMouth.position.set(0, hoodMidY + 0.048, hoodMidZ + 0.2);
+      group.add(scoopMouth);
+    } else if (sil.hasViperNacaScoop) {
+      // Dodge Viper signature wide central hood NACA intake + 6 side gills
+      const naca = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.045, 0.44), trimMat);
+      naca.position.set(0, hoodMidY + 0.015, hoodMidZ + 0.18);
+      naca.rotation.x = 0.12;
+      group.add(naca);
       for (const side of [-1, 1]) {
-        // Recessed dark carbon hood heat-extractor vents
-        const vent = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.035, 0.44), carbonMat);
-        vent.position.set(side * (w * 0.20), 0.71, halfL * 0.52);
-        vent.rotation.x = 0.17;
-        vent.rotation.z = -side * 0.06;
+        for (let g = 0; g < 3; g++) {
+          const gill = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.025, 0.06), trimMat);
+          gill.position.set(side * (w * 0.26), hoodMidY + 0.02 - g * 0.01, hoodMidZ - 0.1 + g * 0.14);
+          group.add(gill);
+        }
+      }
+    } else if (sil.hasMustangPowerDome) {
+      // Ford Mustang GT500 raised central hood extractor
+      const shaker = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.065, 0.62), carbonMat);
+      shaker.position.set(0, hoodMidY + 0.02, hoodMidZ);
+      shaker.rotation.x = 0.06;
+      group.add(shaker);
+    } else if (hoodStyle === 'vented' || hoodStyle === 'carbon') {
+      for (const side of [-1, 1]) {
+        const vent = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.032, 0.42), carbonMat);
+        vent.position.set(side * (w * 0.19), hoodMidY + 0.008, hoodMidZ);
+        vent.rotation.x = 0.15;
+        vent.rotation.z = -side * 0.05;
         group.add(vent);
 
-        // Subtle chrome/satin hood louver slats
         for (let sIdx = 0; sIdx < 3; sIdx++) {
-          const slat = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.018, 0.04), darkChromeMat);
+          const slat = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.016, 0.038), darkChromeMat);
           slat.position.set(
-            side * (w * 0.20),
-            0.73 - sIdx * 0.017,
-            halfL * 0.46 + sIdx * 0.11,
+            side * (w * 0.19),
+            hoodMidY + 0.022 - sIdx * 0.014,
+            hoodMidZ - 0.1 + sIdx * 0.1,
           );
-          slat.rotation.x = 0.22;
+          slat.rotation.x = 0.2;
           group.add(slat);
         }
       }
     }
 
-    // 2D. Tapered Fastback Teardrop Greenhouse Cabin + Interior + Pillars + Mirrors
-    const roofPeakY = Math.max(1.18, h);
-    const greenhouseDepth = w * 0.42;
-    const greenhouseGeo = new THREE.ExtrudeGeometry(
-      makeGreenhouseProfile(halfL, roofPeakY, spec),
-      {
-        depth: greenhouseDepth,
-        bevelEnabled: true,
-        bevelThickness: 0.23,
-        bevelSize: 0.11,
-        bevelSegments: 5,
-        curveSegments: 22,
-      },
-    );
+    // 2D. Unique Greenhouse Cabin, Roofline, Pillars & Aero Stabilizers
+    const roofPeakY = sil.roofPeakY;
+    const isNarrowCanopy =
+      sil.greenhouse === 'hyperCanopy' || sil.greenhouse === 'wedgeMidEngine';
+    const greenhouseDepth = w * (isNarrowCanopy ? 0.36 : 0.45);
+    const greenhouseGeo = new THREE.ExtrudeGeometry(makeCustomGreenhouseProfile(halfL, sil), {
+      depth: greenhouseDepth,
+      bevelEnabled: true,
+      bevelThickness: isNarrowCanopy ? 0.22 : 0.21,
+      bevelSize: isNarrowCanopy ? 0.095 : 0.1,
+      bevelSegments: 5,
+      curveSegments: 22,
+    });
     greenhouseGeo.translate(0, 0, -greenhouseDepth * 0.5);
     greenhouseGeo.rotateY(-Math.PI / 2);
     const greenhouseMesh = new THREE.Mesh(greenhouseGeo, glassMat);
     greenhouseMesh.castShadow = true;
     group.add(greenhouseMesh);
 
-    // Subtle dark cockpit interior & twin bucket seats visible behind tinted glass
+    // Dark cockpit tub & twin racing seats inside glass cabin
+    const cabinMidZ = halfL * ((sil.roofFrontZFrac + sil.roofRearZFrac) * 0.5);
     const cockpitTub = new THREE.Mesh(
-      new THREE.BoxGeometry(w * 0.62, 0.34, l * 0.34),
+      new THREE.BoxGeometry(w * 0.58, 0.3, l * 0.3),
       interiorMat,
     );
-    cockpitTub.position.set(0, 0.85, -0.14);
+    cockpitTub.position.set(0, Math.min(0.84, roofPeakY - 0.28), cabinMidZ);
     group.add(cockpitTub);
 
     for (const side of [-1, 1]) {
-      const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.42, 0.14), interiorMat);
-      seatBack.position.set(side * 0.28, 0.96, -0.32);
-      seatBack.rotation.x = -0.22;
+      const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.38, 0.13), interiorMat);
+      seatBack.position.set(side * 0.25, Math.min(0.94, roofPeakY - 0.19), cabinMidZ - 0.18);
+      seatBack.rotation.x = -0.2;
       group.add(seatBack);
     }
 
-    // Sleek sculpted roof panel skin (painted / metallic panoramic arch)
+    // Painted roof skin matching each car's exact roofFrontZ -> roofRearZ span
+    const rStart = halfL * sil.roofFrontZFrac;
+    const rEnd = halfL * sil.roofRearZFrac;
     const roofShape = new THREE.Shape();
-    roofShape.moveTo(halfL * 0.03, roofPeakY - 0.035);
-    roofShape.quadraticCurveTo(-halfL * 0.16, roofPeakY + 0.03, -halfL * 0.42, roofPeakY - 0.03);
-    roofShape.lineTo(-halfL * 0.40, roofPeakY - 0.06);
-    roofShape.quadraticCurveTo(-halfL * 0.16, roofPeakY - 0.008, halfL * 0.02, roofPeakY - 0.055);
+    roofShape.moveTo(rStart, roofPeakY - 0.03);
+    roofShape.quadraticCurveTo((rStart + rEnd) * 0.5, roofPeakY + 0.025, rEnd, roofPeakY - 0.03);
+    roofShape.lineTo(rEnd + 0.04, roofPeakY - 0.055);
+    roofShape.quadraticCurveTo((rStart + rEnd) * 0.5, roofPeakY - 0.01, rStart - 0.02, roofPeakY - 0.05);
     roofShape.closePath();
 
-    const roofDepth = w * 0.56;
+    const roofDepth = w * (isNarrowCanopy ? 0.48 : 0.56);
     const roofGeo = new THREE.ExtrudeGeometry(roofShape, {
       depth: roofDepth,
       bevelEnabled: true,
-      bevelThickness: 0.04,
-      bevelSize: 0.015,
+      bevelThickness: 0.035,
+      bevelSize: 0.014,
       bevelSegments: 3,
       curveSegments: 14,
     });
     roofGeo.translate(0, 0, -roofDepth * 0.5);
     roofGeo.rotateY(-Math.PI / 2);
-    const roofPanel = new THREE.Mesh(roofGeo, accentBodyMat);
+    const roofPanel = new THREE.Mesh(
+      roofGeo,
+      sil.frontFascia === 'rimac_ev' ? glassMat : accentBodyMat,
+    );
     roofPanel.castShadow = true;
     group.add(roofPanel);
 
-    // Sculpted A-pillars, C-pillars, and aerodynamic dual-stalk wing mirrors
+    // Double-bubble roof pods (Dodge Viper ACR)
+    if (sil.hasDoubleBubbleRoof) {
+      for (const side of [-1, 1]) {
+        const bubble = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.045, 0.62), accentBodyMat);
+        bubble.position.set(side * 0.26, roofPeakY + 0.015, cabinMidZ);
+        group.add(bubble);
+      }
+    }
+
+    // Vortex roof shark-teeth (Mitsubishi Evo VIII)
+    if (sil.hasVortexGenerators) {
+      for (let i = -3; i <= 3; i++) {
+        const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.055, 4), carbonMat);
+        tooth.position.set(i * 0.14, roofPeakY + 0.015, rEnd + 0.05);
+        tooth.rotation.x = -0.35;
+        group.add(tooth);
+      }
+    }
+
+    // Central Aero Dorsal Stabilizer Fin (Rimac Nevera R & Bugatti Chiron)
+    if (sil.hasDorsalFin) {
+      const finLen = Math.abs(rEnd - -halfL * 0.88);
+      const finShape = new THREE.Shape();
+      finShape.moveTo(rEnd + 0.25, roofPeakY + 0.01);
+      finShape.lineTo(-halfL * 0.88, sil.tailDeckY + 0.14);
+      finShape.lineTo(-halfL * 0.88, sil.tailDeckY - 0.02);
+      finShape.lineTo(rEnd + 0.1, roofPeakY - 0.12);
+      finShape.closePath();
+      const finGeo = new THREE.ExtrudeGeometry(finShape, {
+        depth: 0.045,
+        bevelEnabled: true,
+        bevelThickness: 0.008,
+        bevelSize: 0.006,
+        bevelSegments: 2,
+      });
+      finGeo.translate(0, 0, -0.0225);
+      finGeo.rotateY(-Math.PI / 2);
+      const dorsalFin = new THREE.Mesh(
+        finGeo,
+        sil.frontFascia === 'rimac_ev' ? carbonMat : accentBodyMat,
+      );
+      dorsalFin.castShadow = true;
+      group.add(dorsalFin);
+
+      if (sil.frontFascia === 'rimac_ev') {
+        const finGlow = new THREE.Mesh(
+          new THREE.BoxGeometry(0.018, 0.022, finLen * 0.85),
+          evCyanAccentMat,
+        );
+        finGlow.position.set(0, (roofPeakY + sil.tailDeckY) * 0.5 + 0.04, (rEnd - halfL * 0.88) * 0.5);
+        finGlow.rotation.x = -0.22;
+        group.add(finGlow);
+      }
+    }
+
+    // Flying-buttress C-pillars (Ferrari 488 Pista & Honda NSX Type S)
+    if (sil.hasFlyingButtresses) {
+      for (const side of [-1, 1]) {
+        const buttress = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.92), accentBodyMat);
+        buttress.position.set(side * (w * 0.34), (roofPeakY + sil.haunchY) * 0.5, -halfL * 0.48);
+        buttress.rotation.x = 0.32;
+        group.add(buttress);
+      }
+    }
+
+    // Mid-engine clear glass bay with sculpted V8/V10/V12 red/carbon intake manifolds
+    if (sil.hasMidEngineBay) {
+      const bayGlass = new THREE.Mesh(
+        new THREE.BoxGeometry(w * 0.44, 0.025, l * 0.24),
+        glassMat,
+      );
+      bayGlass.position.set(0, sil.haunchY + 0.005, -halfL * 0.62);
+      bayGlass.rotation.x = -0.08;
+      group.add(bayGlass);
+
+      for (const side of [-1, 1]) {
+        const manifold = new THREE.Mesh(
+          new THREE.BoxGeometry(0.15, 0.07, l * 0.2),
+          spec.id === 'ferrari_488_pista' ? redAccentMat : chromeMat,
+        );
+        manifold.position.set(side * 0.16, sil.haunchY - 0.03, -halfL * 0.62);
+        group.add(manifold);
+      }
+
+      // Lamborghini V12 stepped rear glass louvers
+      if (sil.hasV12Louvers) {
+        for (let lv = 0; lv < 4; lv++) {
+          const louver = new THREE.Mesh(
+            new THREE.BoxGeometry(w * 0.52 - lv * 0.03, 0.022, 0.14),
+            carbonMat,
+          );
+          louver.position.set(0, roofPeakY - 0.06 - lv * 0.055, -halfL * 0.38 - lv * 0.22);
+          louver.rotation.x = 0.22;
+          group.add(louver);
+        }
+      }
+    }
+
+    // A-pillars, C-pillars & wing mirrors positioned to match each car's unique cowl/roof
+    const aMidZ = halfL * ((sil.cowlZFrac + sil.roofFrontZFrac) * 0.5);
+    const cMidZ = halfL * ((sil.roofRearZFrac + sil.rearGlassFootZFrac) * 0.5);
     for (const side of [-1, 1]) {
-      // Raked A-pillar framing the front windshield
-      const aPillar = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.05, 0.84), accentBodyMat);
-      aPillar.position.set(side * (w * 0.35), roofPeakY - 0.20, halfL * 0.13);
-      aPillar.rotation.x = -0.52;
-      aPillar.rotation.z = side * 0.24;
+      const aPillar = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.048, 0.78), accentBodyMat);
+      aPillar.position.set(side * (w * 0.33), (sil.cowlY + roofPeakY) * 0.5, aMidZ);
+      aPillar.rotation.x = -0.5;
+      aPillar.rotation.z = side * 0.22;
       group.add(aPillar);
 
-      // Swept fastback C-pillar sail
-      const cPillar = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.06, 0.98), accentBodyMat);
-      cPillar.position.set(side * (w * 0.36), roofPeakY - 0.21, -halfL * 0.54);
-      cPillar.rotation.x = 0.40;
-      cPillar.rotation.z = side * 0.22;
-      group.add(cPillar);
+      if (!sil.hasFlyingButtresses) {
+        const cPillar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.055, 0.88), accentBodyMat);
+        cPillar.position.set(side * (w * 0.34), (sil.haunchY + roofPeakY) * 0.5 - 0.04, cMidZ);
+        cPillar.rotation.x = sil.greenhouse === 'hatch' ? 0.75 : 0.42;
+        cPillar.rotation.z = side * 0.2;
+        group.add(cPillar);
+      }
 
-      // Aerodynamic carbon mirror stalk + teardrop painted mirror cap
       const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.08), carbonMat);
-      stalk.position.set(side * (w * 0.48), 0.82, halfL * 0.18);
-      stalk.rotation.z = side * 0.24;
+      stalk.position.set(side * (w * 0.47), sil.cowlY + 0.06, halfL * sil.cowlZFrac - 0.14);
+      stalk.rotation.z = side * 0.22;
       group.add(stalk);
 
-      const mirrorCap = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.085, 0.14), accentBodyMat);
-      mirrorCap.position.set(side * (w * 0.545), 0.855, halfL * 0.165);
+      const mirrorCap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.13), accentBodyMat);
+      mirrorCap.position.set(side * (w * 0.535), sil.cowlY + 0.095, halfL * sil.cowlZFrac - 0.16);
       mirrorCap.rotation.y = -side * 0.22;
       group.add(mirrorCap);
     }
 
-    // Optional Roof Scoop
-    if (visuals.roofScoop) {
-      const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.11, 0.56), carbonMat);
-      scoop.position.set(0, roofPeakY + 0.04, -halfL * 0.12);
+    // Roof Air Scoop / McLaren P1 Snorkel
+    if (visuals.roofScoop || sil.hasRoofSnorkel) {
+      const scoop = new THREE.Mesh(
+        new THREE.BoxGeometry(sil.hasRoofSnorkel ? 0.3 : 0.36, 0.11, sil.hasRoofSnorkel ? 0.72 : 0.52),
+        carbonMat,
+      );
+      scoop.position.set(0, roofPeakY + 0.045, cabinMidZ - 0.08);
       group.add(scoop);
     }
   }
 
   // =========================================================================
-  // 3. CARBON AERO KIT: FRONT SPLITTER, GRILLE, SIDE SKIRTS & REAR DIFFUSER
+  // 3. FRONT SPLITTER, SIGNATURE BRAND GRILLES & SIDE SKIRTS
   // =========================================================================
+  const frontZ = halfL * sil.noseExtend;
   const frontSplitter =
     visuals.frontSplitter ?? (visuals.bodyKit === 'widebody' ? 'carbon' : 'stock');
   const splitterW =
     w * (frontSplitter === 'race' ? 1.06 : frontSplitter === 'carbon' ? 1.02 : 0.96);
-  const splitterLen = frontSplitter === 'race' ? 0.58 : frontSplitter === 'carbon' ? 0.44 : 0.26;
+  const splitterLen = frontSplitter === 'race' ? 0.56 : frontSplitter === 'carbon' ? 0.42 : 0.26;
   const splitter = new THREE.Mesh(
-    new THREE.BoxGeometry(splitterW, frontSplitter === 'stock' ? 0.04 : 0.058, splitterLen),
+    new THREE.BoxGeometry(splitterW, frontSplitter === 'stock' ? 0.04 : 0.056, splitterLen),
     frontSplitter === 'stock' ? accentBodyMat : carbonMat,
   );
-  splitter.position.set(0, 0.172, halfL + (frontSplitter === 'race' ? 0.04 : -0.05));
+  splitter.position.set(0, 0.172, frontZ + (frontSplitter === 'race' ? 0.03 : -0.06));
   group.add(splitter);
 
-  // Front splitter side aero winglets (canards) & race support rods
   for (const side of [-1, 1]) {
     if (frontSplitter !== 'stock') {
       const canard = new THREE.Mesh(
-        new THREE.BoxGeometry(0.036, frontSplitter === 'race' ? 0.15 : 0.11, 0.36),
+        new THREE.BoxGeometry(0.036, frontSplitter === 'race' ? 0.15 : 0.11, 0.34),
         carbonMat,
       );
-      canard.position.set(side * (splitterW * 0.5), 0.23, halfL - 0.04);
+      canard.position.set(side * (splitterW * 0.5), 0.23, frontZ - 0.05);
       group.add(canard);
     }
-
     if (frontSplitter === 'race') {
-      // Upper bumper dive plane + metallic splitter support rod
-      const divePlane = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.24), carbonMat);
-      divePlane.position.set(side * (w * 0.49), 0.36, halfL - 0.14);
+      const divePlane = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.22), carbonMat);
+      divePlane.position.set(side * (w * 0.49), 0.35, frontZ - 0.16);
       divePlane.rotation.z = side * 0.22;
       group.add(divePlane);
 
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.22, 8), chromeMat);
-      rod.position.set(side * (w * 0.22), 0.27, halfL + 0.11);
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.21, 8), chromeMat);
+      rod.position.set(side * (w * 0.22), 0.265, frontZ + 0.09);
       rod.rotation.x = -0.28;
       group.add(rod);
     }
 
-    // Sculpted carbon side skirt + rear winglet
     const skirtMat = visuals.bodyKit === 'stock' ? accentBodyMat : carbonMat;
     const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.075, l * 0.54), skirtMat);
     skirt.position.set(side * (w * 0.475), 0.185, 0);
@@ -775,104 +1170,171 @@ export function buildVehicleMesh(
     }
   }
 
-  // Wide low-slung front intake grille + brushed surround + twin outer brake ducts
-  const grille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.48, 0.20, 0.12), trimMat);
-  grille.position.set(0, 0.34, halfL + 0.01);
-  group.add(grille);
-
-  const grilleSurround = new THREE.Mesh(new THREE.BoxGeometry(w * 0.50, 0.025, 0.13), chromeMat);
-  grilleSurround.position.set(0, 0.44, halfL + 0.01);
-  group.add(grilleSurround);
-
-  for (const side of [-1, 1]) {
-    const sideIntake = new THREE.Mesh(new THREE.BoxGeometry(w * 0.19, 0.17, 0.14), trimMat);
-    sideIntake.position.set(side * (w * 0.35), 0.33, halfL - 0.04);
-    sideIntake.rotation.y = side * 0.18;
-    group.add(sideIntake);
-  }
-
-  // Sculpted carbon rear diffuser with 4 aerodynamic vertical strakes
-  const diffuser = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.19, 0.30), carbonMat);
-  diffuser.position.set(0, 0.24, -halfL + 0.06);
-  group.add(diffuser);
-
-  for (const fx of [-0.34, -0.12, 0.12, 0.34]) {
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.17, 0.34), carbonMat);
-    fin.position.set(fx * w * 0.72, 0.23, -halfL + 0.02);
-    group.add(fin);
-  }
-
-  // Quad brushed-titanium / performance heat-blued exhaust tips + glowing blue nitrous cones
-  const upg = options?.upgrades;
-  const perfPowerLevel = upg
-    ? upg.engine + upg.turbo + upg.nitrous + upg.transmission
-    : 0;
-  const hasPerfGlow = !options?.policeVariant && perfPowerLevel > 0;
-  const perfTierRatio = Math.min(1, perfPowerLevel / 12);
-  const exhaustGlowColor =
-    upg && upg.nitrous >= 2
-      ? 0x00f0ff
-      : upg && upg.turbo >= 2
-        ? 0x38bdf8
-        : 0xff6b2b;
-  const exhaustGlowMat = hasPerfGlow
-    ? new THREE.MeshStandardMaterial({
-        color: exhaustGlowColor,
-        emissive: exhaustGlowColor,
-        emissiveIntensity: 0.75 + perfTierRatio * 1.45,
-        roughness: 0.16,
-        metalness: 0.85,
-      })
-    : undefined;
-
-  const nitroFlames: THREE.Mesh[] = [];
-  const flameMat = new THREE.MeshBasicMaterial({
-    color: upg && upg.nitrous >= 3 ? 0x00f0ff : 0x38bdf8,
-    transparent: true,
-    opacity: 0.94,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const exhaustOuterGeo = new THREE.CylinderGeometry(0.058, 0.058, 0.27, 14);
-  exhaustOuterGeo.rotateX(Math.PI / 2);
-  const exhaustInnerGeo = new THREE.CylinderGeometry(0.042, 0.042, 0.28, 12);
-  exhaustInnerGeo.rotateX(Math.PI / 2);
-  const exhaustRingGeo = new THREE.TorusGeometry(0.051, 0.009, 8, 16);
-
-  for (const side of [-1, 1]) {
-    for (const offset of [-0.072, 0.072]) {
-      const pipe = new THREE.Mesh(exhaustOuterGeo, chromeMat);
-      pipe.position.set(side * (w * 0.27) + offset, 0.25, -halfL - 0.04);
-      group.add(pipe);
-
-      const bore = new THREE.Mesh(exhaustInnerGeo, exhaustGlowMat ?? trimMat);
-      bore.position.set(side * (w * 0.27) + offset, 0.25, -halfL - 0.05);
-      group.add(bore);
-
-      if (exhaustGlowMat) {
-        const tipRing = new THREE.Mesh(exhaustRingGeo, exhaustGlowMat);
-        tipRing.position.set(side * (w * 0.27) + offset, 0.25, -halfL - 0.175);
-        group.add(tipRing);
+  // Brand-Signature Front Grille & Intakes (100% distinct per manufacturer!)
+  if (!isRhino) {
+    const gY = Math.max(0.32, sil.noseTipY + 0.02);
+    if (sil.frontFascia === 'bmw_kidney') {
+      // Iconic BMW Twin Kidney Grille with gleaming chrome surrounds
+      for (const side of [-1, 1]) {
+        const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.21, 0.09), chromeMat);
+        bezel.position.set(side * 0.21, gY + 0.05, frontZ + 0.01);
+        group.add(bezel);
+        const core = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.105), trimMat);
+        core.position.set(side * 0.21, gY + 0.05, frontZ + 0.012);
+        group.add(core);
+      }
+      const lowerMouth = new THREE.Mesh(new THREE.BoxGeometry(w * 0.52, 0.14, 0.1), trimMat);
+      lowerMouth.position.set(0, 0.27, frontZ + 0.01);
+      group.add(lowerMouth);
+    } else if (sil.frontFascia === 'bugatti_horseshoe') {
+      // Iconic Bugatti Arched Horseshoe Grille
+      const archRing = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.032, 10, 20), chromeMat);
+      archRing.scale.set(0.86, 1.15, 1);
+      archRing.position.set(0, gY + 0.03, frontZ + 0.03);
+      group.add(archRing);
+      const archMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.06, 18), trimMat);
+      archMesh.rotation.x = Math.PI / 2;
+      archMesh.scale.set(0.86, 1, 1.15);
+      archMesh.position.set(0, gY + 0.03, frontZ + 0.01);
+      group.add(archMesh);
+    } else if (sil.frontFascia === 'alfa_scudetto') {
+      // Iconic Alfa Romeo Inverted Triangular Scudetto V-Grille
+      const triShape = new THREE.Shape();
+      triShape.moveTo(-0.22, 0.16);
+      triShape.lineTo(0.22, 0.16);
+      triShape.lineTo(0, -0.2);
+      triShape.closePath();
+      const triGeo = new THREE.ExtrudeGeometry(triShape, { depth: 0.07, bevelEnabled: false });
+      const scudetto = new THREE.Mesh(triGeo, trimMat);
+      scudetto.position.set(0, gY + 0.04, frontZ - 0.02);
+      group.add(scudetto);
+      const vLeft = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.38, 0.09), chromeMat);
+      vLeft.position.set(-0.11, gY + 0.02, frontZ + 0.02);
+      vLeft.rotation.z = 0.52;
+      group.add(vLeft);
+      const vRight = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.38, 0.09), chromeMat);
+      vRight.position.set(0.11, gY + 0.02, frontZ + 0.02);
+      vRight.rotation.z = -0.52;
+      group.add(vRight);
+    } else if (sil.frontFascia === 'audi_singleframe') {
+      // Audi Wide Hexagonal Singleframe Honeycomb Grille
+      const hex = new THREE.Mesh(new THREE.BoxGeometry(w * 0.48, 0.24, 0.09), trimMat);
+      hex.position.set(0, gY + 0.01, frontZ + 0.015);
+      group.add(hex);
+      const topRim = new THREE.Mesh(new THREE.BoxGeometry(w * 0.5, 0.026, 0.105), chromeMat);
+      topRim.position.set(0, gY + 0.13, frontZ + 0.018);
+      group.add(topRim);
+      const botRim = new THREE.Mesh(new THREE.BoxGeometry(w * 0.44, 0.024, 0.105), chromeMat);
+      botRim.position.set(0, gY - 0.11, frontZ + 0.018);
+      group.add(botRim);
+    } else if (sil.frontFascia === 'lexus_spindle') {
+      // Lexus Hourglass Spindle Grille
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(w * 0.38, 0.14, 0.09), trimMat);
+      upper.position.set(0, gY + 0.1, frontZ + 0.015);
+      group.add(upper);
+      const lower = new THREE.Mesh(new THREE.BoxGeometry(w * 0.5, 0.16, 0.09), trimMat);
+      lower.position.set(0, gY - 0.04, frontZ + 0.018);
+      group.add(lower);
+      for (const side of [-1, 1]) {
+        const pinch = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.3, 0.105), chromeMat);
+        pinch.position.set(side * (w * 0.21), gY + 0.02, frontZ + 0.022);
+        pinch.rotation.z = -side * 0.24;
+        group.add(pinch);
+      }
+    } else if (sil.frontFascia === 'aston_slat') {
+      // Aston Martin Wide Sculpted Horizontal-Slat Grille
+      const mouth = new THREE.Mesh(new THREE.BoxGeometry(w * 0.56, 0.21, 0.09), trimMat);
+      mouth.position.set(0, gY + 0.01, frontZ + 0.01);
+      group.add(mouth);
+      for (let sl = -2; sl <= 2; sl++) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.54, 0.014, 0.105), chromeMat);
+        bar.position.set(0, gY + 0.01 + sl * 0.038, frontZ + 0.015);
+        group.add(bar);
+      }
+    } else if (sil.frontFascia === 'merc_f1') {
+      // Mercedes SLR Pointed F1 Nose Cone + Panamericana Vertical Grille Bars
+      const f1Cone = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.42, 6), accentBodyMat);
+      f1Cone.rotation.x = Math.PI / 2;
+      f1Cone.position.set(0, gY + 0.06, frontZ + 0.06);
+      group.add(f1Cone);
+      const mouth = new THREE.Mesh(new THREE.BoxGeometry(w * 0.52, 0.17, 0.09), trimMat);
+      mouth.position.set(0, gY - 0.03, frontZ - 0.02);
+      group.add(mouth);
+      for (let v = -4; v <= 4; v++) {
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.16, 0.105), chromeMat);
+        slat.position.set(v * 0.095, gY - 0.03, frontZ - 0.015);
+        group.add(slat);
+      }
+    } else if (sil.frontFascia === 'gti_redbar') {
+      // Volkswagen Golf GTI Slatted Grille with Signature Crimson GTI Stripe
+      const grille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.56, 0.17, 0.09), trimMat);
+      grille.position.set(0, gY + 0.06, frontZ + 0.01);
+      group.add(grille);
+      const redBar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.58, 0.028, 0.108), redAccentMat);
+      redBar.position.set(0, gY + 0.01, frontZ + 0.018);
+      group.add(redBar);
+    } else if (sil.frontFascia === 'rimac_ev') {
+      // Rimac Nevera R Closed Aerodynamic EV Nose (Zero Radiator Grille!) + Lower Splitter Channels
+      const noseBlade = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, 0.035, 0.14), carbonMat);
+      noseBlade.position.set(0, 0.26, frontZ + 0.02);
+      group.add(noseBlade);
+      const cyanTrim = new THREE.Mesh(new THREE.BoxGeometry(w * 0.46, 0.018, 0.08), evCyanAccentMat);
+      cyanTrim.position.set(0, 0.24, frontZ + 0.045);
+      group.add(cyanTrim);
+    } else if (sil.frontFascia === 'porsche_frog') {
+      // Porsche 911 Low Plunging Nose + Raised Outboard Headlight Nacelle Fenders
+      const lowerMouth = new THREE.Mesh(new THREE.BoxGeometry(w * 0.64, 0.16, 0.1), trimMat);
+      lowerMouth.position.set(0, 0.27, frontZ - 0.01);
+      group.add(lowerMouth);
+    } else if (sil.hasIntercoolerCore) {
+      // JDM Street Tuners (Supra, GT-R, Evo, WRX): Giant Mouth + Exposed Brushed-Aluminum Intercooler Core!
+      const mouth = new THREE.Mesh(new THREE.BoxGeometry(w * 0.54, 0.24, 0.12), trimMat);
+      mouth.position.set(0, 0.31, frontZ + 0.005);
+      group.add(mouth);
+      const intercooler = new THREE.Mesh(new THREE.BoxGeometry(w * 0.44, 0.19, 0.08), chromeMat);
+      intercooler.position.set(0, 0.31, frontZ + 0.032);
+      group.add(intercooler);
+      for (let f = -2; f <= 2; f++) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.43, 0.012, 0.095), darkChromeMat);
+        fin.position.set(0, 0.31 + f * 0.036, frontZ + 0.036);
+        group.add(fin);
+      }
+      if (sil.frontFascia === 'gtr_vmotion') {
+        // GT-R V-Motion black carbon upper brow
+        const vBrow = new THREE.Mesh(new THREE.BoxGeometry(w * 0.48, 0.06, 0.11), carbonMat);
+        vBrow.position.set(0, 0.44, frontZ + 0.02);
+        group.add(vBrow);
+      } else if (sil.frontFascia === 'evo_nostrils') {
+        // Mitsubishi Evo central nose divider peak
+        const divider = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.13), accentBodyMat);
+        divider.position.set(0, 0.45, frontZ + 0.02);
+        group.add(divider);
+      }
+    } else {
+      // Aggressive Supercar / Muscle / Sports Grille
+      const grille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.5, 0.19, 0.11), trimMat);
+      grille.position.set(0, Math.max(0.28, gY), frontZ + 0.005);
+      group.add(grille);
+      if (sil.frontFascia === 'mustang_shark') {
+        const rim = new THREE.Mesh(new THREE.BoxGeometry(w * 0.52, 0.025, 0.12), chromeMat);
+        rim.position.set(0, gY + 0.095, frontZ + 0.012);
+        group.add(rim);
       }
     }
 
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.115, 1.12, 10), flameMat);
-    flame.rotation.x = -Math.PI / 2;
-    flame.position.set(side * (w * 0.27), 0.25, -halfL - 0.60);
-    flame.visible = false;
-    group.add(flame);
-    nitroFlames.push(flame);
-  }
-
-  // Subtle illuminated rear performance spec badge on tuned cars (stage 1+ upgrades)
-  if (hasPerfGlow && exhaustGlowMat && !isRhino) {
-    const perfBadge = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.042, 0.03), exhaustGlowMat);
-    perfBadge.position.set(w * 0.30, 0.56, -halfL - 0.025);
-    group.add(perfBadge);
+    // Outboard Corner Brake Duct Intakes
+    if (sil.frontFascia !== 'rimac_ev') {
+      for (const side of [-1, 1]) {
+        const sideIntake = new THREE.Mesh(new THREE.BoxGeometry(w * 0.18, 0.16, 0.14), trimMat);
+        sideIntake.position.set(side * (w * 0.35), 0.31, frontZ - 0.05);
+        sideIntake.rotation.y = side * 0.18;
+        group.add(sideIntake);
+      }
+    }
   }
 
   // =========================================================================
-  // 4. GLOWING LED HEADLIGHTS + VOLUMETRIC FORWARD BEAMS + LED TAILLIGHTS
+  // 4. SIGNATURE LED HEADLIGHTS + VOLUMETRIC BEAMS + SIGNATURE TAILLIGHTS
   // =========================================================================
   const headlightBeams = new THREE.Group();
   headlightBeams.name = 'headlightBeams';
@@ -897,114 +1359,470 @@ export function buildVehicleMesh(
     side: THREE.DoubleSide,
   });
 
-  // Tapered open cone pointing forward (+Z) and slightly downward toward asphalt
   const beamLength = 10.5;
   const beamGeo = new THREE.ConeGeometry(1.55, beamLength, 16, 1, true);
-  // Shift apex to origin (top of cone is +beamLength/2) and point base along +Z
   beamGeo.translate(0, -beamLength * 0.5, 0);
   beamGeo.rotateX(-Math.PI / 2);
 
+  const hlY = isRhino ? 0.72 : Math.max(0.45, sil.noseTipY + 0.17);
+  const hlZ = frontZ - 0.1;
+
+  if (!isRhino && sil.headlights === 'full_lightbar') {
+    // Rimac Nevera R Continuous Futuristic Full-Width Front LED Light Bar
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.042, 0.1), drlMat);
+    bar.position.set(0, hlY, hlZ + 0.08);
+    group.add(bar);
+  }
+
   for (const side of [-1, 1]) {
     const hlX = side * (w * 0.34);
-    const hlY = isRhino ? 0.72 : 0.50;
-    const hlZ = halfL - 0.08;
 
-    // Smoked dark headlight housing
-    const hlHousing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.13, 0.24), trimMat);
-    hlHousing.position.set(hlX, hlY, hlZ);
-    hlHousing.rotation.y = side * 0.22;
-    group.add(hlHousing);
+    if (sil.headlights === 'angel_eyes') {
+      // BMW Iconic Dual Angel-Eye LED Halo Rings
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.2), trimMat);
+      housing.position.set(hlX, hlY, hlZ);
+      housing.rotation.y = side * 0.16;
+      group.add(housing);
+      for (const off of [-0.1, 0.1]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.011, 8, 18), drlMat);
+        ring.position.set(hlX + off, hlY, hlZ + 0.095);
+        ring.rotation.y = side * 0.16;
+        group.add(ring);
+      }
+    } else if (sil.headlights === 'round_4point') {
+      // Porsche 911 Iconic Raised Oval Frog-Eye Headlight Pod
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.14, 18), projectorMat);
+      pod.rotation.x = Math.PI / 2 - 0.38;
+      pod.position.set(hlX, hlY + 0.06, hlZ - 0.06);
+      group.add(pod);
+      const podBezel = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.016, 8, 20), darkChromeMat);
+      podBezel.rotation.x = -0.38;
+      podBezel.position.set(hlX, hlY + 0.08, hlZ - 0.01);
+      group.add(podBezel);
+    } else if (sil.headlights === 'y_drl') {
+      // Lamborghini Y-Shaped Stealth LED DRL
+      const stem = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.028, 0.09), drlMat);
+      stem.position.set(hlX, hlY, hlZ + 0.08);
+      stem.rotation.y = side * 0.26;
+      group.add(stem);
+      const forkTop = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.024, 0.08), drlMat);
+      forkTop.position.set(hlX + side * 0.12, hlY + 0.04, hlZ + 0.04);
+      forkTop.rotation.z = side * 0.55;
+      group.add(forkTop);
+      const forkBot = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.024, 0.08), drlMat);
+      forkBot.position.set(hlX + side * 0.12, hlY - 0.04, hlZ + 0.04);
+      forkBot.rotation.z = -side * 0.55;
+      group.add(forkBot);
+    } else if (sil.headlights === 'vertical_boomerang') {
+      // Ferrari 488 Tall Swept Vertical Boomerang Headlights
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.58), drlMat);
+      blade.position.set(hlX, hlY + 0.07, hlZ - 0.14);
+      blade.rotation.x = 0.26;
+      blade.rotation.y = side * 0.16;
+      group.add(blade);
+    } else if (sil.headlights === 'crescent_blade') {
+      // McLaren Curved Crescent Boomerang Headlights
+      const crescent = new THREE.Mesh(
+        new THREE.TorusGeometry(0.16, 0.022, 8, 16, Math.PI * 0.9),
+        drlMat,
+      );
+      crescent.position.set(hlX, hlY + 0.02, hlZ + 0.05);
+      crescent.rotation.z = side * 0.85;
+      crescent.rotation.y = side * 0.35;
+      group.add(crescent);
+    } else if (sil.headlights === 'quad_eyes') {
+      // Bugatti 8-LED Rectangular Quad-Eye Bar
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.085, 0.16), trimMat);
+      housing.position.set(hlX, hlY, hlZ + 0.03);
+      group.add(housing);
+      for (let q = 0; q < 4; q++) {
+        const eye = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.045, 0.06), drlMat);
+        eye.position.set(hlX - 0.15 + q * 0.1, hlY, hlZ + 0.095);
+        group.add(eye);
+      }
+    } else if (sil.headlights !== 'full_lightbar') {
+      // Sculpted Multi-Projector LED Cluster with DRL Signature
+      const hlHousing = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.125, 0.22), trimMat);
+      hlHousing.position.set(hlX, hlY, hlZ);
+      hlHousing.rotation.y = side * 0.22;
+      group.add(hlHousing);
 
-    // Sharp glowing LED DRL signature blade
-    const drl = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.032, 0.08), drlMat);
-    drl.position.set(hlX, hlY - 0.032, hlZ + 0.09);
-    drl.rotation.y = side * 0.24;
-    drl.rotation.z = side * 0.12;
-    group.add(drl);
+      const drl = new THREE.Mesh(new THREE.BoxGeometry(0.43, 0.032, 0.08), drlMat);
+      drl.position.set(hlX, hlY - 0.03, hlZ + 0.085);
+      drl.rotation.y = side * 0.24;
+      drl.rotation.z = side * 0.12;
+      group.add(drl);
 
-    // Twin bright LED/Xenon projector optics
-    for (const pOff of [-0.10, 0.08]) {
-      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.05, 12), projectorMat);
-      lens.rotation.x = Math.PI / 2;
-      lens.position.set(hlX + pOff, hlY + 0.015, hlZ + 0.095);
-      group.add(lens);
+      for (const pOff of [-0.095, 0.08]) {
+        const lens = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.036, 0.036, 0.05, 12),
+          projectorMat,
+        );
+        lens.rotation.x = Math.PI / 2;
+        lens.position.set(hlX + pOff, hlY + 0.015, hlZ + 0.092);
+        group.add(lens);
+      }
     }
 
-    // Forward volumetric headlight beam cone + bright lens bloom halo
+    // Forward volumetric headlight beam cone + bloom halo
     const beam = new THREE.Mesh(beamGeo, beamMat);
-    beam.position.set(hlX, hlY, hlZ + 0.12);
-    beam.rotation.x = 0.055; // Slight downward pitch onto road
+    beam.position.set(hlX, hlY, hlZ + 0.14);
+    beam.rotation.x = 0.055;
     beam.rotation.y = side * 0.035;
     headlightBeams.add(beam);
 
-    const halo = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.52), haloMat);
-    halo.position.set(hlX, hlY, hlZ + 0.14);
+    const halo = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.48), haloMat);
+    halo.position.set(hlX, hlY, hlZ + 0.16);
     headlightBeams.add(halo);
   }
 
-  // Sculpted Rear Fascia Panel + Full-Width LED Taillight Bar + Brake & Reverse Clusters
-  const rearY = isRhino ? 0.88 : 0.67;
-  const rearFascia = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.24, 0.10), trimMat);
-  rearFascia.position.set(0, rearY - 0.03, -halfL + 0.02);
+  // =========================================================================
+  // 5. SIGNATURE REAR FASCIA, BRAND TAILLIGHTS, DIFFUSER & EXHAUSTS
+  // =========================================================================
+  const rearZ = -halfL * sil.tailExtend;
+  const rearY = isRhino ? 0.88 : Math.max(0.62, sil.tailDeckY - 0.13);
+  const rearFascia = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.24, 0.1), trimMat);
+  rearFascia.position.set(0, rearY - 0.03, rearZ + 0.02);
   group.add(rearFascia);
 
-  // Continuous sleek LED taillight bar across rear fascia
-  const tailBar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, 0.042, 0.09), brakeLights);
-  tailBar.position.set(0, rearY + 0.035, -halfL - 0.015);
-  group.add(tailBar);
+  if (sil.taillights === 'quad_round_gtr') {
+    // Nissan GT-R / Corvette Iconic Quad Circular Afterburner Taillights!
+    for (const side of [-1, 1]) {
+      for (const [rOff, rad] of [
+        [0.34, 0.082],
+        [0.19, 0.068],
+      ] as [number, number][]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(rad, 0.02, 10, 22), brakeLights);
+        ring.position.set(side * (w * rOff), rearY + 0.01, rearZ - 0.032);
+        group.add(ring);
+        const core = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.55, rad * 0.55, 0.04, 14), brakeLights);
+        core.rotation.x = Math.PI / 2;
+        core.position.set(side * (w * rOff), rearY + 0.01, rearZ - 0.022);
+        group.add(core);
+      }
+    }
+  } else if (sil.taillights === 'twin_round_ferrari') {
+    // Ferrari 488 Signature Twin Deep Circular Afterburner Taillights
+    for (const side of [-1, 1]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.024, 10, 22), brakeLights);
+      ring.position.set(side * (w * 0.34), rearY + 0.02, rearZ - 0.035);
+      group.add(ring);
+    }
+  } else if (sil.taillights === 'tribar_mustang') {
+    // Ford Mustang GT500 Iconic Vertical Tri-Bar Sequential Taillights
+    for (const side of [-1, 1]) {
+      for (let b = -1; b <= 1; b++) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.17, 0.08), brakeLights);
+        bar.position.set(side * (w * 0.31) + b * 0.11, rearY + 0.01, rearZ - 0.025);
+        bar.rotation.z = side * 0.08;
+        group.add(bar);
+      }
+    }
+  } else if (sil.taillights === 'y_lambo') {
+    // Lamborghini Triple-Y Angular LED Rear Taillights
+    for (const side of [-1, 1]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.038, 0.09), brakeLights);
+      bar.position.set(side * (w * 0.3), rearY + 0.03, rearZ - 0.028);
+      group.add(bar);
+      for (const off of [-0.14, 0.02, 0.16]) {
+        const yTick = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.095, 0.08), brakeLights);
+        yTick.position.set(side * (w * 0.28) + off, rearY + 0.03, rearZ - 0.03);
+        yTick.rotation.z = side * 0.42;
+        group.add(yTick);
+      }
+    }
+  } else if (sil.taillights === 'blade_bugatti' || sil.taillights === 'ev_bar_rimac' || sil.taillights === 'full_bar') {
+    // Razor-Thin Continuous Full-Width LED Tail Blade (Bugatti / Porsche / Rimac / NSX)
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.84, sil.taillights === 'blade_bugatti' ? 0.032 : 0.05, 0.09),
+      brakeLights,
+    );
+    blade.position.set(0, rearY + 0.025, rearZ - 0.025);
+    group.add(blade);
+    if (sil.taillights === 'ev_bar_rimac') {
+      const evAccent = new THREE.Mesh(new THREE.BoxGeometry(w * 0.56, 0.02, 0.095), evCyanAccentMat);
+      evAccent.position.set(0, rearY - 0.03, rearZ - 0.024);
+      group.add(evAccent);
+    }
+  } else if (sil.taillights === 'ribbon_mclaren') {
+    // McLaren P1 Sweeping Curved Rear LED Ribbon
+    for (const side of [-1, 1]) {
+      const arc = new THREE.Mesh(
+        new THREE.TorusGeometry(0.24, 0.022, 8, 18, Math.PI * 0.85),
+        brakeLights,
+      );
+      arc.position.set(side * (w * 0.28), rearY - 0.06, rearZ - 0.03);
+      arc.rotation.z = side > 0 ? 0.15 : Math.PI - 0.15;
+      group.add(arc);
+    }
+  } else if (sil.taillights === 'vertical_hatch') {
+    // Fiat Punto Vertical Tailgate Lamps
+    for (const side of [-1, 1]) {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.09), brakeLights);
+      lamp.position.set(side * (w * 0.38), rearY + 0.08, rearZ - 0.02);
+      group.add(lamp);
+    }
+  } else {
+    // Sculpted Dual-Blade LED Rear Clusters
+    const tailBar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.8, 0.036, 0.08), brakeLights);
+    tailBar.position.set(0, rearY + 0.035, rearZ - 0.018);
+    group.add(tailBar);
+    for (const side of [-1, 1]) {
+      const upperBlade = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.062, 0.1), brakeLights);
+      upperBlade.position.set(side * (w * 0.3), rearY + 0.03, rearZ - 0.025);
+      upperBlade.rotation.y = -side * 0.14;
+      group.add(upperBlade);
 
-  for (const side of [-1, 1]) {
-    // Sculpted outer dual-blade LED brake clusters
-    const upperBlade = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.065, 0.11), brakeLights);
-    upperBlade.position.set(side * (w * 0.30), rearY + 0.03, -halfL - 0.02);
-    upperBlade.rotation.y = -side * 0.14;
-    group.add(upperBlade);
+      const lowerBlade = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.044, 0.095), brakeLights);
+      lowerBlade.position.set(side * (w * 0.31), rearY - 0.042, rearZ - 0.022);
+      lowerBlade.rotation.y = -side * 0.14;
+      group.add(lowerBlade);
 
-    const lowerBlade = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.045, 0.10), brakeLights);
-    lowerBlade.position.set(side * (w * 0.31), rearY - 0.045, -halfL - 0.018);
-    lowerBlade.rotation.y = -side * 0.14;
-    group.add(lowerBlade);
-
-    // Crisp white reverse LED lamp strip inside the tail cluster
-    const revStrip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.036, 0.105), reverseLights);
-    revStrip.position.set(side * (w * 0.14), rearY - 0.045, -halfL - 0.02);
-    group.add(revStrip);
+      const revStrip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.034, 0.1), reverseLights);
+      revStrip.position.set(side * (w * 0.14), rearY - 0.042, rearZ - 0.024);
+      group.add(revStrip);
+    }
   }
 
-  // Subtle recessed metallic rear plate
-  const plateMat = new THREE.MeshStandardMaterial({
-    color: 0xd8dce3,
-    roughness: 0.4,
-    metalness: 0.25,
-  });
-  const licensePlate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.15, 0.04), plateMat);
-  licensePlate.position.set(0, rearY - 0.17, -halfL - 0.01);
-  group.add(licensePlate);
+  // Sculpted Carbon Rear Diffuser with Vertical Aero Strakes
+  const diffuser = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.19, 0.3), carbonMat);
+  diffuser.position.set(0, 0.24, rearZ + 0.06);
+  group.add(diffuser);
+  for (const fx of [-0.34, -0.12, 0.12, 0.34]) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.17, 0.34), carbonMat);
+    fin.position.set(fx * w * 0.72, 0.23, rearZ + 0.02);
+    group.add(fin);
+  }
 
-  // Rear deck intake louver panel (exotic / supercar rear detail from chase cam)
-  if (!isRhino) {
-    const deckLouver = new THREE.Mesh(new THREE.BoxGeometry(w * 0.56, 0.03, l * 0.16), carbonMat);
-    deckLouver.position.set(0, 0.83, -halfL * 0.66);
-    deckLouver.rotation.x = -0.06;
-    group.add(deckLouver);
+  // Brand-Specific Exhaust Layouts & Nitrous Flames
+  const upg = options?.upgrades;
+  const perfPowerLevel = upg ? upg.engine + upg.turbo + upg.nitrous + upg.transmission : 0;
+  const hasPerfGlow = !options?.policeVariant && perfPowerLevel > 0;
+  const perfTierRatio = Math.min(1, perfPowerLevel / 12);
+  const exhaustGlowColor =
+    sil.exhaust === 'ev_diffuser'
+      ? 0x00f0ff
+      : upg && upg.nitrous >= 2
+        ? 0x00f0ff
+        : upg && upg.turbo >= 2
+          ? 0x38bdf8
+          : 0xff6b2b;
+  const exhaustGlowMat =
+    hasPerfGlow || sil.exhaust === 'ev_diffuser'
+      ? new THREE.MeshStandardMaterial({
+          color: exhaustGlowColor,
+          emissive: exhaustGlowColor,
+          emissiveIntensity: 0.75 + perfTierRatio * 1.45,
+          roughness: 0.16,
+          metalness: 0.85,
+        })
+      : undefined;
+
+  const nitroFlames: THREE.Mesh[] = [];
+  const flameMat = new THREE.MeshBasicMaterial({
+    color: sil.exhaust === 'ev_diffuser' || (upg && upg.nitrous >= 3) ? 0x00f0ff : 0x38bdf8,
+    transparent: true,
+    opacity: 0.94,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const exhaustOuterGeo = new THREE.CylinderGeometry(0.056, 0.056, 0.26, 14);
+  exhaustOuterGeo.rotateX(Math.PI / 2);
+  const exhaustInnerGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.27, 12);
+  exhaustInnerGeo.rotateX(Math.PI / 2);
+
+  if (sil.exhaust === 'ev_diffuser') {
+    // Rimac Electric Track Hypercar: Twin Glowing Electric Aero Venturi Channels (Zero Tailpipes!)
+    for (const side of [-1, 1]) {
+      const ventGlow = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.055, 0.1), evCyanAccentMat);
+      ventGlow.position.set(side * (w * 0.22), 0.28, rearZ - 0.05);
+      group.add(ventGlow);
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.11, 1.05, 10), flameMat);
+      flame.rotation.x = -Math.PI / 2;
+      flame.position.set(side * (w * 0.22), 0.28, rearZ - 0.56);
+      flame.visible = false;
+      group.add(flame);
+      nitroFlames.push(flame);
+    }
+  } else if (sil.exhaust === 'single_hex_center') {
+    // McLaren P1 Single Massive Central Hexagonal Titanium Exhaust
+    const hexPipe = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.115, 0.115, 0.28, 6).rotateX(Math.PI / 2),
+      chromeMat,
+    );
+    hexPipe.position.set(0, 0.44, rearZ - 0.04);
+    group.add(hexPipe);
+    const hexBore = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.09, 0.29, 6).rotateX(Math.PI / 2),
+      exhaustGlowMat ?? trimMat,
+    );
+    hexBore.position.set(0, 0.44, rearZ - 0.05);
+    group.add(hexBore);
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.14, 1.25, 10), flameMat);
+    flame.rotation.x = -Math.PI / 2;
+    flame.position.set(0, 0.44, rearZ - 0.62);
+    flame.visible = false;
+    group.add(flame);
+    nitroFlames.push(flame);
+  } else if (sil.exhaust === 'quad_center_high' || sil.exhaust === 'twin_center_gt3') {
+    // Center-Clustered Supercar/Hypercar Exhausts (Lamborghini / Corvette / Bugatti / Porsche GT3 / Alfa GTAm)
+    const offsets =
+      sil.exhaust === 'twin_center_gt3' ? [-0.085, 0.085] : [-0.18, -0.06, 0.06, 0.18];
+    const exY = sil.exhaust === 'quad_center_high' ? 0.36 : 0.26;
+    for (const ox of offsets) {
+      const pipe = new THREE.Mesh(exhaustOuterGeo, chromeMat);
+      pipe.position.set(ox, exY, rearZ - 0.04);
+      group.add(pipe);
+      const bore = new THREE.Mesh(exhaustInnerGeo, exhaustGlowMat ?? trimMat);
+      bore.position.set(ox, exY, rearZ - 0.05);
+      group.add(bore);
+    }
+    for (const side of [-1, 1]) {
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.11, 1.15, 10), flameMat);
+      flame.rotation.x = -Math.PI / 2;
+      flame.position.set(side * 0.1, exY, rearZ - 0.6);
+      flame.visible = false;
+      group.add(flame);
+      nitroFlames.push(flame);
+    }
+  } else if (sil.exhaust === 'side_exit') {
+    // Iconic Side-Exit Motorsport Pipes (BMW M3 GTR, Mercedes SLR, Dodge Viper ACR)
+    for (const side of [-1, 1]) {
+      for (const zOff of [-0.08, 0.08]) {
+        const sPipe = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.046, 0.046, 0.22, 12).rotateZ(Math.PI / 2),
+          chromeMat,
+        );
+        sPipe.position.set(side * (w * 0.49), 0.21, axleRearZ + 0.62 + zOff);
+        group.add(sPipe);
+      }
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.11, 1.1, 10), flameMat);
+      flame.rotation.x = -Math.PI / 2;
+      flame.position.set(side * (w * 0.28), 0.25, rearZ - 0.56);
+      flame.visible = false;
+      group.add(flame);
+      nitroFlames.push(flame);
+    }
+  } else {
+    // Twin / Quad Outer Sports Exhausts
+    const tipOffsets = sil.exhaust === 'dual_jdm_cannon' ? [0] : [-0.072, 0.072];
+    for (const side of [-1, 1]) {
+      for (const offset of tipOffsets) {
+        const pipe = new THREE.Mesh(exhaustOuterGeo, chromeMat);
+        if (sil.exhaust === 'dual_jdm_cannon') pipe.scale.set(1.35, 1.35, 1.1);
+        pipe.position.set(side * (w * 0.27) + offset, 0.25, rearZ - 0.04);
+        group.add(pipe);
+        const bore = new THREE.Mesh(exhaustInnerGeo, exhaustGlowMat ?? trimMat);
+        if (sil.exhaust === 'dual_jdm_cannon') bore.scale.set(1.35, 1.35, 1.1);
+        bore.position.set(side * (w * 0.27) + offset, 0.25, rearZ - 0.05);
+        group.add(bore);
+      }
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.115, 1.12, 10), flameMat);
+      flame.rotation.x = -Math.PI / 2;
+      flame.position.set(side * (w * 0.27), 0.25, rearZ - 0.6);
+      flame.visible = false;
+      group.add(flame);
+      nitroFlames.push(flame);
+    }
   }
 
   // =========================================================================
-  // 5. SCULPTED AERODYNAMIC REAR SPOILER / GT WING
+  // 6. 3D MOUNTED BRAND EMBLEMS DIRECTLY ON FRONT NOSE, REAR TRUNK & WORDMARK
+  // =========================================================================
+  if (!isRhino && brandBadgeMat && hullGeoForSample) {
+    const sampleGeos = hoodDomeGeoForSample
+      ? [hullGeoForSample, hoodDomeGeoForSample]
+      : [hullGeoForSample];
+
+    // 6A. Front Hood / Nose Raised 3D Machined Brand Medallion
+    const noseBadgeZ = halfL * sil.noseBadgeZFrac;
+    const noseTopY = sampleSurfaceTopY(sampleGeos, noseBadgeZ, 0.14, sil.noseTipY + 0.16);
+    const noseAheadY = sampleSurfaceTopY(sampleGeos, noseBadgeZ + 0.11, 0.1, noseTopY - 0.05);
+    const noseBehindY = sampleSurfaceTopY(sampleGeos, noseBadgeZ - 0.11, 0.1, noseTopY + 0.05);
+    const computedSlope = Math.atan2(noseBehindY - noseAheadY, 0.22);
+    const finalPitch = THREE.MathUtils.clamp(
+      -Math.PI / 2 + computedSlope * 0.9,
+      -Math.PI / 2 - 0.06,
+      -0.38,
+    );
+
+    const frontBadgeGroup = new THREE.Group();
+    frontBadgeGroup.name = 'frontBrandBadge';
+    const frontMountBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.102, 0.112, 0.018, 24),
+      chromeMat,
+    );
+    frontMountBase.rotation.x = Math.PI / 2;
+    frontBadgeGroup.add(frontMountBase);
+
+    const frontFaceDisc = new THREE.Mesh(new THREE.CircleGeometry(0.095, 24), brandBadgeMat);
+    frontFaceDisc.position.z = 0.011;
+    frontBadgeGroup.add(frontFaceDisc);
+
+    // Position flush on top of the front nose/hood crest with zero clipping
+    frontBadgeGroup.position.set(0, noseTopY + 0.014, noseBadgeZ);
+    frontBadgeGroup.rotation.x = finalPitch;
+    group.add(frontBadgeGroup);
+
+    // 6B. Rear Trunk / Decklid Brand Medallion + Chrome Brand Lettering Plaque
+    const exactTailZ = sampleRearFaceZ(hullGeoForSample, rearY - 0.18, rearY + 0.16, rearZ);
+    const badgeMountZ = Math.min(exactTailZ, rearZ) - 0.032;
+
+    const rearBadgeGroup = new THREE.Group();
+    rearBadgeGroup.name = 'rearBrandBadge';
+    const rearMountBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.086, 0.094, 0.018, 24),
+      chromeMat,
+    );
+    rearMountBase.rotation.x = Math.PI / 2;
+    rearBadgeGroup.add(rearMountBase);
+
+    const rearFaceDisc = new THREE.Mesh(new THREE.CircleGeometry(0.08, 24), brandBadgeMat);
+    rearFaceDisc.position.z = 0.011;
+    rearBadgeGroup.add(rearFaceDisc);
+
+    rearBadgeGroup.position.set(0, rearY + 0.065, badgeMountZ);
+    rearBadgeGroup.rotation.y = Math.PI;
+    group.add(rearBadgeGroup);
+
+    // Chrome Rear Brand Lettering & Model Plaque directly below the rear badge
+    if (brandWordmarkMat) {
+      const wordmarkBacking = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.135, 0.018), darkChromeMat);
+      wordmarkBacking.position.set(0, rearY - 0.115, badgeMountZ + 0.008);
+      group.add(wordmarkBacking);
+
+      const wordmarkFace = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.125), brandWordmarkMat);
+      wordmarkFace.position.set(0, rearY - 0.115, badgeMountZ - 0.004);
+      wordmarkFace.rotation.y = Math.PI;
+      group.add(wordmarkFace);
+    }
+  } else {
+    // Police license plate
+    const plateMat = new THREE.MeshStandardMaterial({
+      color: 0xd8dce3,
+      roughness: 0.4,
+      metalness: 0.25,
+    });
+    const licensePlate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.15, 0.04), plateMat);
+    licensePlate.position.set(0, rearY - 0.17, rearZ - 0.01);
+    group.add(licensePlate);
+  }
+
+  // =========================================================================
+  // 7. SCULPTED AERODYNAMIC REAR SPOILER / GT WING
   // =========================================================================
   if (!isRhino && !options?.policeVariant && visuals.spoiler !== 'none') {
+    const deckY = Math.max(0.76, sil.tailDeckY);
     if (visuals.spoiler === 'lip') {
-      // Sculpted integrated ducktail lip spoiler
       const lip = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.065, 0.18), carbonMat);
-      lip.position.set(0, 0.85, -halfL * 0.93);
+      lip.position.set(0, deckY + 0.02, rearZ + 0.14);
       lip.rotation.x = 0.28;
       lip.castShadow = true;
       group.add(lip);
     } else {
-      const spoilerY = visuals.spoiler === 'drag' ? 0.98 : 1.08;
-      const wingW = visuals.spoiler === 'drag' ? w * 0.94 : w * 1.02;
+      const spoilerY = visuals.spoiler === 'drag' ? deckY + 0.16 : deckY + 0.27;
+      const wingW = visuals.spoiler === 'drag' ? w * 0.94 : w * 1.03;
 
-      // Sculpted airfoil carbon wing blade
       const airfoilGeo = new THREE.ExtrudeGeometry(makeWingAirfoilShape(), {
         depth: wingW,
         bevelEnabled: true,
@@ -1016,20 +1834,19 @@ export function buildVehicleMesh(
       airfoilGeo.translate(0, 0, -wingW * 0.5);
       airfoilGeo.rotateY(-Math.PI / 2);
       const wingBlade = new THREE.Mesh(airfoilGeo, carbonMat);
-      wingBlade.position.set(0, spoilerY, -halfL * 0.89);
+      wingBlade.position.set(0, spoilerY, rearZ + 0.16);
       wingBlade.castShadow = true;
       group.add(wingBlade);
 
-      // Swan-neck carbon pylons & sculpted aerodynamic endplates
       for (const side of [-1, 1]) {
-        const pylonH = spoilerY - 0.80;
+        const pylonH = Math.max(0.14, spoilerY - deckY + 0.02);
         const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.035, pylonH, 0.16), carbonMat);
-        pylon.position.set(side * (w * 0.26), 0.80 + pylonH * 0.5, -halfL * 0.85);
+        pylon.position.set(side * (w * 0.26), deckY - 0.02 + pylonH * 0.5, rearZ + 0.24);
         pylon.rotation.x = -0.22;
         group.add(pylon);
 
         const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.19, 0.34), carbonMat);
-        endplate.position.set(side * (wingW * 0.5 + 0.01), spoilerY - 0.01, -halfL * 0.89);
+        endplate.position.set(side * (wingW * 0.5 + 0.01), spoilerY - 0.01, rearZ + 0.16);
         endplate.rotation.x = 0.06;
         group.add(endplate);
       }
@@ -1037,7 +1854,7 @@ export function buildVehicleMesh(
   }
 
   // =========================================================================
-  // 6. POLICE LIGHTBAR (FOR COP PURSUIT VEHICLES)
+  // 8. POLICE LIGHTBAR (FOR COP PURSUIT VEHICLES)
   // =========================================================================
   let lightBarRed: THREE.MeshStandardMaterial | undefined;
   let lightBarBlue: THREE.MeshStandardMaterial | undefined;
@@ -1070,9 +1887,7 @@ export function buildVehicleMesh(
   }
 
   // =========================================================================
-  // 7. PRECISION WHEEL HIERARCHY & MULTI-SPOKE ALLOY WHEELS WITH BRAKE DISCS
-  //    Exact ground contact: every wheel pivot sits at y = wheelRadius so
-  //    tire bottom rests cleanly on y = 0.000 (zero floating, zero sinking).
+  // 9. PRECISION WHEEL HIERARCHY WITH MOUNTED BRAND CENTER-CAP EMBLEMS
   // =========================================================================
   const tireMat = new THREE.MeshStandardMaterial({
     color: 0x141619,
@@ -1102,10 +1917,9 @@ export function buildVehicleMesh(
 
   const rimOuterR = wheelRadius * 0.72;
   const rotorR = wheelRadius * 0.58;
-  const hubR = wheelRadius * 0.17;
-  const spokeLen = rimOuterR - hubR - 0.015;
+  const hubR = wheelRadius * 0.2; // Slightly larger hub cap so the brand center-cap emblem is crisp!
+  const spokeLen = rimOuterR - hubR - 0.01;
 
-  // Pre-build shared wheel sub-geometries (reused across left/right pairs)
   const makeTireGeo = (thick: number) => {
     const geo = new THREE.CylinderGeometry(wheelRadius, wheelRadius, thick * 0.88, 28);
     geo.rotateZ(Math.PI / 2);
@@ -1128,10 +1942,11 @@ export function buildVehicleMesh(
   };
   const rotorGeo = new THREE.CylinderGeometry(rotorR, rotorR, 0.032, 24);
   rotorGeo.rotateZ(Math.PI / 2);
-  const rotorHatGeo = new THREE.CylinderGeometry(hubR * 1.15, hubR * 1.15, 0.065, 16);
+  const rotorHatGeo = new THREE.CylinderGeometry(hubR * 1.1, hubR * 1.1, 0.065, 16);
   rotorHatGeo.rotateZ(Math.PI / 2);
-  const centerCapGeo = new THREE.CylinderGeometry(hubR, hubR, 0.045, 16);
+  const centerCapGeo = new THREE.CylinderGeometry(hubR, hubR, 0.042, 20);
   centerCapGeo.rotateZ(Math.PI / 2);
+  const wheelEmblemGeo = new THREE.CircleGeometry(hubR * 0.92, 20);
   const spokeGeo = new THREE.BoxGeometry(0.026, spokeLen, 0.026);
   const caliperGeo = new THREE.BoxGeometry(0.078, 0.17, 0.105);
 
@@ -1153,9 +1968,8 @@ export function buildVehicleMesh(
     pivot.position.set(x, wheelRadius, z);
 
     const wheelThick = isFront ? frontWheelThick : rearWheelThick;
-    const outerSign = x > 0 ? 1 : -1; // +X is car-left exterior, -X is car-right exterior
+    const outerSign = x > 0 ? 1 : -1;
 
-    // Fixed non-spinning 6-piston brake caliper (steers with front pivot, does not spin)
     const caliper = new THREE.Mesh(caliperGeo, caliperMat);
     caliper.position.set(
       outerSign * (wheelThick * 0.14),
@@ -1165,25 +1979,21 @@ export function buildVehicleMesh(
     caliper.rotation.x = isFront ? 0.25 : -0.25;
     pivot.add(caliper);
 
-    // Spinning wheel & rotor group
     const spinGroup = new THREE.Group();
     spinGroup.name = `${name}_spin`;
 
-    // Main rubber tire tread
     const tire = new THREE.Mesh(isFront ? frontTireGeo : rearTireGeo, tireMat);
     tire.castShadow = true;
     spinGroup.add(tire);
 
-    // Rounded outer & inner rubber tire sidewalls
     const outerSidewall = new THREE.Mesh(sidewallGeo, tireMat);
-    outerSidewall.position.x = outerSign * (wheelThick * 0.40);
+    outerSidewall.position.x = outerSign * (wheelThick * 0.4);
     spinGroup.add(outerSidewall);
 
     const innerSidewall = new THREE.Mesh(sidewallGeo, tireMat);
-    innerSidewall.position.x = -outerSign * (wheelThick * 0.40);
+    innerSidewall.position.x = -outerSign * (wheelThick * 0.4);
     spinGroup.add(innerSidewall);
 
-    // Deep concave alloy barrel + machined outer rim lip
     const barrel = new THREE.Mesh(isFront ? frontBarrelGeo : rearBarrelGeo, darkChromeMat);
     spinGroup.add(barrel);
 
@@ -1191,7 +2001,6 @@ export function buildVehicleMesh(
     outerLip.position.x = outerSign * (wheelThick * 0.44);
     spinGroup.add(outerLip);
 
-    // Ventilated metallic brake rotor disc (visible cleanly through the alloy spokes)
     const rotor = new THREE.Mesh(rotorGeo, rotorMat);
     rotor.position.x = outerSign * (wheelThick * 0.14);
     spinGroup.add(rotor);
@@ -1200,14 +2009,32 @@ export function buildVehicleMesh(
     rotorHat.position.x = outerSign * (wheelThick * 0.17);
     spinGroup.add(rotorHat);
 
-    // Rim Style Spoke Geometry (4 distinct luxury alloy designs)
     const rimStyle = options?.policeVariant ? 'fiveSpoke' : visuals.rims;
     const faceX =
       rimStyle === 'deepDish' ? outerSign * (wheelThick * 0.26) : outerSign * (wheelThick * 0.38);
     const spokeRadiusMid = hubR + spokeLen * 0.5;
 
-    if (rimStyle === 'fiveSpoke') {
-      // Bold sculpted 5-spoke concave track alloy wheels
+    if (sil.hasEVAeroDiscs && rimStyle === 'stock') {
+      // Rimac Electric Track Hypercar Futuristic Closed Turbine Aero-Disc Wheel
+      const aeroRing = new THREE.Mesh(
+        new THREE.CylinderGeometry(rimOuterR * 0.94, rimOuterR * 0.94, 0.022, 24).rotateZ(Math.PI / 2),
+        carbonMat,
+      );
+      aeroRing.position.x = faceX - outerSign * 0.01;
+      spinGroup.add(aeroRing);
+      const bladeGeo = new THREE.BoxGeometry(0.026, spokeLen, 0.032);
+      for (let i = 0; i < 10; i++) {
+        const angle = (i / 10) * Math.PI * 2;
+        const blade = new THREE.Mesh(bladeGeo, rimMat);
+        blade.position.set(
+          faceX + outerSign * 0.004,
+          Math.cos(angle) * spokeRadiusMid,
+          Math.sin(angle) * spokeRadiusMid,
+        );
+        blade.rotation.x = angle + 0.28;
+        spinGroup.add(blade);
+      }
+    } else if (rimStyle === 'fiveSpoke') {
       const wideSpokeGeo = new THREE.BoxGeometry(0.032, spokeLen, 0.056);
       for (let i = 0; i < 5; i++) {
         const angle = (i / 5) * Math.PI * 2;
@@ -1222,7 +2049,6 @@ export function buildVehicleMesh(
         spinGroup.add(spoke);
       }
     } else if (rimStyle === 'deepDish') {
-      // Stepped deep chrome barrel dish with 6 recessed forged spokes
       const dishStep = new THREE.Mesh(lipGeo, chromeMat);
       dishStep.position.x = outerSign * (wheelThick * 0.34);
       dishStep.scale.set(1, 0.94, 0.94);
@@ -1242,7 +2068,6 @@ export function buildVehicleMesh(
         spinGroup.add(spoke);
       }
     } else if (rimStyle === 'stock') {
-      // Clean 7-spoke sculpted turbine luxury factory alloy wheels
       const turbineGeo = new THREE.BoxGeometry(0.026, spokeLen, 0.036);
       for (let i = 0; i < 7; i++) {
         const angle = (i / 7) * Math.PI * 2;
@@ -1257,15 +2082,16 @@ export function buildVehicleMesh(
         spinGroup.add(spoke);
       }
     } else {
-      // 'mesh' — 10-Spoke Y-Split Forged Alloy Wheel Face (5 twin-Y spoke pairs)
       for (let i = 0; i < 5; i++) {
         const baseAngle = (i / 5) * Math.PI * 2;
         for (const branch of [-1, 1]) {
           const angle = baseAngle + branch * 0.19;
           const spoke = new THREE.Mesh(spokeGeo, rimMat);
-          const sy = Math.cos(angle) * spokeRadiusMid;
-          const sz = Math.sin(angle) * spokeRadiusMid;
-          spoke.position.set(faceX - outerSign * 0.015, sy, sz);
+          spoke.position.set(
+            faceX - outerSign * 0.015,
+            Math.cos(angle) * spokeRadiusMid,
+            Math.sin(angle) * spokeRadiusMid,
+          );
           spoke.rotation.x = angle;
           spoke.rotation.z = outerSign * 0.12;
           spinGroup.add(spoke);
@@ -1273,17 +2099,23 @@ export function buildVehicleMesh(
       }
     }
 
-    // Center-lock alloy hub cap
+    // Center-lock alloy hub cap + Mounted Exterior Brand Emblem Medallion!
     const centerCap = new THREE.Mesh(centerCapGeo, chromeMat);
-    centerCap.position.x = faceX - outerSign * 0.03;
+    centerCap.position.x = faceX - outerSign * 0.012;
     spinGroup.add(centerCap);
+
+    if (brandBadgeMat) {
+      const wheelBadge = new THREE.Mesh(wheelEmblemGeo, brandBadgeMat);
+      wheelBadge.position.x = faceX + outerSign * 0.012;
+      wheelBadge.rotation.y = outerSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+      spinGroup.add(wheelBadge);
+    }
 
     pivot.add(spinGroup);
     group.add(pivot);
     return { pivot, spinGroup };
   };
 
-  // Explicit 4-wheel hierarchy (+X = car LEFT, -X = car RIGHT, +Z = FRONT, -Z = REAR)
   const fl = buildWheelAssembly('frontLeftWheel', trackFrontX, axleFrontZ, true);
   const fr = buildWheelAssembly('frontRightWheel', -trackFrontX, axleFrontZ, true);
   const rl = buildWheelAssembly('rearLeftWheel', trackRearX, axleRearZ, false);
@@ -1293,7 +2125,7 @@ export function buildVehicleMesh(
   const frontWheelPivots: THREE.Object3D[] = [fl.pivot, fr.pivot];
 
   // =========================================================================
-  // 8. GROUNDED SOFT CONTACT SHADOW & OPTIONAL NEON UNDERGLOW KIT
+  // 10. GROUNDED SOFT CONTACT SHADOW & OPTIONAL NEON UNDERGLOW KIT
   // =========================================================================
   const shadowMat = new THREE.MeshBasicMaterial({
     map: getContactShadowTexture(),
@@ -1366,10 +2198,6 @@ export function buildVehicleMesh(
   };
 }
 
-/**
- * Cleanly disposes geometries & per-car materials when rebuilding the player car
- * (preserves shared cached textures from textures.ts and headlight beam textures).
- */
 export function disposeCarRig(rig: BuiltCarRig): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();

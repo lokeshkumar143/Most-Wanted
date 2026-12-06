@@ -452,6 +452,105 @@ export function BrandLogo({ brand, size = 32, className = '' }: BrandLogoProps) 
     );
   }
 
+  // Nissan: Brushed chrome ring intersected by signature horizontal NISSAN bar
+  if (key === 'nissan') {
+    return (
+      <svg {...svgProps}>
+        <circle cx="32" cy="32" r="24" fill="#0d111a" stroke="#e2e8f0" strokeWidth="4.2" />
+        <rect x="4" y="24" width="56" height="16" rx="2" fill="#131926" stroke="#e2e8f0" strokeWidth="2.4" />
+        <text
+          x="32"
+          y="35.5"
+          textAnchor="middle"
+          fill="#f8fafc"
+          fontSize="10.2"
+          fontWeight="900"
+          fontFamily="sans-serif"
+          letterSpacing="1.1"
+        >
+          NISSAN
+        </text>
+      </svg>
+    );
+  }
+
+  // Honda: Iconic rounded chrome trapezoid frame with flared sculptural silver H
+  if (key === 'honda') {
+    return (
+      <svg {...svgProps}>
+        <path
+          d="M11 12 H53 C56 12 58 14 57 18 L53 48 C52 52 49 54 45 54 H19 C15 54 12 52 11 48 L7 18 C6 14 8 12 11 12 Z"
+          fill="#0f141e"
+          stroke="#e2e8f0"
+          strokeWidth="3.2"
+        />
+        <path
+          d="M17 17 H23 L25 31 H39 L41 17 H47 L43 49 H37 L38.5 36.5 H25.5 L27 49 H21 Z"
+          fill="#f8fafc"
+        />
+      </svg>
+    );
+  }
+
+  // Audi: Four interlocking brushed-silver precision rings
+  if (key === 'audi') {
+    return (
+      <svg {...svgProps}>
+        <rect x="3" y="14" width="58" height="36" rx="8" fill="#0c1018" stroke="#2a3346" strokeWidth="1.5" />
+        <circle cx="16.5" cy="32" r="9.2" fill="none" stroke="#f1f5f9" strokeWidth="2.8" />
+        <circle cx="26.8" cy="32" r="9.2" fill="none" stroke="#e2e8f0" strokeWidth="2.8" />
+        <circle cx="37.2" cy="32" r="9.2" fill="none" stroke="#f1f5f9" strokeWidth="2.8" />
+        <circle cx="47.5" cy="32" r="9.2" fill="none" stroke="#e2e8f0" strokeWidth="2.8" />
+      </svg>
+    );
+  }
+
+  // Alfa Romeo: Classic Milanese red cross & emerald Biscione serpent crest
+  if (key === 'alfa romeo') {
+    return (
+      <svg {...svgProps}>
+        <circle cx="32" cy="32" r="29" fill="#0f2554" stroke="#e2b444" strokeWidth="2.6" />
+        <circle cx="32" cy="32" r="20.5" fill="#f8fafc" stroke="#e2b444" strokeWidth="1.6" />
+        {/* Right sky-blue field for Biscione serpent */}
+        <path d="M32 11.5 A20.5 20.5 0 0 1 32 52.5 Z" fill="#93c5fd" />
+        {/* Left Milanese crimson cross */}
+        <rect x="20.5" y="15" width="4.8" height="34" fill="#dc2626" />
+        <rect x="12.5" y="29.5" width="19.5" height="4.8" fill="#dc2626" />
+        {/* Right emerald Biscione serpent */}
+        <path
+          d="M40 18 C45 21 36 27 42 32 C47 36 37 41 42 47"
+          stroke="#15803d"
+          strokeWidth="3.6"
+          strokeLinecap="round"
+        />
+        <circle cx="40.5" cy="17.5" r="2.2" fill="#e2b444" />
+        <line x1="32" y1="11.5" x2="32" y2="52.5" stroke="#e2b444" strokeWidth="1.4" />
+      </svg>
+    );
+  }
+
+  // Rimac: Futuristic electric-cyan & brushed-silver cravat/infinity R crest
+  if (key === 'rimac') {
+    return (
+      <svg {...svgProps}>
+        <polygon
+          points="32,5 56,19 56,45 32,59 8,45 8,19"
+          fill="#0a1322"
+          stroke="#38bdf8"
+          strokeWidth="2.6"
+        />
+        <path
+          d="M21 20 L32 28 L43 20 L39 32 L45 45 L32 37 L19 45 L25 32 Z"
+          fill="#e2e8f0"
+        />
+        <path
+          d="M32 13 L36 25 L32 32 L28 25 Z"
+          fill="#00f0ff"
+        />
+      </svg>
+    );
+  }
+
   // Fallback metallic crest (never hit for any car in CAR_SPECS)
   const initials = brand
     .split(/[\s-]+/)

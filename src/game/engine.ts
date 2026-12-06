@@ -934,7 +934,7 @@ export class MostWantedEngine {
       '#64748b',
       '#7c3aed',
     ];
-    const specIds = ['golf_gti', 'cobalt_ss', 'lexus_is300', 'mustang_gt'];
+    const specIds = ['golf_gti', 'alfa_giulia', 'lexus_is300', 'mustang_gt'];
     const validEdges = EDGE_POLYLINES.filter((e) => !e.isEscapeBridge && e.points.length >= 3);
 
     for (let i = 0; i < 32; i++) {
@@ -982,7 +982,7 @@ export class MostWantedEngine {
   }
 
   private spawnPatrolCops() {
-    const baseSpec = getCarSpec('cobalt_ss');
+    const baseSpec = getCarSpec('alfa_giulia');
     const validEdges = EDGE_POLYLINES.filter((e) => !e.isEscapeBridge && e.points.length >= 4);
     for (let i = 0; i < 6; i++) {
       const edge = validEdges[(i * 9 + 4) % validEdges.length];
@@ -1058,7 +1058,7 @@ export class MostWantedEngine {
   private spawnAccidents() {
     const wreckSpecA = getCarSpec('golf_gti');
     const wreckSpecB = getCarSpec('lexus_is300');
-    const copSpec = getCarSpec('cobalt_ss');
+    const copSpec = getCarSpec('alfa_giulia');
     const coneMat = new THREE.MeshStandardMaterial({
       color: 0xff5a00,
       emissive: 0x9a2c00,
@@ -3620,7 +3620,7 @@ export class MostWantedEngine {
 
   private syncPoliceUnitCount() {
     const desired = Math.min(6, 2 + Math.floor(this.heatLevel * 0.75));
-    const baseSpec = getCarSpec('cobalt_ss');
+    const baseSpec = getCarSpec('alfa_giulia');
 
     while (this.policeUnits.length < desired) {
       const idx = this.policeUnits.length;
@@ -3686,7 +3686,7 @@ export class MostWantedEngine {
     group.rotation.y = rbHeading;
 
     const barMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.5 });
-    const baseSpec = getCarSpec('cobalt_ss');
+    const baseSpec = getCarSpec('alfa_giulia');
 
     for (const sx of [-7.5, 7.5]) {
       const car = buildVehicleMesh(baseSpec, baseSpec.defaultVisuals, {
