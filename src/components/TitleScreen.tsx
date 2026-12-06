@@ -1,25 +1,33 @@
-import { useEffect } from 'react';
-import { ArrowRight, Compass, Flag, Volume2, VolumeX } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { ArrowRight, Compass, Flag, Map as MapIcon, Upload, Volume2, VolumeX } from 'lucide-react';
 import type { CareerState } from '../game/types';
 
 interface TitleScreenProps {
   career: CareerState;
   muted: boolean;
+  modalOpen?: boolean;
   onToggleMute: () => void;
   onStartCareer: () => void;
   onEnterFreeRoam: () => void;
   onOpenChallenges: () => void;
+  onOpenMap: () => void;
+  onUploadMap: (file: File) => void;
 }
 
 export function TitleScreen({
   career,
   muted,
+  modalOpen = false,
   onToggleMute,
   onStartCareer,
   onEnterFreeRoam,
   onOpenChallenges,
+  onOpenMap,
+  onUploadMap,
 }: TitleScreenProps) {
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
+    if (modalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
@@ -28,7 +36,7 @@ export function TitleScreen({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onStartCareer]);
+  }, [onStartCareer, modalOpen]);
 
   const hasProgress = career.started || career.defeatedRanks.length > 0 || career.prologueDone;
 
@@ -53,14 +61,41 @@ export function TitleScreen({
           <span className="hidden sm:inline">15 BLACKLIST RIVALS</span>
         </div>
 
-        <button
-          onClick={onToggleMute}
-          className="pointer-events-auto flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold text-[#f8fafc] bg-[#0a0d14]/88 border border-white/14 hover:border-white/35 transition-colors cursor-pointer whitespace-nowrap"
-          aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-        >
-          {muted ? <VolumeX className="w-4 h-4 text-[#ff2e4c]" /> : <Volume2 className="w-4 h-4 text-[#c8ff00]" />}
-          <span>{muted ? 'Muted' : 'Sound On'}</span>
-        </button>
+        <div className="pointer-events-auto flex items-center gap-2">
+          <input
+            ref={uploadInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onUploadMap(file);
+              e.target.value = '';
+            }}
+          />
+          <button
+            onClick={onOpenMap}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold text-[#67f6ff] bg-[#0a0d14]/88 border border-[#00f0ff]/40 hover:border-[#00f0ff] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <MapIcon className="w-3.5 h-3.5 text-[#00f0ff]" />
+            <span>Route Map</span>
+          </button>
+          <button
+            onClick={() => uploadInputRef.current?.click()}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold text-[#f8fafc] bg-[#0a0d14]/88 border border-white/14 hover:border-[#ff007f]/70 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Upload className="w-3.5 h-3.5 text-[#ff007f]" />
+            <span>Upload Map</span>
+          </button>
+          <button
+            onClick={onToggleMute}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold text-[#f8fafc] bg-[#0a0d14]/88 border border-white/14 hover:border-white/35 transition-colors cursor-pointer whitespace-nowrap"
+            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+          >
+            {muted ? <VolumeX className="w-4 h-4 text-[#ff2e4c]" /> : <Volume2 className="w-4 h-4 text-[#c8ff00]" />}
+            <span>{muted ? 'Muted' : 'Sound On'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Bottom-Docked Cinema-Wide Launch Dock */}

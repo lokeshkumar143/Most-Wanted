@@ -164,8 +164,8 @@ export function analyzeRouteGeometry(
   const isLoop =
     options?.isLoop ?? Math.hypot(last.x - first.x, last.z - first.z) < 90;
 
-  // Uniform 50 m sampling for crisp curvature, braking zone, and arrow math
-  const stepM = 50;
+  // Uniform 30 m sampling for pinpoint corner apexes on tight urban intersections & chicanes
+  const stepM = 30;
   const pts = resamplePolyline(rawPoints, stepM);
   const n = pts.length;
   if (n < 4) {
@@ -188,8 +188,8 @@ export function analyzeRouteGeometry(
     };
   }
 
-  // Compute signed turn angle over a 150 m look-behind & 150 m look-ahead window
-  const win = 3; // 3 * 50 m = 150 m
+  // Compute signed turn angle over a 90 m look-behind & 90 m look-ahead window
+  const win = 3; // 3 * 30 m = 90 m (sharp enough for single city blocks without blurring adjacent bends)
   const turnAngles = new Float32Array(n);
   const effectiveCount = isLoop ? n - 1 : n;
 
@@ -214,10 +214,10 @@ export function analyzeRouteGeometry(
     turnAngles[i] = normalizeAngle(aOut - aIn);
   }
 
-  // Peak-pick local curvature maxima separated by at least 220 m (~4.5 samples)
+  // Peak-pick local curvature maxima separated by at least 120 m (4 samples)
   const rawPeaks: Array<{ idx: number; signedRad: number; absDeg: number }> = [];
-  const minSep = 5;
-  const minSharpDeg = 42;
+  const minSep = 4;
+  const minSharpDeg = 34;
 
   for (let i = 0; i < effectiveCount; i++) {
     const absVal = Math.abs(turnAngles[i]);
@@ -249,18 +249,18 @@ export function analyzeRouteGeometry(
     }
   }
 
-  // Classify each peak as Hairpin, Chicane (paired opposite bends within ~450 m), or Sharp Corner
+  // Classify each peak as Hairpin, Chicane (paired opposite bends within ~360 m), or Sharp Corner
   const chicaneIndices = new Set<number>();
   for (let k = 0; k < rawPeaks.length - 1; k++) {
     const a = rawPeaks[k];
     const b = rawPeaks[k + 1];
     const distSamples = b.idx - a.idx;
     if (
-      distSamples >= 4 &&
-      distSamples <= 10 &&
+      distSamples >= 3 &&
+      distSamples <= 12 &&
       Math.sign(a.signedRad) !== Math.sign(b.signedRad) &&
-      a.absDeg < 110 &&
-      b.absDeg < 110
+      a.absDeg < 112 &&
+      b.absDeg < 112
     ) {
       chicaneIndices.add(k);
       chicaneIndices.add(k + 1);
@@ -295,7 +295,7 @@ export function analyzeRouteGeometry(
     const outZ = -dirX * turnSign;
 
     const apexSpan = kind === 'hairpin' ? 3 : 2;
-    const brakeLen = kind === 'hairpin' ? 4 : 3;
+    const brakeLen = kind === 'hairpin' ? 5 : 4;
     const apexSegment = sliceWindow(
       isLoop ? pts.slice(0, effectiveCount) : pts,
       p.idx - apexSpan,
@@ -653,3 +653,61 @@ export function findUpcomingTurn(
   };
 }
 
+/**
+ * Slices a route polyline around `currentDistM` into the already-driven trail behind
+ * the vehicle and the upcoming route ahead, preserving exact road vertices so corners
+ * stay razor-sharp without self-intersection clutter.
+ */
+export function sliceRouteAroundDist(
+  points: RoutePoint[],
+  currentDistM: number,
+  isLoop: boolean,
+  behindM = 280,
+  aheadM = 1200,
+): { behind: RoutePoint[]; ahead: RoutePoint[] } {
+  if (points.length < 2) return { behind: [], ahead: [] };
+  const cum: number[] = [0];
+  for (let i = 1; i < points.length; i++) {
+    cum.push(cum[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z));
+  }
+  const total = cum[cum.length - 1];
+  if (total < 1) return { behind: [], ahead: points.slice() };
+
+  const evalAt = (targetD: number): RoutePoint => {
+    let td = targetD;
+    if (isLoop) td = ((td % total) + total) % total;
+    else td = Math.max(0, Math.min(total, td));
+    let lo = 0;
+    let hi = cum.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cum[mid] <= td) lo = mid;
+      else hi = mid;
+    }
+    const segLen = cum[hi] - cum[lo];
+    const t = segLen > 1e-4 ? (td - cum[lo]) / segLen : 0;
+    return {
+      x: points[lo].x + (points[hi].x - points[lo].x) * t,
+      z: points[lo].z + (points[hi].z - points[lo].z) * t,
+    };
+  };
+
+  const sampleSpan = (startD: number, endD: number, step = 18): RoutePoint[] => {
+    const res: RoutePoint[] = [];
+    const span = endD - startD;
+    if (span <= 1) return res;
+    const steps = Math.max(2, Math.ceil(span / step));
+    for (let s = 0; s <= steps; s++) {
+      res.push(evalAt(startD + (span * s) / steps));
+    }
+    return res;
+  };
+
+  const bStart = isLoop ? currentDistM - behindM : Math.max(0, currentDistM - behindM);
+  const aEnd = isLoop ? currentDistM + aheadM : Math.min(total, currentDistM + aheadM);
+
+  return {
+    behind: sampleSpan(bStart, currentDistM, 20),
+    ahead: sampleSpan(currentDistM, aEnd, 14),
+  };
+}

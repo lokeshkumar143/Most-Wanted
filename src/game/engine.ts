@@ -52,6 +52,8 @@ const _v3A = new THREE.Vector3();
 const _v3B = new THREE.Vector3();
 const _v3C = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
+const _colorTmp = new THREE.Color();
+const ROUTE_CHEVRON_COUNT = 32;
 
 interface InputState {
   forward: boolean;
@@ -188,6 +190,8 @@ export class MostWantedEngine {
 
   private viewMode: EngineViewMode = 'title';
   private cameraMode: 'chase' | 'hood' | 'far' = 'chase';
+  private camCornerYaw = 0;
+  private camLateralLead = 0;
   private titleOrbitAngle = 0.6;
   private garageOrbitAngle = 0.85;
 
@@ -257,6 +261,7 @@ export class MostWantedEngine {
   private aiRacers: AiRacer[] = [];
   private checkpointGateMesh: THREE.Group;
   private nextChevronWallMesh: THREE.Group;
+  private routeGuideMesh: THREE.InstancedMesh;
   private chevronTexture: THREE.CanvasTexture;
   private headlightGlowMesh: THREE.Mesh;
   private gpsTarget: { x: number; z: number; label: string } | null = null;
@@ -427,6 +432,11 @@ export class MostWantedEngine {
     this.nextChevronWallMesh.visible = false;
     this.scene.add(this.nextChevronWallMesh);
 
+    // Dynamic 3D On-Road Glowing Neon GPS / Racing Route Chevrons (1 draw call, zero GC)
+    this.routeGuideMesh = this.createRouteGuideInstancedMesh();
+    this.routeGuideMesh.visible = false;
+    this.scene.add(this.routeGuideMesh);
+
     // Build Police Helicopter (hidden until Heat 4+)
     this.helicopter = buildPoliceHelicopter();
     this.helicopter.group.visible = false;
@@ -527,23 +537,41 @@ export class MostWantedEngine {
     const ctx = canvas.getContext('2d')!;
     ctx.clearRect(0, 0, 256, 128);
 
+    // High-contrast dark-slate to neon-magenta translucent street-racing barrier backdrop
     const grad = ctx.createLinearGradient(0, 0, 0, 128);
-    grad.addColorStop(0, 'rgba(245, 158, 11, 0.0)');
-    grad.addColorStop(0.5, 'rgba(245, 158, 11, 0.24)');
-    grad.addColorStop(1, 'rgba(245, 158, 11, 0.62)');
+    grad.addColorStop(0, 'rgba(255, 0, 127, 0.04)');
+    grad.addColorStop(0.45, 'rgba(255, 0, 127, 0.28)');
+    grad.addColorStop(1, 'rgba(255, 0, 127, 0.72)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 256, 128);
 
-    // Crisp NFS-style glowing directional amber chevrons >>>
-    ctx.fillStyle = '#fbbf24';
-    for (let x = 16; x < 256; x += 64) {
+    // Top & bottom crisp neon rail strips
+    ctx.fillStyle = '#ff2a92';
+    ctx.fillRect(0, 4, 256, 5);
+    ctx.fillStyle = '#00f0ff';
+    ctx.fillRect(0, 118, 256, 6);
+
+    // Crisp NFS-style glowing directional chevrons >>> (mirrored via scale.x for LEFT turns)
+    for (let x = 14; x < 256; x += 64) {
+      ctx.fillStyle = 'rgba(255, 0, 127, 0.55)';
       ctx.beginPath();
-      ctx.moveTo(x, 22);
-      ctx.lineTo(x + 28, 64);
-      ctx.lineTo(x, 106);
-      ctx.lineTo(x + 18, 106);
-      ctx.lineTo(x + 46, 64);
-      ctx.lineTo(x + 18, 22);
+      ctx.moveTo(x - 4, 18);
+      ctx.lineTo(x + 30, 64);
+      ctx.lineTo(x - 4, 110);
+      ctx.lineTo(x + 22, 110);
+      ctx.lineTo(x + 56, 64);
+      ctx.lineTo(x + 22, 18);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(x + 2, 24);
+      ctx.lineTo(x + 29, 64);
+      ctx.lineTo(x + 2, 104);
+      ctx.lineTo(x + 17, 104);
+      ctx.lineTo(x + 44, 64);
+      ctx.lineTo(x + 17, 24);
       ctx.closePath();
       ctx.fill();
     }
@@ -554,6 +582,69 @@ export class MostWantedEngine {
     tex.repeat.set(3, 1);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
+  }
+
+  private createRouteGuideInstancedMesh(): THREE.InstancedMesh {
+    // Flat glowing double-chevron pointing toward +Z (Canvas bottom maps to +Z after rotateX(-PI/2))
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 256, 256);
+
+    const drawChevron = (yTip: number, alpha: number, widthScale: number) => {
+      const hw = 96 * widthScale;
+      const h = 76;
+      const thick = 30;
+      ctx.save();
+      ctx.shadowColor = 'rgba(255, 255, 255, 0.9)';
+      ctx.shadowBlur = 16;
+      ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(128, yTip);
+      ctx.lineTo(128 + hw, yTip - h);
+      ctx.lineTo(128 + hw, yTip - h - thick);
+      ctx.lineTo(128, yTip - thick);
+      ctx.lineTo(128 - hw, yTip - h - thick);
+      ctx.lineTo(128 - hw, yTip - h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+
+    drawChevron(232, 0.96, 1.0);
+    drawChevron(142, 0.56, 0.84);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+
+    const geo = new THREE.PlaneGeometry(5.6, 5.2);
+    geo.rotateX(-Math.PI / 2);
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: tex,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+
+    const mesh = new THREE.InstancedMesh(geo, mat, ROUTE_CHEVRON_COUNT);
+    mesh.frustumCulled = false;
+    _dummy.scale.set(0, 0, 0);
+    _dummy.updateMatrix();
+    _colorTmp.setHex(0x00f0ff);
+    for (let i = 0; i < ROUTE_CHEVRON_COUNT; i++) {
+      mesh.setMatrixAt(i, _dummy.matrix);
+      mesh.setColorAt(i, _colorTmp);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    return mesh;
   }
 
   private createHeadlightGlowMesh(): THREE.Mesh {
@@ -585,46 +676,58 @@ export class MostWantedEngine {
   private createCheckpointGate(): THREE.Group {
     const g = new THREE.Group();
     const pillarMat = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 1.4,
+      color: 0x00f0ff,
+      emissive: 0x00f0ff,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+    });
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: 0xff007f,
+      emissive: 0xff007f,
+      emissiveIntensity: 1.35,
       roughness: 0.25,
     });
-    const chevronMat = new THREE.MeshBasicMaterial({
-      map: this.chevronTexture,
+    const curtainMat = new THREE.MeshBasicMaterial({
+      color: 0x00f0ff,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.24,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
 
-    // Twin street-racing glowing flare pillars + overhead banner arch
+    // Twin street-racing glowing flare pillars + overhead banner arch aligned flush with road edges
     for (const side of [-1, 1]) {
-      const p = new THREE.Mesh(new THREE.BoxGeometry(0.9, 13.5, 0.9), pillarMat);
-      p.position.set(side * (ROAD_HALF_WIDTH + 0.5), 6.75, 0);
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.85, 12.5, 0.85), pillarMat);
+      p.position.set(side * (ROAD_HALF_WIDTH + 0.6), 6.25, 0);
       g.add(p);
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.4, 1.5), accentMat);
+      base.position.set(side * (ROAD_HALF_WIDTH + 0.6), 0.7, 0);
+      g.add(base);
     }
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(ROAD_HALF_WIDTH * 2 + 2.2, 1.25, 1.1), pillarMat);
-    bar.position.set(0, 13.2, 0);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(ROAD_HALF_WIDTH * 2 + 2.4, 1.05, 1.0), pillarMat);
+    bar.position.set(0, 12.2, 0);
     g.add(bar);
 
-    const curtain = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2, 5.2), chevronMat);
-    curtain.position.set(0, 10.2, 0);
+    const curtain = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2 + 0.8, 3.8), curtainMat);
+    curtain.position.set(0, 9.8, 0);
     g.add(curtain);
 
-    // Glowing ground finish/checkpoint strip
+    // Glowing ground checkpoint strip flush on asphalt
     const groundStrip = new THREE.Mesh(
-      new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2, 2.2),
+      new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2, 2.4),
       new THREE.MeshBasicMaterial({
-        color: 0xfbbf24,
+        color: 0x00f0ff,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.68,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       }),
     );
     groundStrip.rotation.x = -Math.PI / 2;
-    groundStrip.position.y = 0.1;
+    groundStrip.position.y = 0.14;
     g.add(groundStrip);
     return g;
   }
@@ -634,15 +737,28 @@ export class MostWantedEngine {
     const mat = new THREE.MeshBasicMaterial({
       map: this.chevronTexture,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    // Wide translucent amber NFS street-racing corner barrier wall
-    const wall = new THREE.Mesh(new THREE.PlaneGeometry(28, 4.4), mat);
-    wall.position.set(0, 2.3, 0);
+    // Wide glowing neon NFS street-racing directional corner barrier wall
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(24, 4.6), mat);
+    wall.position.set(0, 2.4, 0);
     g.add(wall);
+
+    // Glowing neon end bollards so corner depth is unmistakable at night or speed
+    const postMat = new THREE.MeshStandardMaterial({
+      color: 0xff007f,
+      emissive: 0xff007f,
+      emissiveIntensity: 1.6,
+      roughness: 0.2,
+    });
+    for (const side of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.65, 4.9, 0.65), postMat);
+      post.position.set(side * 12.1, 2.45, 0);
+      g.add(post);
+    }
     return g;
   }
 
@@ -2311,34 +2427,282 @@ export class MostWantedEngine {
   private updateCheckpointGateMesh() {
     if (!this.currentRace) {
       this.checkpointGateMesh.visible = false;
-      this.nextChevronWallMesh.visible = false;
       return;
     }
     const wps = this.currentRace.waypoints;
     const wp = wps[this.raceWpIdx % wps.length];
     const prev = wps[(this.raceWpIdx - 1 + wps.length) % wps.length];
-    const angle = Math.atan2(wp.x - prev.x, wp.z - prev.z);
-    this.checkpointGateMesh.position.set(wp.x, 0, wp.z);
+
+    // Align checkpoint gate squarely perpendicular to the EXACT local road tangent (not coarse waypoint chord!)
+    let angle = Math.atan2(wp.x - prev.x, wp.z - prev.z);
+    const route = this.cachedRoutePoints;
+    if (route.length >= 3) {
+      let bestIdx = 0;
+      let bestDistSq = Infinity;
+      for (let i = 0; i < route.length; i++) {
+        const dx = route[i].x - wp.x;
+        const dz = route[i].z - wp.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = i;
+        }
+      }
+      if (bestDistSq < 120 * 120) {
+        const i0 = Math.max(0, bestIdx - 1);
+        const i1 = Math.min(route.length - 1, bestIdx + 1);
+        const tdx = route[i1].x - route[i0].x;
+        const tdz = route[i1].z - route[i0].z;
+        if (tdx * tdx + tdz * tdz > 1) {
+          angle = Math.atan2(tdx, tdz);
+        }
+      }
+    }
+
+    const groundY = getRockportGroundHeight(wp.x, wp.z);
+    this.checkpointGateMesh.position.set(wp.x, groundY, wp.z);
     this.checkpointGateMesh.rotation.y = angle;
     this.checkpointGateMesh.visible = true;
+  }
 
-    // Place glowing amber NFS street-racing directional chevron barrier on the outside of the next corner!
-    const nextIdx = (this.raceWpIdx + 1) % wps.length;
-    const afterWp = wps[nextIdx];
-    const dx1 = wp.x - prev.x;
-    const dz1 = wp.z - prev.z;
-    const dx2 = afterWp.x - wp.x;
-    const dz2 = afterWp.z - wp.z;
-    const l1 = Math.hypot(dx1, dz1) || 1;
-    const l2 = Math.hypot(dx2, dz2) || 1;
-    const dot = (dx1 * dx2 + dz1 * dz2) / (l1 * l2);
+  /**
+   * Projects live 3D neon cyan/magenta road-hugging directional chevrons along the upcoming
+   * active route (both Races and Free-Roam GPS) and anchors the animated corner chevron wall
+   * cleanly onto the outside shoulder of the next sharp turn ahead!
+   */
+  private updateRouteGuideVisuals() {
+    const pts = this.cachedRoutePoints;
+    if (this.viewMode !== 'playing' || pts.length < 2) {
+      this.routeGuideMesh.visible = false;
+      this.nextChevronWallMesh.visible = false;
+      return;
+    }
 
-    if (dot < 0.92) {
-      // Sharp enough turn -> place chevron barrier just past apex facing incoming driver!
-      const outX = wp.x + (dx1 / l1) * 14;
-      const outZ = wp.z + (dz1 / l1) * 14;
-      this.nextChevronWallMesh.position.set(outX, 0, outZ);
-      this.nextChevronWallMesh.rotation.y = Math.atan2(dx2, dz2) + Math.PI * 0.5;
+    const isLoop =
+      this.currentRace !== null &&
+      (this.currentRace.type === 'circuit' || this.currentRace.type === 'knockout');
+
+    // Find closest projection of player onto the active route polyline
+    let bestSeg = 0;
+    let bestT = 0;
+    let bestDistSq = Infinity;
+    let bestAlong = 0;
+    let totalLen = 0;
+
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const vx = b.x - a.x;
+      const vz = b.z - a.z;
+      const lenSq = vx * vx + vz * vz;
+      const len = Math.sqrt(lenSq);
+      let t = 0;
+      if (lenSq > 1e-4) {
+        t = Math.max(0, Math.min(1, ((this.px - a.x) * vx + (this.pz - a.z) * vz) / lenSq));
+      }
+      const px = a.x + vx * t;
+      const pz = a.z + vz * t;
+      const dSq = (this.px - px) * (this.px - px) + (this.pz - pz) * (this.pz - pz);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestSeg = i - 1;
+        bestT = t;
+        bestAlong = totalLen + len * t;
+      }
+      totalLen += len;
+    }
+
+    if (totalLen < 12) {
+      this.routeGuideMesh.visible = false;
+      this.nextChevronWallMesh.visible = false;
+      return;
+    }
+
+    // Helper: walk forward from (bestSeg, bestT) by `advanceM` meters along route
+    const sampleAtOffset = (
+      advanceM: number,
+      outPos: { x: number; z: number; tx: number; tz: number; valid: boolean },
+    ) => {
+      let targetD = bestAlong + advanceM;
+      if (isLoop) {
+        targetD = ((targetD % totalLen) + totalLen) % totalLen;
+      } else if (targetD < 0 || targetD > totalLen) {
+        outPos.valid = false;
+        return;
+      }
+      let acc = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const segLen = Math.hypot(dx, dz);
+        if (segLen < 1e-4) continue;
+        if (acc + segLen >= targetD || i === pts.length - 1) {
+          const t = Math.max(0, Math.min(1, (targetD - acc) / segLen));
+          outPos.x = a.x + dx * t;
+          outPos.z = a.z + dz * t;
+          outPos.tx = dx / segLen;
+          outPos.tz = dz / segLen;
+          outPos.valid = true;
+          return;
+        }
+        acc += segLen;
+      }
+      outPos.valid = false;
+    };
+
+    // Place 32 glowing on-road directional chevrons every 11.5 m from 11 m to ~370 m ahead
+    const spacingM = 11.5;
+    const sampleCurr = { x: 0, z: 0, tx: 0, tz: 1, valid: false };
+    const samplePrev = { x: 0, z: 0, tx: 0, tz: 1, valid: false };
+    const sampleNext = { x: 0, z: 0, tx: 0, tz: 1, valid: false };
+
+    let foundSharpTurn = false;
+    let bestTurnX = 0;
+    let bestTurnZ = 0;
+    let bestTurnU1x = 0;
+    let bestTurnU1z = 1;
+    let bestTurnU2x = 0;
+    let bestTurnU2z = 1;
+    let bestTurnSign = 1;
+
+    // Suppress unused local warnings cleanly
+    void bestSeg;
+    void bestT;
+
+    _dummy.rotation.order = 'YXZ';
+
+    for (let i = 0; i < ROUTE_CHEVRON_COUNT; i++) {
+      const aheadDist = 11 + i * spacingM;
+      sampleAtOffset(aheadDist, sampleCurr);
+      if (!sampleCurr.valid) {
+        _dummy.scale.set(0, 0, 0);
+        _dummy.updateMatrix();
+        this.routeGuideMesh.setMatrixAt(i, _dummy.matrix);
+        continue;
+      }
+
+      // Compute local turn curvature over +/- 45 m window to color braking/corner chevrons Neon Magenta
+      sampleAtOffset(aheadDist - 42, samplePrev);
+      sampleAtOffset(aheadDist + 48, sampleNext);
+
+      let localBendRad = 0;
+      let turnCross = 0;
+      if (samplePrev.valid && sampleNext.valid) {
+        const dx1 = sampleCurr.x - samplePrev.x;
+        const dz1 = sampleCurr.z - samplePrev.z;
+        const dx2 = sampleNext.x - sampleCurr.x;
+        const dz2 = sampleNext.z - sampleCurr.z;
+        const l1 = Math.hypot(dx1, dz1) || 1;
+        const l2 = Math.hypot(dx2, dz2) || 1;
+        const u1x = dx1 / l1;
+        const u1z = dz1 / l1;
+        const u2x = dx2 / l2;
+        const u2z = dz2 / l2;
+        const dot = Math.max(-1, Math.min(1, u1x * u2x + u1z * u2z));
+        localBendRad = Math.acos(dot);
+        // Cross product > 0 => RIGHT turn in screen/map & driver POV; < 0 => LEFT turn
+        turnCross = u1x * u2z - u1z * u2x;
+
+        // Capture the FIRST sharp upcoming turn (between 18 m and 275 m ahead) for the 3D Corner Chevron Wall!
+        if (!foundSharpTurn && aheadDist >= 18 && aheadDist <= 275 && localBendRad >= 0.54) {
+          // Refine slightly forward along the bend to sit right on the sharpest corner vertex
+          let peakBend = localBendRad;
+          let peakX = sampleCurr.x;
+          let peakZ = sampleCurr.z;
+          let peakU1x = u1x;
+          let peakU1z = u1z;
+          let peakU2x = u2x;
+          let peakU2z = u2z;
+          let peakCross = turnCross;
+
+          for (let probe = 1; probe <= 4; probe++) {
+            const pD = aheadDist + probe * 10;
+            sampleAtOffset(pD, sampleCurr);
+            sampleAtOffset(pD - 36, samplePrev);
+            sampleAtOffset(pD + 36, sampleNext);
+            if (!sampleCurr.valid || !samplePrev.valid || !sampleNext.valid) break;
+            const pd1x = sampleCurr.x - samplePrev.x;
+            const pd1z = sampleCurr.z - samplePrev.z;
+            const pd2x = sampleNext.x - sampleCurr.x;
+            const pd2z = sampleNext.z - sampleCurr.z;
+            const pl1 = Math.hypot(pd1x, pd1z) || 1;
+            const pl2 = Math.hypot(pd2x, pd2z) || 1;
+            const pu1x = pd1x / pl1;
+            const pu1z = pd1z / pl1;
+            const pu2x = pd2x / pl2;
+            const pu2z = pd2z / pl2;
+            const pb = Math.acos(Math.max(-1, Math.min(1, pu1x * pu2x + pu1z * pu2z)));
+            if (pb > peakBend) {
+              peakBend = pb;
+              peakX = sampleCurr.x;
+              peakZ = sampleCurr.z;
+              peakU1x = pu1x;
+              peakU1z = pu1z;
+              peakU2x = pu2x;
+              peakU2z = pu2z;
+              peakCross = pu1x * pu2z - pu1z * pu2x;
+            }
+          }
+          // Restore sampleCurr for chevron placement
+          sampleAtOffset(aheadDist, sampleCurr);
+          foundSharpTurn = true;
+          bestTurnX = peakX;
+          bestTurnZ = peakZ;
+          bestTurnU1x = peakU1x;
+          bestTurnU1z = peakU1z;
+          bestTurnU2x = peakU2x;
+          bestTurnU2z = peakU2z;
+          bestTurnSign = peakCross >= 0 ? 1 : -1;
+        }
+      }
+
+      // Compute exact terrain height & road pitch so every chevron sits flush on hills & bridges
+      const yCenter = getRockportGroundHeight(sampleCurr.x, sampleCurr.z);
+      const yBack = getRockportGroundHeight(
+        sampleCurr.x - sampleCurr.tx * 2.2,
+        sampleCurr.z - sampleCurr.tz * 2.2,
+      );
+      const yFwd = getRockportGroundHeight(
+        sampleCurr.x + sampleCurr.tx * 2.2,
+        sampleCurr.z + sampleCurr.tz * 2.2,
+      );
+      const pitch = -Math.atan2(yFwd - yBack, 4.4);
+      const yaw = Math.atan2(sampleCurr.tx, sampleCurr.tz);
+
+      // Gentle distance scale fade so far chevrons stay sleek without clutter
+      const distFactor = 1.0 - (i / ROUTE_CHEVRON_COUNT) * 0.25;
+      _dummy.position.set(sampleCurr.x, yCenter + 0.16, sampleCurr.z);
+      _dummy.rotation.set(pitch, yaw, 0);
+      _dummy.scale.set(distFactor, 1, distFactor);
+      _dummy.updateMatrix();
+      this.routeGuideMesh.setMatrixAt(i, _dummy.matrix);
+
+      // Neon Magenta in braking zones / sharp turns, Electric Cyan on straights
+      const isCornerChevron = localBendRad >= 0.42 || this.isFinalEscape;
+      _colorTmp.setHex(isCornerChevron ? 0xff007f : 0x00f0ff);
+      this.routeGuideMesh.setColorAt(i, _colorTmp);
+    }
+
+    this.routeGuideMesh.instanceMatrix.needsUpdate = true;
+    if (this.routeGuideMesh.instanceColor) {
+      this.routeGuideMesh.instanceColor.needsUpdate = true;
+    }
+    this.routeGuideMesh.visible = true;
+
+    // Position the glowing 3D Turn Chevron Wall squarely on the OUTSIDE edge of the next sharp corner!
+    if (foundSharpTurn) {
+      const outX = bestTurnX + bestTurnU1x * (ROAD_HALF_WIDTH + 3.0) - bestTurnU2x * 3.0;
+      const outZ = bestTurnZ + bestTurnU1z * (ROAD_HALF_WIDTH + 3.0) - bestTurnU2z * 3.0;
+      const outY = getRockportGroundHeight(outX, outZ);
+      // Face back toward incoming driver, angled gently into the turn exit so it guides the eye smoothly!
+      const faceX = -bestTurnU1x * 0.82 - bestTurnU2x * 0.42;
+      const faceZ = -bestTurnU1z * 0.82 - bestTurnU2z * 0.42;
+      this.nextChevronWallMesh.position.set(outX, outY, outZ);
+      this.nextChevronWallMesh.rotation.y = Math.atan2(faceX, faceZ);
+      // Mirror horizontally for LEFT turns so chevrons & scroll ALWAYS flow in the exact turn direction!
+      this.nextChevronWallMesh.scale.set(bestTurnSign, 1, 1);
       this.nextChevronWallMesh.visible = true;
     } else {
       this.nextChevronWallMesh.visible = false;
@@ -3048,41 +3412,103 @@ export class MostWantedEngine {
       return;
     }
 
-    // Dynamic low-slung Most Wanted chase camera with gear-shift lunge & aerodynamic wind buffet
+    // Dynamic tactical street-racing chase camera with elevated corner visibility & look-into-turn lead
     const speedRatio = Math.min(1, Math.abs(this.pSpeed) / 72);
-    const nitrousBoost = this.keys.nitrous && this.pNitrous > 0.04 ? 11.5 : 0;
-    const shiftFovKick = this.pShiftCamKick * 2.8;
+    const nitrousBoost = this.keys.nitrous && this.pNitrous > 0.04 ? 10.5 : 0;
+    const shiftFovKick = this.pShiftCamKick * 2.6;
     const targetFov =
-      (this.cameraMode === 'hood' ? 76 : 64) + speedRatio * 17 + nitrousBoost + shiftFovKick;
+      (this.cameraMode === 'hood' ? 76 : 66) + speedRatio * 15 + nitrousBoost + shiftFovKick;
     this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 6.2, dt);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
     }
 
-    const baseBackDist = this.cameraMode === 'hood' ? -0.4 : this.cameraMode === 'far' ? 9.6 : 6.35;
+    const baseBackDist = this.cameraMode === 'hood' ? -0.4 : this.cameraMode === 'far' ? 10.2 : 7.15;
     const backDist =
       this.cameraMode === 'hood'
         ? baseBackDist
-        : baseBackDist + this.pShiftCamKick * 0.55 + this.pAirflowIntensity * 0.35;
-    const height = this.cameraMode === 'hood' ? 1.48 : this.cameraMode === 'far' ? 3.55 : 2.28;
+        : baseBackDist + this.pShiftCamKick * 0.45 + this.pAirflowIntensity * 0.3;
+    const height = this.cameraMode === 'hood' ? 1.52 : this.cameraMode === 'far' ? 4.25 : 3.15;
 
+    // Smooth corner look-into-turn anticipation: combines steering input & upcoming route bend
+    let routeTurnBias = 0;
+    if (this.cachedRoutePoints.length >= 3 && Math.abs(this.pSpeed) > 6) {
+      const pts = this.cachedRoutePoints;
+      let nearestIdx = 0;
+      let nearestDSq = Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const dx = pts[i].x - this.px;
+        const dz = pts[i].z - this.pz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < nearestDSq) {
+          nearestDSq = dSq;
+          nearestIdx = i;
+        }
+      }
+      if (nearestDSq < 65 * 65) {
+        // Look ~45–65 m forward along route to anticipate sharp bends before reaching the apex
+        let accum = 0;
+        let lookIdx = nearestIdx;
+        while (lookIdx + 1 < pts.length && accum < 58) {
+          accum += Math.hypot(
+            pts[lookIdx + 1].x - pts[lookIdx].x,
+            pts[lookIdx + 1].z - pts[lookIdx].z,
+          );
+          lookIdx++;
+        }
+        const targetPt = pts[lookIdx];
+        const toTargetAngle = Math.atan2(targetPt.x - this.px, targetPt.z - this.pz);
+        let rel = toTargetAngle - this.pHeading;
+        while (rel > Math.PI) rel -= Math.PI * 2;
+        while (rel < -Math.PI) rel += Math.PI * 2;
+        // rel > 0 => route bends LEFT; rel < 0 => route bends RIGHT
+        if (Math.abs(rel) < 1.35) {
+          routeTurnBias = Math.max(-1, Math.min(1, rel * 1.15));
+        }
+      }
+    }
+
+    const steerBias = Math.max(-1, Math.min(1, this.pSteerVisual * 1.8));
+    const combinedTurnBias = Math.max(-1, Math.min(1, steerBias * 0.55 + routeTurnBias * 0.65));
+    const targetCornerYaw = this.cameraMode === 'hood' ? 0 : combinedTurnBias * 0.14;
+    const targetLateralLead = this.cameraMode === 'hood' ? 0 : combinedTurnBias * 4.8;
+    this.camCornerYaw = THREE.MathUtils.damp(this.camCornerYaw, targetCornerYaw, 4.5, dt);
+    this.camLateralLead = THREE.MathUtils.damp(this.camLateralLead, targetLateralLead, 4.8, dt);
+
+    const camHeading = this.pHeading + this.camCornerYaw;
     const fwdX = Math.sin(this.pHeading);
     const fwdZ = Math.cos(this.pHeading);
+    // Left vector in Three.js XZ when forward = (sin(h), cos(h)) is (cos(h), -sin(h))
+    const leftX = Math.cos(this.pHeading);
+    const leftZ = -Math.sin(this.pHeading);
 
-    _v3A.set(this.px - fwdX * backDist, this.py + height, this.pz - fwdZ * backDist);
-    _v3B.set(this.px + fwdX * 18, this.py + 1.15, this.pz + fwdZ * 18);
+    const camBackX = Math.sin(camHeading);
+    const camBackZ = Math.cos(camHeading);
+    const lookDist = this.cameraMode === 'hood' ? 24 : this.cameraMode === 'far' ? 32 : 26;
+
+    const desiredCamX = this.px - camBackX * backDist;
+    const desiredCamZ = this.pz - camBackZ * backDist;
+    const camGroundClearance = getRockportGroundHeight(desiredCamX, desiredCamZ) + 1.25;
+    const desiredCamY = Math.max(this.py + height, camGroundClearance);
+
+    _v3A.set(desiredCamX, desiredCamY, desiredCamZ);
+    _v3B.set(
+      this.px + fwdX * lookDist + leftX * this.camLateralLead,
+      this.py + (this.cameraMode === 'hood' ? 1.3 : 1.48),
+      this.pz + fwdZ * lookDist + leftZ * this.camLateralLead,
+    );
 
     if (this.cameraMode === 'hood') {
       this.camPos.copy(_v3A);
       this.camLook.copy(_v3B);
     } else {
-      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _v3A.x, 8.5, dt);
-      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _v3A.y, 8.5, dt);
-      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _v3A.z, 8.5, dt);
-      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _v3B.x, 12, dt);
-      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _v3B.y, 12, dt);
-      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _v3B.z, 12, dt);
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _v3A.x, 8.8, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _v3A.y, 8.8, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _v3A.z, 8.8, dt);
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _v3B.x, 11.5, dt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _v3B.y, 11.5, dt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _v3B.z, 11.5, dt);
     }
 
     // Decaying impact camera shake + subtle high-speed aerodynamic wind buffet
@@ -3410,6 +3836,7 @@ export class MostWantedEngine {
       this.scene.fog.color.copy(this.biomeColorCurrent);
     }
 
+    this.updateRouteGuideVisuals();
     this.updateCamera(rawDt);
     this.renderer.render(this.scene, this.camera);
 

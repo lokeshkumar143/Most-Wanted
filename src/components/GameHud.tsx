@@ -4,6 +4,7 @@ import {
   Map as MapIcon,
   ShieldAlert,
   Trophy,
+  Upload,
   Volume2,
   VolumeX,
   Wrench,
@@ -14,6 +15,7 @@ import {
   analyzeRouteGeometry,
   findUpcomingTurn,
   projectDistAlongRoute,
+  sliceRouteAroundDist,
 } from '../game/routeAnalysis';
 import type { CareerState, HudSnapshot } from '../game/types';
 import { TurnDirectionIcon } from './TurnDirectionIcon';
@@ -22,8 +24,10 @@ interface GameHudProps {
   hud: HudSnapshot;
   career: CareerState;
   muted: boolean;
+  customMapUrl?: string | null;
   onToggleMute: () => void;
   onOpenMap: () => void;
+  onUploadMap?: (file: File) => void;
   onOpenSafehouse: (
     tab: 'blacklist' | 'garage' | 'performance' | 'body' | 'dealership' | 'challenges' | 'rapsheet',
   ) => void;
@@ -61,14 +65,18 @@ export function GameHud({
   hud,
   career,
   muted,
+  customMapUrl: uploadedMapUrl,
   onToggleMute,
   onOpenMap,
+  onUploadMap,
   onOpenSafehouse,
   onTriggerPursuit,
   onInteractPrompt,
   onCancelActivity,
 }: GameHudProps) {
-  const customMapUrl = useMemo(() => getCustomRockportMapUrl(), []);
+  const hudUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const defaultMapUrl = useMemo(() => getCustomRockportMapUrl(), []);
+  const customMapUrl = uploadedMapUrl || defaultMapUrl;
   const activeCar =
     career.ownedCars.find((c) => c.instanceId === career.activeCarId) || career.ownedCars[0];
   const displayHeat =
@@ -88,16 +96,16 @@ export function GameHud({
       Math.sin(hud.playerHeading - smoothHeadingRef.current),
       Math.cos(hud.playerHeading - smoothHeadingRef.current),
     );
-    smoothHeadingRef.current += diff * 0.22;
+    smoothHeadingRef.current += diff * 0.24;
   }
   const navHeading = smoothHeadingRef.current;
 
-  const mapW = 228;
-  const mapH = 156;
+  const mapW = 264;
+  const mapH = 180;
   const mapCx = mapW / 2;
-  const mapCy = mapH * 0.69; // Lower-third anchor for generous forward-facing road look-ahead
-  // Speed-adaptive zoom: closer detail in city corners, wider forward horizon at high speed
-  const mapImageSize = Math.round(2650 - Math.min(540, hud.speedKmh * 2.1));
+  const mapCy = mapH * 0.72; // Generous forward sightline into upcoming corners & cross-streets
+  // Speed-adaptive zoom: crisp intersection geometry in city turns, wider horizon at highway speed
+  const mapImageSize = Math.round(2320 - Math.min(540, hud.speedKmh * 1.85));
   const pixelsPerMeter = mapImageSize / WORLD_SIZE;
   const cosH = Math.cos(navHeading);
   const sinH = Math.sin(navHeading);
@@ -121,18 +129,33 @@ export function GameHud({
   const mapOffsetY = mapCy - playerMapV * mapImageSize;
   const mapRotateDeg = (navHeading * 180) / Math.PI - 180;
 
+  const isLoopRoute = hud.race
+    ? hud.race.type === 'circuit' || hud.race.type === 'knockout'
+    : false;
+
   const routeAnalysis = useMemo(() => {
     if (!hud.activeRoutePoints || hud.activeRoutePoints.length < 2) return null;
     return analyzeRouteGeometry(hud.activeRoutePoints, {
-      isLoop: hud.race ? hud.race.type === 'circuit' || hud.race.type === 'knockout' : false,
+      isLoop: isLoopRoute,
     });
-  }, [hud.activeRoutePoints, hud.race?.eventId, hud.race?.type]);
+  }, [hud.activeRoutePoints, hud.race?.eventId, isLoopRoute]);
+
+  const distAlongRoute = useMemo(() => {
+    if (!hud.activeRoutePoints || hud.activeRoutePoints.length < 2) return 0;
+    return projectDistAlongRoute(hud.activeRoutePoints, hud.playerX, hud.playerZ);
+  }, [hud.activeRoutePoints, hud.playerX, hud.playerZ]);
 
   const upcomingTurn = useMemo(() => {
     if (!routeAnalysis || !hud.activeRoutePoints || hud.activeRoutePoints.length < 2) return null;
-    const distAlong = projectDistAlongRoute(hud.activeRoutePoints, hud.playerX, hud.playerZ);
-    return findUpcomingTurn(hud.activeRoutePoints, routeAnalysis, distAlong);
-  }, [routeAnalysis, hud.activeRoutePoints, hud.playerX, hud.playerZ]);
+    return findUpcomingTurn(hud.activeRoutePoints, routeAnalysis, distAlongRoute);
+  }, [routeAnalysis, hud.activeRoutePoints, distAlongRoute]);
+
+  const slicedRoute = useMemo(() => {
+    if (!hud.activeRoutePoints || hud.activeRoutePoints.length < 2) {
+      return { behind: [], ahead: [] };
+    }
+    return sliceRouteAroundDist(hud.activeRoutePoints, distAlongRoute, isLoopRoute, 240, 1150);
+  }, [hud.activeRoutePoints, distAlongRoute, isLoopRoute]);
 
   const toMinimapPolyline = (pts: Array<{ x: number; z: number }>) =>
     pts
@@ -142,10 +165,10 @@ export function GameHud({
       })
       .join(' ');
 
-  const routePolylinePoints =
-    hud.activeRoutePoints && hud.activeRoutePoints.length >= 2
-      ? toMinimapPolyline(hud.activeRoutePoints)
-      : '';
+  const behindPolylinePoints =
+    slicedRoute.behind.length >= 2 ? toMinimapPolyline(slicedRoute.behind) : '';
+  const aheadPolylinePoints =
+    slicedRoute.ahead.length >= 2 ? toMinimapPolyline(slicedRoute.ahead) : '';
 
   // Slight slip angle of player marker relative to damped camera heading (feels alive in corners!)
   const playerCarRelDeg =
@@ -206,14 +229,35 @@ export function GameHud({
       <div className="relative flex items-start justify-between gap-4">
         {/* Top-Left Sleek Glass-Free Dark Slate Action Strip */}
         <div className="pointer-events-auto flex items-center bg-[#0a0d14]/88 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/10">
+          <input
+            ref={hudUploadInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file && onUploadMap) onUploadMap(file);
+              e.target.value = '';
+            }}
+          />
           <button
             onClick={onOpenMap}
             className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#f8fafc] hover:bg-white/8 transition-colors cursor-pointer whitespace-nowrap"
-            title="World Map (Tab)"
+            title="Open Route Map Pop-Up (Tab)"
           >
-            <MapIcon className="w-3.5 h-3.5 text-[#ff2e4c]" />
+            <MapIcon className="w-3.5 h-3.5 text-[#00f0ff]" />
             <span>Map</span>
           </button>
+          {onUploadMap && (
+            <button
+              onClick={() => hudUploadInputRef.current?.click()}
+              className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#cbd5e1] hover:text-white hover:bg-white/8 transition-colors cursor-pointer whitespace-nowrap"
+              title="Upload Custom Map Image into HUD Pop-Up"
+            >
+              <Upload className="w-3.5 h-3.5 text-[#ff007f]" />
+              <span>Upload</span>
+            </button>
+          )}
           {!hud.race && hud.pursuit.stage === 'none' && (
             <>
               <button
@@ -524,16 +568,23 @@ export function GameHud({
               style={{ width: mapW }}
             >
               <div className="flex items-center gap-2 min-w-0">
-                <TurnDirectionIcon guidance={upcomingTurn} size={20} />
+                <TurnDirectionIcon guidance={upcomingTurn} size={22} />
                 <div className="min-w-0">
                   <div className="font-display italic font-bold text-xs uppercase text-white truncate leading-tight">
                     {upcomingTurn.label}
                   </div>
-                  {upcomingTurn.isBrakingZone && (
-                    <div className="text-[9px] font-mono-num font-bold text-[#ff4fa3] leading-none mt-0.5">
-                      BRAKE ZONE
-                    </div>
-                  )}
+                  <div className="flex items-center gap-1.5 mt-0.5">
+                    {upcomingTurn.isBrakingZone && (
+                      <span className="text-[9px] font-mono-num font-bold text-[#ff4fa3] leading-none">
+                        BRAKE ZONE
+                      </span>
+                    )}
+                    {upcomingTurn.angleDeg >= 30 && (
+                      <span className="text-[9px] font-mono-num text-slate-400 leading-none">
+                        {upcomingTurn.angleDeg}°
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
               <span
@@ -551,15 +602,15 @@ export function GameHud({
           <button
             onClick={onOpenMap}
             title="Open Rockport 3D Navigation & Route Map (Tab)"
-            className="relative rounded-xl overflow-hidden bg-[#06090f] border border-slate-700/85 hover:border-[#00f0ff]/75 transition-colors cursor-pointer shadow-2xl"
+            className="relative rounded-xl overflow-hidden bg-[#06090f] border border-[#00f0ff]/35 hover:border-[#00f0ff]/80 transition-colors cursor-pointer shadow-2xl"
             style={{ width: mapW, height: mapH }}
           >
-            {/* Forward-Facing 3D Tilted GPS Camera Plane (Map + Vector Routes + Moving Vehicles) */}
+            {/* Clean Low-Distortion Forward-Facing GPS Navigation Plane (Crisp Corners & Cross-Streets) */}
             <div
               className="absolute inset-0 pointer-events-none"
               style={{
-                transform: 'perspective(360px) rotateX(36deg) scale(1.18)',
-                transformOrigin: '50% 72%',
+                transform: 'perspective(680px) rotateX(18deg) scale(1.04)',
+                transformOrigin: '50% 76%',
               }}
             >
               {/* Smoothly Damped Rotating 10x10 km Asphalt Vector Map */}
@@ -580,12 +631,12 @@ export function GameHud({
                     maxWidth: 'none',
                     left: mapOffsetX,
                     top: mapOffsetY,
-                    filter: 'contrast(1.08)',
+                    filter: 'contrast(1.12) brightness(1.06)',
                   }}
                 />
               </div>
 
-              {/* High-Precision NFS Glowing Vector GPS Overlay (Flat on 3D Tilted Road Plane) */}
+              {/* High-Precision NFS Glowing Vector GPS Overlay (Aligned Flush to Road Plane) */}
               <svg width={mapW} height={mapH} viewBox={`0 0 ${mapW} ${mapH}`} className="absolute inset-0 pointer-events-none">
                 <defs>
                   <linearGradient id="hud-car-beam" x1="0" y1="1" x2="0" y2="0">
@@ -594,64 +645,113 @@ export function GameHud({
                   </linearGradient>
                 </defs>
 
-                {routePolylinePoints && (
+                {/* Dimmed Already-Driven Trail Behind Car (Prevents Visual Clutter at Intersections) */}
+                {behindPolylinePoints && (
+                  <polyline
+                    points={behindPolylinePoints}
+                    fill="none"
+                    stroke={hud.race?.isFinalEscape ? '#ff007f' : '#00f0ff'}
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    opacity="0.32"
+                  />
+                )}
+
+                {aheadPolylinePoints && (
                   <>
-                    {/* Neon Cyan Outer Glow & Core Racing/GPS Line */}
+                    {/* High-Contrast Upcoming Route: Neon Outer Glow + Crisp Core + White Centerline */}
                     <polyline
-                      points={routePolylinePoints}
+                      points={aheadPolylinePoints}
                       fill="none"
                       stroke={
                         hud.race?.isFinalEscape
-                          ? 'rgba(255, 0, 127, 0.44)'
-                          : 'rgba(0, 240, 255, 0.38)'
+                          ? 'rgba(255, 0, 127, 0.45)'
+                          : 'rgba(0, 240, 255, 0.36)'
                       }
-                      strokeWidth="8"
+                      strokeWidth="8.5"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
                     <polyline
-                      points={routePolylinePoints}
+                      points={aheadPolylinePoints}
                       fill="none"
                       stroke={hud.race?.isFinalEscape ? '#ff007f' : '#00f0ff'}
-                      strokeWidth="3.4"
+                      strokeWidth="3.8"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
                     <polyline
-                      points={routePolylinePoints}
+                      points={aheadPolylinePoints}
                       fill="none"
-                      stroke="#e0faff"
-                      strokeWidth="1.1"
+                      stroke="#ffffff"
+                      strokeWidth="1.25"
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      opacity="0.9"
+                      opacity="0.92"
                     />
 
-                    {/* Live Neon Magenta Braking Zones & Sharp Corner Highlights */}
-                    {routeAnalysis?.corners.map((corner, idx) => (
-                      <g key={`mm_c_${idx}`}>
-                        {corner.brakingSegment.length >= 2 && (
-                          <polyline
-                            points={toMinimapPolyline(corner.brakingSegment)}
-                            fill="none"
-                            stroke="#ff007f"
-                            strokeWidth="4"
-                            strokeDasharray="4 2.5"
-                            strokeLinecap="butt"
-                          />
-                        )}
-                        {corner.apexSegment.length >= 2 && (
-                          <polyline
-                            points={toMinimapPolyline(corner.apexSegment)}
-                            fill="none"
-                            stroke={corner.kind === 'chicane' ? '#e879f9' : '#ff007f'}
-                            strokeWidth="4"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        )}
-                      </g>
-                    ))}
+                    {/* Live Neon Magenta Braking Zones, Sharp Corner Apex Curves & Outer Corner Turn Markers */}
+                    {routeAnalysis?.corners.map((corner, idx) => {
+                      const ap = projectToMinimap(corner.x, corner.z, false);
+                      const inFrame =
+                        ap.x >= -18 && ap.x <= mapW + 18 && ap.y >= -18 && ap.y <= mapH + 18;
+                      const outP = projectToMinimap(
+                        corner.x + corner.outX * 18,
+                        corner.z + corner.outZ * 18,
+                        false,
+                      );
+                      const dirP = projectToMinimap(
+                        corner.x + corner.dirX * 18,
+                        corner.z + corner.dirZ * 18,
+                        false,
+                      );
+                      const turnDirDeg =
+                        (Math.atan2(dirP.y - ap.y, dirP.x - ap.x) * 180) / Math.PI;
+                      return (
+                        <g key={`mm_c_${idx}`}>
+                          {corner.brakingSegment.length >= 2 && (
+                            <polyline
+                              points={toMinimapPolyline(corner.brakingSegment)}
+                              fill="none"
+                              stroke="#ff007f"
+                              strokeWidth="4.4"
+                              strokeDasharray="4.5 2.5"
+                              strokeLinecap="butt"
+                            />
+                          )}
+                          {corner.apexSegment.length >= 2 && (
+                            <polyline
+                              points={toMinimapPolyline(corner.apexSegment)}
+                              fill="none"
+                              stroke={corner.kind === 'chicane' ? '#e879f9' : '#ff007f'}
+                              strokeWidth="4.4"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          )}
+                          {inFrame && (
+                            <g>
+                              <circle
+                                cx={ap.x}
+                                cy={ap.y}
+                                r="3.4"
+                                fill="#06090f"
+                                stroke="#ff007f"
+                                strokeWidth="1.7"
+                              />
+                              <polygon
+                                points="4.6,0 -2.4,-3.2 -0.6,0 -2.4,3.2"
+                                fill="#ff4fa3"
+                                stroke="#ffffff"
+                                strokeWidth="0.7"
+                                transform={`translate(${outP.x.toFixed(1)}, ${outP.y.toFixed(1)}) rotate(${turnDirDeg.toFixed(1)})`}
+                              />
+                            </g>
+                          )}
+                        </g>
+                      );
+                    })}
 
                     {/* Directional Flow Arrows rotated into Minimap Car-Up Frame */}
                     {routeAnalysis?.arrows.map((arr, idx) => {
@@ -666,10 +766,10 @@ export function GameHud({
                       return (
                         <polygon
                           key={`mm_arr_${idx}`}
-                          points="4.4,0 -2.6,-3.1 -0.8,0 -2.6,3.1"
+                          points="4.8,0 -2.8,-3.3 -0.8,0 -2.8,3.3"
                           fill="#ffffff"
                           stroke={arr.isCornerExit ? '#ff007f' : '#00f0ff'}
-                          strokeWidth="0.95"
+                          strokeWidth="1.05"
                           transform={`translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)}) rotate(${deg.toFixed(1)})`}
                         />
                       );
@@ -801,12 +901,12 @@ export function GameHud({
               </svg>
             </div>
 
-            {/* Subtle 3D Horizon Depth Fade at Top Edge */}
+            {/* Subtle Top Horizon Edge Feather (Preserves Full Visibility of Upcoming Turns) */}
             <div
-              className="absolute inset-x-0 top-0 h-11 pointer-events-none"
+              className="absolute inset-x-0 top-0 h-5 pointer-events-none"
               style={{
                 background:
-                  'linear-gradient(to bottom, #06090f 0%, rgba(6, 9, 15, 0.65) 55%, transparent 100%)',
+                  'linear-gradient(to bottom, rgba(6, 9, 15, 0.72) 0%, rgba(6, 9, 15, 0.25) 55%, transparent 100%)',
               }}
             />
 

@@ -68,10 +68,43 @@ export default function App() {
   const overlayRef = useRef<OverlayState>(overlay);
   overlayRef.current = overlay;
 
+  const [mapModalOpen, setMapModalOpen] = useState(false);
+  const mapModalOpenRef = useRef(false);
+  mapModalOpenRef.current = mapModalOpen;
+
+  const [customMap, setCustomMap] = useState<{ url: string; name: string } | null>(null);
+  const customMapUrlRef = useRef<string | null>(null);
+
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [muted, setMuted] = useState(false);
   const lastEventRef = useRef<RaceEvent | null>(null);
   const lastChallengeRef = useRef<ChallengeMission | null>(null);
+
+  const handleUploadMap = useCallback((file: File) => {
+    if (customMapUrlRef.current) {
+      URL.revokeObjectURL(customMapUrlRef.current);
+    }
+    const url = URL.createObjectURL(file);
+    customMapUrlRef.current = url;
+    setCustomMap({ url, name: file.name });
+    setMapModalOpen(true);
+  }, []);
+
+  const handleResetCustomMap = useCallback(() => {
+    if (customMapUrlRef.current) {
+      URL.revokeObjectURL(customMapUrlRef.current);
+      customMapUrlRef.current = null;
+    }
+    setCustomMap(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (customMapUrlRef.current) {
+        URL.revokeObjectURL(customMapUrlRef.current);
+      }
+    };
+  }, []);
 
   const commitCareer = useCallback((updater: (prev: CareerState) => CareerState) => {
     setCareer((prev) => {
@@ -81,15 +114,19 @@ export default function App() {
     });
   }, []);
 
-  // Sync engine view mode whenever React overlay changes
+  // Sync engine view mode whenever React overlay or floating Map HUD pop-up changes
   useEffect(() => {
     const eng = engineRef.current;
     if (!eng) return;
+    if (mapModalOpen) {
+      eng.setViewMode(overlay.kind === 'title' ? 'title' : 'paused');
+      return;
+    }
     if (overlay.kind === 'title') eng.setViewMode('title');
     else if (overlay.kind === 'playing') eng.setViewMode('playing');
     else if (overlay.kind === 'safehouse') eng.setViewMode('garage');
     else eng.setViewMode('paused');
-  }, [overlay.kind]);
+  }, [overlay.kind, mapModalOpen]);
 
   // Evaluate Blacklist pursuit milestones whenever a pursuit ends or speed camera triggers
   const evaluateMilestones = useCallback(
@@ -373,12 +410,12 @@ export default function App() {
         setMuted(engineRef.current.sound.toggleMute());
       }
       if (e.code === 'Tab' && !e.repeat) {
-        if (overlayRef.current.kind === 'playing') {
+        if (mapModalOpenRef.current) {
           e.preventDefault();
-          setOverlay({ kind: 'map' });
-        } else if (overlayRef.current.kind === 'map') {
+          setMapModalOpen(false);
+        } else if (overlayRef.current.kind === 'playing' || overlayRef.current.kind === 'title') {
           e.preventDefault();
-          setOverlay({ kind: 'playing' });
+          setMapModalOpen(true);
         }
       }
     };
@@ -636,6 +673,7 @@ export default function App() {
         <TitleScreen
           career={career}
           muted={muted}
+          modalOpen={mapModalOpen}
           onToggleMute={handleToggleMute}
           onStartCareer={handleStartCareer}
           onEnterFreeRoam={handleEnterFreeRoam}
@@ -643,6 +681,8 @@ export default function App() {
             engineRef.current?.sound.unlock();
             setOverlay({ kind: 'safehouse', tab: 'challenges' });
           }}
+          onOpenMap={() => setMapModalOpen(true)}
+          onUploadMap={handleUploadMap}
         />
       )}
 
@@ -651,8 +691,10 @@ export default function App() {
           hud={hud}
           career={career}
           muted={muted}
+          customMapUrl={customMap?.url ?? null}
           onToggleMute={handleToggleMute}
-          onOpenMap={() => setOverlay({ kind: 'map' })}
+          onOpenMap={() => setMapModalOpen(true)}
+          onUploadMap={handleUploadMap}
           onOpenSafehouse={(tab) => setOverlay({ kind: 'safehouse', tab })}
           onTriggerPursuit={handleStartPursuit}
           onInteractPrompt={(prompt) => {
@@ -668,15 +710,23 @@ export default function App() {
         />
       )}
 
-      {overlay.kind === 'map' && (
+      {mapModalOpen && (
         <WorldMapModal
           career={career}
           hud={hud}
-          onClose={() => setOverlay({ kind: 'playing' })}
-          onLaunchEvent={handleLaunchEvent}
+          customMap={customMap}
+          onUploadMap={handleUploadMap}
+          onResetCustomMap={handleResetCustomMap}
+          closeLabel={overlay.kind === 'playing' ? 'Drive' : 'Close'}
+          onClose={() => setMapModalOpen(false)}
+          onLaunchEvent={(ev) => {
+            setMapModalOpen(false);
+            handleLaunchEvent(ev);
+          }}
           onTeleport={(x, z, label) => {
             engineRef.current?.teleportTo(x, z);
             engineRef.current?.showBanner(`ARRIVED IN ${label.toUpperCase()}`, 'amber', 2.2);
+            setMapModalOpen(false);
             setOverlay({ kind: 'playing' });
           }}
           onSetGps={(x, z, label) => {
@@ -686,7 +736,10 @@ export default function App() {
           onClearGps={() => {
             engineRef.current?.setGpsTarget(null);
           }}
-          onOpenSafehouseTab={(tab) => setOverlay({ kind: 'safehouse', tab })}
+          onOpenSafehouseTab={(tab) => {
+            setMapModalOpen(false);
+            setOverlay({ kind: 'safehouse', tab });
+          }}
         />
       )}
 
