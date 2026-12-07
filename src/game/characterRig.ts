@@ -16,7 +16,9 @@ export type CharacterAnimState =
   | 'lean_window'
   | 'arrest_walk'
   | 'hold_tablet'
-  | 'stance';
+  | 'stance'
+  | 'handcuffed'
+  | 'phone_call';
 
 export interface CharacterBuildOptions {
   accentColor?: string;
@@ -25,6 +27,7 @@ export interface CharacterBuildOptions {
   hasFlashlight?: boolean;
   hasHandcuffs?: boolean;
   hasKeys?: boolean;
+  hasPhone?: boolean;
 }
 
 export interface CharacterRig {
@@ -50,6 +53,7 @@ export interface CharacterRig {
   tabletGroup?: THREE.Group;
   keysGroup?: THREE.Group;
   handcuffsGroup?: THREE.Group;
+  phoneGroup?: THREE.Group;
   baseHipY: number;
 }
 
@@ -602,6 +606,21 @@ export function buildCharacterRig(
     rightArm.hand.add(keysGroup);
   }
 
+  let phoneGroup: THREE.Group | undefined;
+  if (options?.hasPhone || role === 'razor' || role === 'mia') {
+    phoneGroup = new THREE.Group();
+    phoneGroup.position.set(0, -0.02, 0.04);
+    const phoneBody = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.115, 0.014), beltMat);
+    const phoneScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.046, 0.092),
+      new THREE.MeshBasicMaterial({ color: 0x93c5fd }),
+    );
+    phoneScreen.position.z = 0.008;
+    phoneGroup.add(phoneBody, phoneScreen);
+    phoneGroup.visible = Boolean(options?.hasPhone);
+    rightArm.hand.add(phoneGroup);
+  }
+
   return {
     role,
     root,
@@ -625,6 +644,7 @@ export function buildCharacterRig(
     tabletGroup,
     keysGroup,
     handcuffsGroup,
+    phoneGroup,
     baseHipY,
   };
 }
@@ -962,6 +982,42 @@ export function updateCharacterRig(
       lShZ = 0.14;
       lElX = -0.92;
       damp = 14;
+      break;
+    }
+
+    case 'handcuffed': {
+      // Arms restrained cleanly behind back, slight resigned forward lean during arrest
+      const breathe = Math.sin(t * 2.4);
+      hipY = rig.baseHipY - 0.015 + breathe * 0.005;
+      spineX = 0.14;
+      headX = 0.22;
+      headY = Math.sin(t * 0.9) * 0.16;
+      lShX = 0.48;
+      lShZ = -0.18;
+      lElX = -0.82;
+      rShX = 0.48;
+      rShZ = 0.18;
+      rElX = -0.82;
+      lHipZ = 0.05;
+      rHipZ = -0.05;
+      damp = 14;
+      break;
+    }
+
+    case 'phone_call': {
+      // Grounded phone/radio call to ear (Razor tipping off dispatch / Mia calling her car-lot contact)
+      const breathe = Math.sin(t * 2.0);
+      hipY = rig.baseHipY + breathe * 0.006;
+      spineY = -0.12 + Math.sin(t * 1.1) * 0.05;
+      headX = -0.04;
+      headY = 0.14 + Math.sin(t * 1.5) * 0.08;
+      rShX = -1.72;
+      rShZ = -0.28;
+      rElX = -1.48;
+      lShX = 0.08;
+      lShZ = 0.14;
+      lElX = -0.35;
+      damp = 15;
       break;
     }
   }

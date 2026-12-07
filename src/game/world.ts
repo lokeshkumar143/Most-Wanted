@@ -405,7 +405,12 @@ function createOffsetStripGeometry(
       const b = vi + 1;
       const c = vi + 2;
       const d = vi + 3;
-      indices.push(a, c, b, b, c, d);
+      // Counter-clockwise (+Y upward) winding so FrontSide asphalt roads, sidewalks & river never backface-cull!
+      if (latRight >= latLeft) {
+        indices.push(a, b, c, b, d, c);
+      } else {
+        indices.push(a, c, b, b, c, d);
+      }
     }
   }
 
@@ -821,7 +826,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     uOvercast: { value: 0.0 },
     uTime: { value: 0.0 },
   };
-  const skyGeo = new THREE.SphereGeometry(9500, 32, 20);
+  const skyGeo = new THREE.SphereGeometry(14500, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
     uniforms: skyUniforms as unknown as Record<string, THREE.IUniform>,
     side: THREE.BackSide,
@@ -1015,17 +1020,23 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     metalness: 0.08,
   });
 
-  // Inner ring of 28 rolling foothills framing inland & coastal peninsulas
-  const innerRingCount = 28;
+  // Inner ring of 32 rolling foothills placed strictly OUTSIDE the 10km x 10km playable square (never intruding on outer corner roads!)
+  const innerRingCount = 32;
   for (let i = 0; i < innerRingCount; i++) {
     const ang = (i / innerRingCount) * Math.PI * 2;
-    const rDist = 5200 + seededRand(i * 41 + 3) * 700;
-    const hx = Math.cos(ang) * rDist;
-    const hz = Math.sin(ang) * rDist;
+    const cosA = Math.cos(ang);
+    const sinA = Math.sin(ang);
+    const squareEdgeDist = (WORLD_SIZE * 0.5) / Math.max(Math.abs(cosA), Math.abs(sinA), 0.001);
     // Keep east ocean vista slightly lower so coastal sunset shines over distant islands
-    const isEastOcean = Math.cos(ang) > 0.55;
-    const rad = (isEastOcean ? 520 : 880) + seededRand(i * 19 + 7) * 480;
+    const isEastOcean = cosA > 0.55;
+    const rad = (isEastOcean ? 480 : 760) + seededRand(i * 19 + 7) * 380;
     const h = (isEastOcean ? 115 : 220) + seededRand(i * 29 + 5) * (isEastOcean ? 120 : 210);
+    const maxFootprint = rad * 1.38;
+    const rDist = squareEdgeDist + maxFootprint + 240 + seededRand(i * 41 + 3) * 420;
+    const hx = cosA * rDist;
+    const hz = sinA * rDist;
+    const hillProj = projectOntoRoadNetwork(hx, hz, true);
+    if (hillProj.dist < getRoadEdgeHalfWidth(hillProj.edgeId) + maxFootprint + 120) continue;
     const hill = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 8), innerHillMat);
     hill.position.set(hx, h * 0.42 - 8, hz);
     hill.rotation.y = seededRand(i * 13) * Math.PI;
@@ -1033,16 +1044,21 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     root.add(hill);
   }
 
-  // Outer majestic 360° mountain silhouette range
-  const outerRingCount = 24;
+  // Outer majestic 360° mountain silhouette range strictly beyond the inner foothills
+  const outerRingCount = 28;
   for (let i = 0; i < outerRingCount; i++) {
     const ang = (i / outerRingCount) * Math.PI * 2 + 0.13;
-    const rDist = 6450 + seededRand(i * 53 + 9) * 850;
-    const mx = Math.cos(ang) * rDist;
-    const mz = Math.sin(ang) * rDist;
-    const isEastOcean = Math.cos(ang) > 0.62;
-    const rad = (isEastOcean ? 780 : 1250) + seededRand(i * 31 + 11) * 520;
+    const cosA = Math.cos(ang);
+    const sinA = Math.sin(ang);
+    const squareEdgeDist = (WORLD_SIZE * 0.5) / Math.max(Math.abs(cosA), Math.abs(sinA), 0.001);
+    const isEastOcean = cosA > 0.62;
+    const rad = (isEastOcean ? 740 : 1150) + seededRand(i * 31 + 11) * 480;
     const h = (isEastOcean ? 220 : 390) + seededRand(i * 37 + 13) * (isEastOcean ? 180 : 340);
+    const rDist = squareEdgeDist + rad + 1250 + seededRand(i * 53 + 9) * 650;
+    const mx = cosA * rDist;
+    const mz = sinA * rDist;
+    const peakProj = projectOntoRoadNetwork(mx, mz, true);
+    if (peakProj.dist < getRoadEdgeHalfWidth(peakProj.edgeId) + rad + 200) continue;
     const peak = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 7), outerPeakMat);
     peak.position.set(mx, h * 0.45 - 12, mz);
     peak.rotation.y = seededRand(i * 23) * Math.PI;
@@ -1055,7 +1071,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // Distant Downtown Horizon Skyline Silhouette Clusters (West & South-West outer skyline!)
+  // Distant Downtown Horizon Skyline Silhouette Clusters (West & South-West outer skyline strictly beyond world edge!)
   const distantTowerMat = new THREE.MeshStandardMaterial({
     color: 0x16192c,
     emissive: 0x1b2b4a,
@@ -1069,11 +1085,16 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     const baseAng = skylineAngles[si];
     for (let k = 0; k < 5; k++) {
       const ang = baseAng + (k - 2) * 0.025;
-      const dist = 5150 + seededRand(si * 17 + k * 7) * 550;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      const squareEdgeDist = (WORLD_SIZE * 0.5) / Math.max(Math.abs(cosA), Math.abs(sinA), 0.001);
+      const dist = squareEdgeDist + 480 + seededRand(si * 17 + k * 7) * 550;
       const bw = 55 + seededRand(si * 23 + k * 11) * 65;
       const bh = 140 + seededRand(si * 29 + k * 13) * 240;
-      const tx = Math.cos(ang) * dist;
-      const tz = Math.sin(ang) * dist;
+      const tx = cosA * dist;
+      const tz = sinA * dist;
+      const silProj = projectOntoRoadNetwork(tx, tz, true);
+      if (silProj.dist < getRoadEdgeHalfWidth(silProj.edgeId) + bw + 140) continue;
       const sil = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bw * 0.85), distantTowerMat);
       sil.position.set(tx, bh * 0.5 - 4, tz);
       sil.rotation.y = ang;
@@ -1102,7 +1123,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   for (const [mu, mv, mr, mh] of canyonMesas) {
     const pt = uvToWorld(mu, mv);
     const mesaProj = projectOntoRoadNetwork(pt.x, pt.z, true);
-    if (mesaProj.dist < getRoadEdgeHalfWidth(mesaProj.edgeId) + mr * 0.92 + 6) continue;
+    if (mesaProj.dist < getRoadEdgeHalfWidth(mesaProj.edgeId) + mr * 1.08 + 42) continue;
     const base = new THREE.Mesh(new THREE.CylinderGeometry(mr * 0.68, mr, mh, 7), mesaMat);
     base.position.set(pt.x, mh * 0.5 - 2, pt.z);
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(mr * 0.58, mr * 0.72, mh * 0.22, 7), mesaCapMat);
@@ -1153,7 +1174,12 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   const tunnelSideGlowMat = new THREE.MeshBasicMaterial({ color: 0xff9f43, side: THREE.DoubleSide });
   const tunnelSideCyanMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide });
   const tunnelMountainMat = new THREE.MeshStandardMaterial({ color: 0x3b3544, roughness: 0.92, metalness: 0.05 });
-  const tunnelOverpassMat = new THREE.MeshStandardMaterial({ color: 0x2c3342, roughness: 0.78, metalness: 0.18 });
+  const tunnelOverpassMat = new THREE.MeshStandardMaterial({
+    color: 0x2c3342,
+    roughness: 0.78,
+    metalness: 0.18,
+    side: THREE.DoubleSide,
+  });
   const jerseyConcreteMat = new THREE.MeshStandardMaterial({
     color: 0x7c8596,
     roughness: 0.82,
@@ -1187,6 +1213,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     color: 0x1d2345,
     roughness: 0.34,
     metalness: 0.82,
+    side: THREE.DoubleSide,
   });
   const cableSteelMat = new THREE.MeshStandardMaterial({
     color: 0xcbe4ff,
@@ -1901,18 +1928,20 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
               ridgeCap.scale.set(1.15, 1.0, 1.45);
               root.add(ridgeCap);
 
-              // Exterior flanking cliff buttresses strictly outside tunnel sidewalls
+              // Exterior flanking cliff buttresses strictly outside tunnel sidewalls and clear of neighboring roads
               const fr = tFrames[i];
               for (const side of [-1, 1]) {
+                const fx = pt.x + fr.rx * side * (tunHalfW + 13.5);
+                const fz = pt.z + fr.rz * side * (tunHalfW + 13.5);
+                const fProj = projectOntoRoadNetwork(fx, fz, true);
+                if (fProj.edgeId !== edge.id && fProj.dist < getRoadEdgeHalfWidth(fProj.edgeId) + 20) {
+                  continue;
+                }
                 const flank = new THREE.Mesh(
-                  new THREE.CylinderGeometry(8, 16, 15.5, 6),
+                  new THREE.CylinderGeometry(7.5, 14.5, 15.5, 6),
                   rockMat,
                 );
-                flank.position.set(
-                  pt.x + fr.rx * side * (tunHalfW + 11.5),
-                  7.2,
-                  pt.z + fr.rz * side * (tunHalfW + 11.5),
-                );
+                flank.position.set(fx, 7.2, fz);
                 root.add(flank);
               }
             }
@@ -3893,7 +3922,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       const wp = uvToWorld(wu, wv);
       if (isPointInRockportWater(wp.x, wp.z)) continue;
       const wpProj = projectOntoRoadNetwork(wp.x, wp.z, true);
-      if (wpProj.dist < getRoadEdgeHalfWidth(wpProj.edgeId) + 18) continue;
+      if (wpProj.dist < getRoadEdgeHalfWidth(wpProj.edgeId) + 22) continue;
       if (getDistanceToRailway(wp.x, wp.z) < 18) continue;
       if (Math.hypot(wp.x - RAILWAY_STATION_POS.x, wp.z - RAILWAY_STATION_POS.z) < 78) continue;
       if (placedBuildings.some((b) => Math.hypot(wp.x - b.x, wp.z - b.z) < b.r + 12)) continue;
@@ -4009,8 +4038,8 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
   // Instanced 3-Tier Layered Evergreen Pines (Rosewood Woods & Gray Point Canyon)
   if (pineTrees.length > 0) {
-    const pineTrunkGeo = new THREE.CylinderGeometry(0.28, 0.68, 7.2, 7);
-    pineTrunkGeo.translate(0, 3.2, 0); // Seated cleanly at y = -0.4 below ground
+    const pineTrunkGeo = new THREE.CylinderGeometry(0.34, 0.78, 7.2, 7);
+    pineTrunkGeo.translate(0, 3.1, 0); // Seated cleanly at y = -0.5 below ground
     const trunkInst = new THREE.InstancedMesh(
       pineTrunkGeo,
       new THREE.MeshStandardMaterial({ color: 0x3b271e, roughness: 0.92 }),
@@ -4037,21 +4066,21 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       dummy.updateMatrix();
       trunkInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(tp.x, 5.5 * tp.scale, tp.z);
+      dummy.position.set(tp.x, 4.6 * tp.scale, tp.z);
       dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
       lowInst.setMatrixAt(i, dummy.matrix);
       tempColor.setHex(baseHex).offsetHSL(0, 0, -0.03);
       lowInst.setColorAt(i, tempColor);
 
-      dummy.position.set(tp.x, 8.7 * tp.scale, tp.z);
+      dummy.position.set(tp.x, 7.8 * tp.scale, tp.z);
       dummy.rotation.set(0, yaw + 0.4, 0);
       dummy.updateMatrix();
       midInst.setMatrixAt(i, dummy.matrix);
       tempColor.setHex(baseHex);
       midInst.setColorAt(i, tempColor);
 
-      dummy.position.set(tp.x, 11.6 * tp.scale, tp.z);
+      dummy.position.set(tp.x, 10.7 * tp.scale, tp.z);
       dummy.rotation.set(0, yaw + 0.8, 0);
       dummy.updateMatrix();
       topInst.setMatrixAt(i, dummy.matrix);

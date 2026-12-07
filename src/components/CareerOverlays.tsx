@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Award, Check, ShieldAlert, Trophy } from 'lucide-react';
+import { Award, Check, MapPin, Navigation, PhoneCall, ShieldAlert, Trophy } from 'lucide-react';
+import { CAST_PORTRAITS } from '../game/castPortraits';
 import { CAR_SPECS } from '../game/data';
 import type {
   BlacklistRival,
@@ -135,14 +136,17 @@ export function StarterCarPickerModal({
   const starters = CAR_SPECS.filter((c) => c.unlockRank === 16);
   const [selectedId, setSelectedId] = useState<string>(starters[0]?.id ?? 'golf_gti');
   const [purchasingCarId, setPurchasingCarId] = useState<string | null>(null);
+  const [boardingPhase, setBoardingPhase] = useState<'ignition' | 'garage_map'>('ignition');
   const selectedCar = starters.find((c) => c.id === selectedId) ?? starters[0];
   const purchasingCar = starters.find((c) => c.id === purchasingCarId) ?? null;
   const remainingAfter = Math.max(0, cash - (selectedCar?.price ?? 0));
 
+  const mapTimerRef = useRef<number | null>(null);
   const boardTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
+      if (mapTimerRef.current !== null) window.clearTimeout(mapTimerRef.current);
       if (boardTimerRef.current !== null) window.clearTimeout(boardTimerRef.current);
     };
   }, []);
@@ -153,16 +157,33 @@ export function StarterCarPickerModal({
     onPreviewSpec?.(id);
   };
 
+  const finishBoardingNow = (id: string) => {
+    if (mapTimerRef.current !== null) {
+      window.clearTimeout(mapTimerRef.current);
+      mapTimerRef.current = null;
+    }
+    if (boardTimerRef.current !== null) {
+      window.clearTimeout(boardTimerRef.current);
+      boardTimerRef.current = null;
+    }
+    onPick(id);
+  };
+
   const handleConfirmBuy = (id: string) => {
     if (purchasingCarId) return;
     setSelectedId(id);
     setPurchasingCarId(id);
+    setBoardingPhase('ignition');
     onPreviewSpec?.(id);
     onIgnitionRev?.(id);
+    mapTimerRef.current = window.setTimeout(() => {
+      mapTimerRef.current = null;
+      setBoardingPhase('garage_map');
+    }, 2600);
     boardTimerRef.current = window.setTimeout(() => {
       boardTimerRef.current = null;
       onPick(id);
-    }, 4200);
+    }, 5600);
   };
 
   if (purchasingCar) {
@@ -171,35 +192,125 @@ export function StarterCarPickerModal({
         <div className="pointer-events-auto flex items-center justify-between gap-3 border-b border-amber-400/40 bg-black/92 px-5 py-3">
           <div className="flex items-center gap-3 min-w-0">
             <span className="-skew-x-12 bg-[#D2372A] px-2.5 py-0.5 font-mono-num text-[11px] font-black uppercase text-white shrink-0">
-              <span className="skew-x-12 inline-block">KEYS CLAIMED</span>
+              <span className="skew-x-12 inline-block">
+                {boardingPhase === 'ignition' ? 'KEYS & TITLE' : 'GARAGE MAP CHECK'}
+              </span>
             </span>
             <span className="font-display italic font-black text-lg sm:text-2xl uppercase tracking-wider text-white truncate">
-              {purchasingCar.brand} {purchasingCar.name} — ROLLING INTO MAIN BAY
+              {boardingPhase === 'ignition'
+                ? `${purchasingCar.brand} ${purchasingCar.name} — STARTING ENGINE IN SAFEHOUSE`
+                : `ROCKPORT DISTRICT MAP — LOCKING FIRST TARGET ZONE`}
             </span>
           </div>
           <button
             type="button"
-            onClick={() => {
-              if (boardTimerRef.current !== null) {
-                window.clearTimeout(boardTimerRef.current);
-                boardTimerRef.current = null;
-              }
-              onPick(purchasingCar.id);
-            }}
+            onClick={() => finishBoardingNow(purchasingCar.id)}
             className="border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 font-mono-num text-[11px] font-bold uppercase tracking-wider text-zinc-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer whitespace-nowrap shrink-0"
           >
-            Skip Cutscene
+            {boardingPhase === 'garage_map' ? 'Open Blacklist 15' : 'Skip Cutscene'}
           </button>
         </div>
 
-        <div className="mx-auto mb-2 w-full max-w-3xl border border-amber-400/50 bg-[#080c15]/95 px-6 py-4 text-center shadow-2xl">
-          <div className="text-[11px] font-mono-num font-bold uppercase tracking-[0.22em] text-cyan-300">
-            OPENING DRIVER DOOR · ENGINE FIRED UP · SAFEHOUSE UNLOCKED
+        {boardingPhase === 'garage_map' ? (
+          <div className="pointer-events-auto mx-auto mb-2 w-full max-w-4xl border border-amber-400/55 bg-[#090d14]/96 p-5 shadow-2xl">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+              {/* Tactical Garage Wall Map Preview */}
+              <div className="md:col-span-7 border border-zinc-800 bg-[#0d131d] p-3">
+                <div className="flex items-center justify-between text-[10px] font-mono-num font-bold uppercase tracking-wider text-zinc-400 mb-2">
+                  <span className="flex items-center gap-1.5 text-amber-400">
+                    <Navigation className="h-3 w-3" />
+                    <span>SAFEHOUSE GARAGE MAP · ROCKPORT</span>
+                  </span>
+                  <span>GPS LINKED</span>
+                </div>
+                <svg viewBox="0 0 360 150" className="w-full h-36 bg-[#070b12] border border-zinc-800/80">
+                  {/* Highway loop & district roads */}
+                  <path
+                    d="M 30 115 Q 95 25 185 45 T 330 70"
+                    fill="none"
+                    stroke="#334155"
+                    strokeWidth="4"
+                  />
+                  <path
+                    d="M 55 130 L 145 95 L 255 110 L 325 125"
+                    fill="none"
+                    stroke="#1e293b"
+                    strokeWidth="3"
+                  />
+                  <path
+                    d="M 145 95 L 185 45 L 235 28"
+                    fill="none"
+                    stroke="#f59e0b"
+                    strokeWidth="2.5"
+                    strokeDasharray="5 4"
+                  />
+                  {/* Safehouse Pin */}
+                  <circle cx="145" cy="95" r="6" fill="#38bdf8" />
+                  <text x="155" y="99" fill="#e2e8f0" fontSize="9" fontFamily="monospace" fontWeight="bold">
+                    SAFEHOUSE (YOU)
+                  </text>
+                  {/* Rival #15 Target Pin */}
+                  <circle cx="235" cy="28" r="6.5" fill="#D2372A" />
+                  <text x="246" y="31" fill="#fca5a5" fontSize="9" fontFamily="monospace" fontWeight="bold">
+                    #15 SONNY · ROSEWOOD
+                  </text>
+                  {/* Camden Docks */}
+                  <circle cx="55" cy="128" r="4.5" fill="#64748b" />
+                  <text x="64" y="132" fill="#94a3b8" fontSize="8" fontFamily="monospace">
+                    CAMDEN DOCKS
+                  </text>
+                </svg>
+              </div>
+
+              {/* Mia Briefing Before Opening Blacklist 15 Tablet */}
+              <div className="md:col-span-5 space-y-3">
+                <div className="flex items-center gap-3">
+                  <div className="h-12 w-12 shrink-0 overflow-hidden border border-zinc-700 bg-zinc-900">
+                    <img
+                      src={CAST_PORTRAITS.mia}
+                      alt="Mia Townsend"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover object-top"
+                    />
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-amber-400">
+                      Mia Townsend · Route Check
+                    </div>
+                    <div className="font-display italic font-black text-lg uppercase text-white">
+                      {purchasingCar.brand} {purchasingCar.name} Ready
+                    </div>
+                  </div>
+                </div>
+                <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed">
+                  &ldquo;You&apos;re in the seat, engine&apos;s clean, and your Safehouse is wired into the street map. Now let me open my tablet and walk you through all 15 drivers on Rockport&apos;s Blacklist.&rdquo;
+                </p>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="flex items-center gap-1 font-mono-num text-[10px] text-zinc-400 uppercase">
+                    <MapPin className="h-3 w-3 text-[#D2372A]" />
+                    <span>Loading Blacklist 15 Dossiers…</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => finishBoardingNow(purchasingCar.id)}
+                    className="bg-[#D2372A] px-4 py-1.5 font-mono-num text-[11px] font-black uppercase tracking-wider text-white hover:bg-[#e54436] cursor-pointer"
+                  >
+                    View Board Now
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
-          <p className="mt-1.5 font-display italic font-bold text-base sm:text-xl text-white">
-            &ldquo;Clean choice. Roll it into the main bay—now let&apos;s pull up the 15 drivers standing between you and your stolen BMW M3 GTR.&rdquo;
-          </p>
-        </div>
+        ) : (
+          <div className="mx-auto mb-2 w-full max-w-3xl border border-amber-400/50 bg-[#080c15]/95 px-6 py-4 text-center shadow-2xl">
+            <div className="text-[11px] font-mono-num font-bold uppercase tracking-[0.22em] text-amber-400">
+              STEPPING INTO DRIVER SEAT · ENGINE STARTED · CHECKING GARAGE MAP
+            </div>
+            <p className="mt-1.5 font-display italic font-bold text-base sm:text-xl text-white">
+              &ldquo;Solid buy—title&apos;s clean and it fits right under your $25,000 stash. Fire it up and check the garage map before we roll out.&rdquo;
+            </p>
+          </div>
+        )}
       </div>
     );
   }
@@ -216,25 +327,25 @@ export function StarterCarPickerModal({
         style={{ background: 'linear-gradient(to top, rgba(6,8,14,0.98) 44%, rgba(6,8,14,0.74) 80%, rgba(6,8,14,0))' }}
       />
 
-      {/* Top Underground Safehouse & Ally Briefing Bar */}
+      {/* Top Discreet Safehouse & Local Car-Lot Header */}
       <div className="pointer-events-auto mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 border border-white/14 bg-[#090d16]/94 px-5 py-3.5">
         <div className="min-w-0">
           <div className="text-[11px] font-mono-num font-bold uppercase tracking-[0.2em] text-[#D2372A]">
-            Act 3 · Hidden Underground Safehouse &amp; Starter Showroom
+            Act 3 · Safehouse Setup &amp; Local Car-Lot Purchase
           </div>
           <h2 className="font-display italic font-extrabold text-2xl sm:text-3xl text-white uppercase tracking-tight leading-none mt-0.5">
-            Select Your First Street Machine
+            Buy Your Starter Street Car
           </h2>
         </div>
         <div className="flex items-center gap-4 font-mono-num text-xs">
           <div className="text-right">
-            <div className="text-[10px] text-zinc-400 uppercase">CASH STASH</div>
+            <div className="text-[10px] text-zinc-400 uppercase">CASH ON HAND</div>
             <div className="text-base font-black text-[#c8ff00]">${cash.toLocaleString()}</div>
           </div>
           <div className="h-7 w-px bg-zinc-700" />
           <div className="text-right">
             <div className="text-[10px] text-zinc-400 uppercase">AFTER BUY</div>
-            <div className="text-base font-black text-cyan-300">${remainingAfter.toLocaleString()}</div>
+            <div className="text-base font-black text-sky-300">${remainingAfter.toLocaleString()}</div>
           </div>
           {onSkipIntro && (
             <button
@@ -248,20 +359,26 @@ export function StarterCarPickerModal({
         </div>
       </div>
 
-      {/* Bottom Dock: Mia's Tablet Briefing + 3 Spotlight Bay Spec Cards */}
+      {/* Bottom Dock: Mia's Car-Lot Contact Briefing + 3 Realistic Starter Cars */}
       <div className="pointer-events-auto mx-auto w-full max-w-5xl border border-white/14 bg-[#080c15]/95 p-5 shadow-2xl">
-        <div className="mb-4 flex flex-wrap items-center gap-3.5 border border-cyan-400/35 bg-[#0d1522] px-4 py-2.5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center border border-cyan-400/50 bg-cyan-950 font-display italic font-black text-sm text-cyan-300">
-            MT
+        <div className="mb-4 flex flex-wrap items-center gap-3.5 border border-zinc-800 bg-[#0d121c] px-4 py-2.5">
+          <div className="h-12 w-12 shrink-0 overflow-hidden border border-zinc-700 bg-zinc-900">
+            <img
+              src={CAST_PORTRAITS.mia}
+              alt="Mia Townsend"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover object-top"
+            />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-[10px] font-mono-num font-bold uppercase tracking-wider">
-              <span className="text-cyan-300">Mia Townsend · Safehouse Tablet</span>
+              <PhoneCall className="h-3 w-3 text-amber-400" />
+              <span className="text-amber-400">Mia Townsend · Local Car-Lot Contact</span>
               <span className="text-zinc-600">·</span>
-              <span className="text-zinc-400">3 Spotlight Bays Ready</span>
+              <span className="text-zinc-400">3 Entry-Level Cars Available</span>
             </div>
             <p className="mt-0.5 text-xs sm:text-sm text-zinc-200">
-              &ldquo;Razor stole your BMW M3 GTR, but you still have ${cash.toLocaleString()} on hand. Check the tablet and pick one of these three entry-level street cars to climb back from the bottom.&rdquo;
+              &ldquo;My friend at the Rosewood lot brought over three clean street cars under ${cash.toLocaleString()}. Pick the chassis that fits your driving style—once you start it up, we&apos;ll check the garage map and pull up the Blacklist.&rdquo;
             </p>
           </div>
         </div>

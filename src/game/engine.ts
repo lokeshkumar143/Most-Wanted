@@ -567,12 +567,12 @@ export class MostWantedEngine {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    // Camera (near 0.55 for sharp depth precision across roads/curbs; far 4800m for distant landmarks)
+    // Camera (near 0.6 for sharp depth precision across roads/curbs; far 6200m for distant mountain skyline)
     this.camera = new THREE.PerspectiveCamera(
       64,
       (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight),
-      0.55,
-      4800,
+      0.6,
+      6200,
     );
 
     // Rich Retro Twilight Hemisphere + Warm Sunset Key + Electric Cyan Rim Fill + Tunnel Interior Fill
@@ -1894,7 +1894,11 @@ export class MostWantedEngine {
         uvs[(vi + 1) * 2 + 1] = vCoord;
 
         if (i < n - 1) {
-          indices.push(vi, vi + 2, vi + 1, vi + 1, vi + 2, vi + 3);
+          if (latRight >= latLeft) {
+            indices.push(vi, vi + 1, vi + 2, vi + 1, vi + 3, vi + 2);
+          } else {
+            indices.push(vi, vi + 2, vi + 1, vi + 1, vi + 2, vi + 3);
+          }
         }
       }
 
@@ -3502,70 +3506,71 @@ export class MostWantedEngine {
     const absSpeed = Math.abs(this.pSpeed);
     const aeroDragDecel = 0.00052 * absSpeed * absSpeed;
 
-    // Act 1 Prologue Razor Sabotage — 3-stage mechanical breakdown (Oil Drop -> Overheat -> Seized Stall)
+    // Act 1 Prologue Razor Oil-Line Sabotage — realistic 3-stage mechanical breakdown
+    // Stage 1: LOW OIL PRESSURE (white-grey steam/smoke) -> Stage 2: ENGINE TEMP CRITICAL -> Stage 3: ENGINE SEIZED (clean coast-to-stop)
     if (this.sabotageTriggered) {
       this.sabotageTimer += simDt;
-      const hoodX = this.px + Math.sin(this.pHeading) * 1.75;
-      const hoodY = this.py + 0.88;
-      const hoodZ = this.pz + Math.cos(this.pHeading) * 1.75;
+      const hoodX = this.px + Math.sin(this.pHeading) * 1.72;
+      const hoodY = this.py + 0.86;
+      const hoodZ = this.pz + Math.cos(this.pHeading) * 1.72;
 
-      if (this.sabotageTimer < 2.2 && this.sabotageStage < 2) {
-        // Stage 1: OIL PRESSURE CRITICAL — power sags, gray hood smoke begins
+      if (this.sabotageTimer < 2.4 && this.sabotageStage < 2) {
+        // Stage 1: LOW OIL PRESSURE — white-grey smoke begins venting from under the hood, throttle fades
         this.sabotageStage = 1;
-        this.sabotageWarning = 'OIL PRESSURE CRITICAL — SABOTAGE DETECTED';
-        const capSpeed = this.pMaxSpeedMs * (0.72 - (this.sabotageTimer / 2.2) * 0.28);
+        this.sabotageWarning = 'LOW OIL PRESSURE — CHECK GAUGES';
+        const capSpeed = this.pMaxSpeedMs * (0.74 - (this.sabotageTimer / 2.4) * 0.28);
         if (this.pSpeed > capSpeed) {
-          this.pSpeed = Math.max(capSpeed, this.pSpeed - simDt * 14);
+          this.pSpeed = Math.max(capSpeed, this.pSpeed - simDt * 11.5);
         } else if (this.keys.forward) {
-          this.pSpeed = Math.min(capSpeed, this.pSpeed + simDt * 4.2);
+          this.pSpeed = Math.min(capSpeed, this.pSpeed + simDt * 3.8);
         } else {
-          this.pSpeed = Math.max(0, this.pSpeed - simDt * 6.0);
+          this.pSpeed = Math.max(0, this.pSpeed - simDt * 5.5);
         }
-        const sputter = Math.sin(this.sabotageTimer * 24) * 520;
-        this.pRpm = THREE.MathUtils.damp(this.pRpm, Math.max(1800, 4400 + sputter), 5, simDt);
-        if (Math.random() < 0.48) {
-          this.emitParticles(hoodX, hoodY, hoodZ, 1, 0x4b5563, 2.8, 0.85);
+        const sputter = Math.sin(this.sabotageTimer * 18) * 320;
+        this.pRpm = THREE.MathUtils.damp(this.pRpm, Math.max(1900, 4200 + sputter), 5, simDt);
+        if (Math.random() < 0.56) {
+          this.emitParticles(hoodX, hoodY, hoodZ, 1, 0xd8dee6, 2.4, 0.95);
         }
-      } else if (this.sabotageTimer < 4.5 && this.sabotageStage < 3) {
-        // Stage 2: ENGINE OVERHEATING — heavy black smoke + bright orange sparks, severe power loss
+      } else if (this.sabotageTimer < 4.8 && this.sabotageStage < 3) {
+        // Stage 2: ENGINE TEMP CRITICAL — thick white-grey vapor & oil smoke, RPMs drop steadily
         if (this.sabotageStage < 2) {
           this.sabotageStage = 2;
-          this.sabotageWarning = 'ENGINE OVERHEATING — LOSING POWER';
-          this.sound.playImpact(0.75);
-          this.shakeIntensity = Math.max(this.shakeIntensity, 0.32);
-          this.showBanner('ENGINE OVERHEATING — POWER FAILING!', 'red', 2.4);
+          this.sabotageWarning = 'ENGINE TEMP CRITICAL — RPM DROPPING';
+          this.sound.playImpact(0.45);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.14);
+          this.showBanner('ENGINE TEMP CRITICAL — LOSS OF OIL PRESSURE!', 'red', 2.6);
         }
-        const frac = Math.min(1, (this.sabotageTimer - 2.2) / 2.3);
-        const capSpeed = this.pMaxSpeedMs * (0.42 - frac * 0.30);
-        this.pSpeed = Math.max(0, Math.min(capSpeed, this.pSpeed - simDt * 12));
-        const sputter = Math.sin(this.sabotageTimer * 30) * 680;
-        this.pRpm = THREE.MathUtils.damp(this.pRpm, Math.max(950, 2600 - frac * 1400 + sputter), 6, simDt);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.08);
-        if (Math.random() < 0.72) {
-          this.emitParticles(hoodX, hoodY, hoodZ, 2, 0x262626, 3.6, 0.95);
+        const frac = Math.min(1, (this.sabotageTimer - 2.4) / 2.4);
+        const capSpeed = this.pMaxSpeedMs * (0.44 - frac * 0.30);
+        this.pSpeed = Math.max(0, Math.min(capSpeed, this.pSpeed - simDt * 9.8));
+        const sputter = Math.sin(this.sabotageTimer * 22) * 380;
+        this.pRpm = THREE.MathUtils.damp(this.pRpm, Math.max(850, 2500 - frac * 1500 + sputter), 5.5, simDt);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.045);
+        if (Math.random() < 0.78) {
+          this.emitParticles(hoodX, hoodY, hoodZ, 2, 0xcbd5e1, 3.0, 1.15);
         }
-        if (Math.random() < 0.55) {
-          this.emitParticles(hoodX, hoodY + 0.08, hoodZ, 2, 0xff8c1a, 5.2, 0.45);
+        if (Math.random() < 0.42) {
+          this.emitParticles(hoodX, hoodY + 0.06, hoodZ, 1, 0x94a3b8, 2.6, 1.05);
         }
       } else {
-        // Stage 3: ENGINE SEIZED — stalls right before the finish line
+        // Stage 3: ENGINE SEIZED — engine cuts out and car coasts cleanly to a stop before the finish line
         if (this.sabotageStage < 3) {
           this.sabotageStage = 3;
-          this.sabotageWarning = 'ENGINE SEIZED — STALLED BEFORE FINISH';
-          this.sound.playImpact(1.0);
-          this.shakeIntensity = Math.max(this.shakeIntensity, 0.48);
-          this.showBanner('ENGINE SEIZED — RAZOR TAKES THE LEAD!', 'red', 3.4);
+          this.sabotageWarning = 'ENGINE SEIZED — COASTING TO A STOP';
+          this.sound.playImpact(0.65);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
+          this.showBanner('ENGINE SEIZED — RAZOR TAKES THE FINISH LINE', 'red', 3.4);
         }
-        this.pSpeed = Math.max(0, this.pSpeed - simDt * 22);
-        this.pRpm = THREE.MathUtils.damp(this.pRpm, 0, 5.5, simDt);
+        this.pSpeed = Math.max(0, this.pSpeed - simDt * 13.5);
+        this.pRpm = THREE.MathUtils.damp(this.pRpm, 0, 4.5, simDt);
         if (this.pSpeed < 1.2) {
           this.sabotageStalledSec += simDt;
         }
         if (Math.random() < 0.85) {
-          this.emitParticles(hoodX, hoodY, hoodZ, 2, 0x1f242c, 3.8, 1.05);
+          this.emitParticles(hoodX, hoodY, hoodZ, 2, 0xd4dae2, 3.2, 1.25);
         }
-        if (Math.random() < 0.6) {
-          this.emitParticles(hoodX, hoodY + 0.1, hoodZ, 2, 0xffb020, 4.8, 0.42);
+        if (Math.random() < 0.45) {
+          this.emitParticles(hoodX, hoodY + 0.08, hoodZ, 1, 0x9ba6b5, 2.8, 1.15);
         }
       }
     } else if (isDrag) {
@@ -4880,35 +4885,35 @@ export class MostWantedEngine {
       }
     }
 
-    // Act 1 Prologue Razor oil-line sabotage trigger halfway through the final stretch!
+    // Act 1 Prologue Razor oil-line sabotage trigger near the final stretch!
     if (ev.isPrologueRazor && !this.sabotageTriggered && this.raceWpIdx >= Math.max(2, Math.floor(wps.length * 0.58))) {
       this.sabotageTriggered = true;
       this.sabotageStage = 1;
       this.sabotageTimer = 0;
       this.sabotageStalledSec = 0;
-      this.sabotageWarning = 'OIL PRESSURE CRITICAL — SABOTAGE DETECTED';
-      this.sound.playImpact(0.85);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
-      this.showBanner('OIL PRESSURE CRITICAL — ENGINE SABOTAGED!', 'red', 3.4);
+      this.sabotageWarning = 'LOW OIL PRESSURE — CHECK GAUGES';
+      this.sound.playImpact(0.42);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.12);
+      this.showBanner('MIA: "SOMETHING\'S WRONG WITH YOUR RIDE — YOU LEFT A HUGE OIL SLICK AT THE START LINE!"', 'red', 4.2);
     }
 
-    // Guarantee scripted stall right before the finish line if player coasts near the final waypoint
+    // Guarantee clean coast-to-stop stall right before the finish line
     if (ev.isPrologueRazor && this.sabotageTriggered && this.raceWpIdx >= wps.length - 1) {
       const finWp = wps[wps.length - 1];
       const distToFinish = Math.hypot(this.px - finWp.x, this.pz - finWp.z);
       if (distToFinish < 95 && this.sabotageStage < 3) {
-        this.sabotageTimer = 4.6;
+        this.sabotageTimer = 4.9;
         this.sabotageStage = 3;
-        this.sabotageWarning = 'ENGINE SEIZED — STALLED BEFORE FINISH';
-        this.sound.playImpact(1.0);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.45);
-        this.showBanner('ENGINE SEIZED RIGHT BEFORE THE FINISH LINE!', 'red', 3.2);
+        this.sabotageWarning = 'ENGINE SEIZED — COASTING TO A STOP';
+        this.sound.playImpact(0.6);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.2);
+        this.showBanner('ENGINE SEIZED — COASTING TO A STOP SHORT OF THE FINISH', 'red', 3.4);
       }
     }
 
-    // Auto-complete scripted loss cleanly once player has been stalled ~2.8s watching Razor speed off
-    if (ev.isPrologueRazor && this.sabotageTriggered && this.sabotageStalledSec >= 2.8) {
-      this.finishRace(false, 'Sabotaged oil line seized your BMW M3 GTR right before the finish line. Razor claims the pink slip.');
+    // Auto-complete scripted loss cleanly once the M3 rolls to a stop
+    if (ev.isPrologueRazor && this.sabotageTriggered && this.sabotageStalledSec >= 2.6) {
+      this.finishRace(false, 'Sabotaged oil line starved your BMW M3 GTR short of the finish line. By street rule, Razor claims the pink slip.');
       return;
     }
 
@@ -6682,19 +6687,19 @@ export class MostWantedEngine {
         },
       );
       this.cutsceneCamFov = res.fov;
-      this.updateAirflowStreaks(rawDt, this.director.act2Stage === 'ally_escape');
+      this.updateAirflowStreaks(rawDt, false);
       this.sound.updateContinuous({
         active: res.engineActive || res.sirensOn,
         rpm: res.rpm,
-        gear: this.director.act2Stage === 'ally_escape' ? 4 : 2,
-        airflow: this.director.act2Stage === 'ally_escape' ? 0.72 : 0,
+        gear: 2,
+        airflow: 0,
         shifting: false,
         inTunnel: false,
         throttle: res.throttle,
         nitrous: res.nitrous,
         drifting: res.drifting,
         sirenActive: res.sirensOn,
-        isGtr: this.director.act2Stage === 'rival_steals_m3',
+        isGtr: this.director.act2Stage === 'pink_slip_handover',
         speedbreaker: false,
         dt: rawDt,
       });

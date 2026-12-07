@@ -11,12 +11,10 @@ import { CAR_SPECS, getCarSpec } from './data';
 import { getRockportGroundHeight } from './world';
 
 export type Act2CutsceneStage =
-  | 'exit_and_slam'
-  | 'rival_steals_m3'
-  | 'police_ambush'
-  | 'ally_rescue'
-  | 'ally_escape'
-  | 'safehouse_arrival';
+  | 'pink_slip_handover'
+  | 'police_bust'
+  | 'precinct_pickup'
+  | 'safehouse_drive_in';
 
 // Reusable scratch vectors (zero per-frame GC allocations)
 const _vA = new THREE.Vector3();
@@ -78,8 +76,8 @@ export class CutsceneDirector {
   private act1DoorCloseFired = false;
   private act1RevFired = false;
 
-  // --- Act 2 Full Character-Driven Cutscene ---
-  public act2Stage: Act2CutsceneStage = 'exit_and_slam';
+  // --- Act 2 Realistic Grounded Aftermath Cutscene ---
+  public act2Stage: Act2CutsceneStage = 'pink_slip_handover';
   public act2Clock = 0;
   private act2AnchorX = 0;
   private act2AnchorY = 0;
@@ -96,6 +94,9 @@ export class CutsceneDirector {
   private act2MiaChar: CharacterRig | null = null;
   private act2CopChars: CharacterRig[] = [];
   private act2StrobeLight: THREE.PointLight | null = null;
+  private act2PrecinctGroup: THREE.Group | null = null;
+  private act2PrecinctLeftDoor: THREE.Group | null = null;
+  private act2PrecinctRightDoor: THREE.Group | null = null;
   private act2Flags = {
     a: false,
     b: false,
@@ -398,8 +399,108 @@ export class CutsceneDirector {
   }
 
   // =========================================================================
-  // ACT 2 — CHARACTER EXIT, HOOD SLAM, RAZOR STEALS M3, POLICE ARREST, MIA RESCUE
+  // ACT 2 — REALISTIC AFTERMATH: PINK-SLIP HANDOVER, POLICE BUST, PRECINCT PICKUP, SAFEHOUSE
   // =========================================================================
+  private buildPrecinctFacade(anchorX: number, anchorY: number, anchorZ: number, heading: number): THREE.Group {
+    const group = new THREE.Group();
+    const fwdX = Math.sin(heading);
+    const fwdZ = Math.cos(heading);
+    const leftX = Math.cos(heading);
+    const leftZ = -Math.sin(heading);
+
+    // Position the precinct entrance cleanly facing the curb (offset to driver-left +X side of the road)
+    const bx = anchorX + leftX * 7.8 + fwdX * 1.5;
+    const bz = anchorZ + leftZ * 7.8 + fwdZ * 1.5;
+    const by = getRockportGroundHeight(bx, bz);
+    group.position.set(bx, by, bz);
+    // Rotate so facade local +Z faces toward the street curb (-leftX, -leftZ)
+    group.rotation.y = Math.atan2(-leftX, -leftZ);
+
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.82, metalness: 0.08 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x3b4454, roughness: 0.68, metalness: 0.16 });
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x313640, roughness: 0.9, metalness: 0.04 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x162436,
+      roughness: 0.18,
+      metalness: 0.72,
+      emissive: 0x1d3557,
+      emissiveIntensity: 0.35,
+    });
+    const headerSignMat = new THREE.MeshStandardMaterial({
+      color: 0x111c2d,
+      emissive: 0x2563eb,
+      emissiveIntensity: 0.55,
+      roughness: 0.35,
+    });
+    const warmLobbyMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+
+    // Main civic masonry precinct wall
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(15.5, 7.2, 3.4), stoneMat);
+    wall.position.set(0, 3.6, -1.9);
+    group.add(wall);
+
+    // Concrete sidewalk & 3 wide civic steps leading down to the curb
+    const sidewalk = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.16, 4.6), concreteMat);
+    sidewalk.position.set(0, 0.08, 2.5);
+    group.add(sidewalk);
+
+    for (let i = 0; i < 3; i++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.14, 1.35 - i * 0.34), trimMat);
+      step.position.set(0, 0.18 + i * 0.14, 1.05 - i * 0.25);
+      group.add(step);
+    }
+
+    // Civic entrance pillars & canopy cornice
+    for (const sx of [-2.4, 2.4]) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.68, 4.3, 0.72), trimMat);
+      pillar.position.set(sx, 2.5, 0.45);
+      group.add(pillar);
+    }
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.72, 1.8), trimMat);
+    canopy.position.set(0, 4.65, 0.4);
+    group.add(canopy);
+
+    // Illuminated Rockport Police Precinct 04 fascia strip + warm lobby glow behind doors
+    const signBar = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.44, 0.12), headerSignMat);
+    signBar.position.set(0, 4.65, 1.32);
+    group.add(signBar);
+
+    const lobbyBack = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 2.55), warmLobbyMat);
+    lobbyBack.position.set(0, 1.82, -0.18);
+    group.add(lobbyBack);
+
+    // Hinged steel-and-glass double entrance doors (swing outward toward sidewalk +Z!)
+    const buildLeaf = (side: -1 | 1) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * 1.12, 0.56, 0.05);
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.08, 2.45, 0.09), trimMat);
+      frame.position.set(-side * 0.54, 1.225, 0);
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.92, 0.11), glassMat);
+      pane.position.set(-side * 0.54, 1.32, 0);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.07, 0.15), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.2 }));
+      bar.position.set(-side * 0.54, 1.05, 0.04);
+      pivot.add(frame, pane, bar);
+      group.add(pivot);
+      return pivot;
+    };
+
+    this.act2PrecinctLeftDoor = buildLeaf(-1);
+    this.act2PrecinctRightDoor = buildLeaf(1);
+
+    // Warm sodium entrance light spilling onto the steps & curb
+    const entryLight = new THREE.PointLight(0xffd29d, 26, 18, 1.5);
+    entryLight.position.set(0, 4.0, 1.8);
+    group.add(entryLight);
+
+    // Subtle police blue exterior accent sconces
+    const blueLamp = new THREE.PointLight(0x3b82f6, 12, 12, 1.7);
+    blueLamp.position.set(-2.4, 3.2, 1.1);
+    group.add(blueLamp);
+
+    void anchorY;
+    return group;
+  }
+
   public startAct2Cutscene(anchorX: number, anchorZ: number, heading: number) {
     this.endAct2Cutscene();
     this.act2AnchorX = anchorX;
@@ -422,30 +523,30 @@ export class CutsceneDirector {
     group.add(m3Rig.group);
     this.act2M3Rig = m3Rig;
 
-    // 2. Razor's Mustang GT stopped just ahead
+    // 2. Razor's Mustang GT pulled up ahead
     const mustangSpec = getCarSpec('mustang_gt');
     const razorRig = buildVehicleMesh(
       mustangSpec,
       { ...mustangSpec.defaultVisuals, paintColor: '#191b1f', secondaryColor: '#b8252a', vinyl: 'flames' },
       { maxAniso: this.hooks.maxAniso },
     );
-    const rx = anchorX + fwdX * 7.8 - leftX * 2.4;
-    const rz = anchorZ + fwdZ * 7.8 - leftZ * 2.4;
+    const rx = anchorX + fwdX * 7.6 - leftX * 2.2;
+    const rz = anchorZ + fwdZ * 7.6 - leftZ * 2.2;
     razorRig.group.position.set(rx, getRockportGroundHeight(rx, rz), rz);
-    razorRig.group.rotation.y = heading + 0.16;
+    razorRig.group.rotation.y = heading + 0.14;
     group.add(razorRig.group);
     this.act2RazorRig = razorRig;
 
-    // 3. Mia Townsend's tuned Mazda RX-8 rescue coupe
+    // 3. Mia Townsend's tuned red/dark Mazda RX-8
     const rx8Spec = getCarSpec('mazda_rx8');
     const allyRig = buildVehicleMesh(
       rx8Spec,
       {
         ...rx8Spec.defaultVisuals,
-        paintColor: '#d2372a',
-        secondaryColor: '#111827',
+        paintColor: '#b8252a',
+        secondaryColor: '#141820',
         vinyl: 'stripes',
-        underglowColor: '#38bdf8',
+        underglowColor: '#000000',
       },
       { maxAniso: this.hooks.maxAniso },
     );
@@ -453,9 +554,9 @@ export class CutsceneDirector {
     group.add(allyRig.group);
     this.act2AllyRig = allyRig;
 
-    // 4. Three Rockport PD Patrol Cruisers
+    // 4. Sergeant Cross's unmarked black-and-white interceptor + 2 Rockport PD patrol cruisers
     const copSpec = getCarSpec('lexus_is300');
-    const variants: Array<'civic' | 'state' | 'cross'> = ['civic', 'state', 'cross'];
+    const variants: Array<'cross' | 'civic' | 'state'> = ['cross', 'civic', 'state'];
     this.act2Cops = variants.map((variant) => {
       const rig = buildVehicleMesh(copSpec, copSpec.defaultVisuals, {
         policeVariant: variant,
@@ -471,7 +572,7 @@ export class CutsceneDirector {
     group.add(playerChar.root);
     this.act2PlayerChar = playerChar;
 
-    const razorChar = buildCharacterRig('razor', { hasKeys: true });
+    const razorChar = buildCharacterRig('razor', { hasKeys: true, hasPhone: true });
     razorChar.root.visible = false;
     group.add(razorChar.root);
     this.act2RazorChar = razorChar;
@@ -481,7 +582,7 @@ export class CutsceneDirector {
     group.add(crewChar.root);
     this.act2CrewChar = crewChar;
 
-    const miaChar = buildCharacterRig('mia', { hasTablet: false });
+    const miaChar = buildCharacterRig('mia', { hasTablet: false, hasPhone: true });
     miaChar.root.visible = false;
     group.add(miaChar.root);
     this.act2MiaChar = miaChar;
@@ -493,7 +594,13 @@ export class CutsceneDirector {
       return cop;
     });
 
-    // 6. Red/Blue Police Strobe Light
+    // 6. Rockport Police Precinct 04 3D Facade (visible during precinct_pickup)
+    const precinctGroup = this.buildPrecinctFacade(anchorX, this.act2AnchorY, anchorZ, heading);
+    precinctGroup.visible = false;
+    group.add(precinctGroup);
+    this.act2PrecinctGroup = precinctGroup;
+
+    // 7. Police Strobe Light
     const strobe = new THREE.PointLight(0xff1e38, 0, 52, 1.4);
     strobe.position.set(anchorX, this.act2AnchorY + 3.4, anchorZ);
     group.add(strobe);
@@ -501,7 +608,7 @@ export class CutsceneDirector {
 
     this.scene.add(group);
     this.act2Group = group;
-    this.setAct2Stage('exit_and_slam');
+    this.setAct2Stage('pink_slip_handover');
   }
 
   public setAct2Stage(stage: Act2CutsceneStage, safehousePos?: { x: number; z: number; heading: number }) {
@@ -509,24 +616,15 @@ export class CutsceneDirector {
     this.act2Clock = 0;
     this.act2Flags = { a: false, b: false, c: false, d: false };
 
-    if (stage === 'exit_and_slam') {
-      this.hooks.sound.playBassImpact(0.95);
-      if (this.act2M3Rig) {
-        this.act2M3Rig.group.visible = true;
-        this.act2M3Rig.group.position.set(this.act2AnchorX, this.act2AnchorY, this.act2AnchorZ);
-        this.act2M3Rig.group.rotation.y = this.act2Heading;
-        this.act2M3Rig.setDoorOpen('driver', 0);
-      }
-      if (this.act2RazorRig) this.act2RazorRig.group.visible = true;
-      if (this.act2AllyRig) this.act2AllyRig.group.visible = false;
-      for (const c of this.act2Cops) c.group.visible = false;
-      for (const cc of this.act2CopChars) cc.root.visible = false;
-      if (this.act2RazorChar) this.act2RazorChar.root.visible = false;
-      if (this.act2CrewChar) this.act2CrewChar.root.visible = false;
-      if (this.act2MiaChar) this.act2MiaChar.root.visible = false;
-      if (this.act2PlayerChar) this.act2PlayerChar.root.visible = true;
-    } else if (stage === 'rival_steals_m3') {
-      this.hooks.sound.playBassImpact(1.0);
+    if (this.act2PrecinctGroup) this.act2PrecinctGroup.visible = false;
+    if (this.act2PrecinctLeftDoor) this.act2PrecinctLeftDoor.rotation.y = 0;
+    if (this.act2PrecinctRightDoor) this.act2PrecinctRightDoor.rotation.y = 0;
+    if (this.act2RazorChar?.phoneGroup) this.act2RazorChar.phoneGroup.visible = false;
+    if (this.act2RazorChar?.keysGroup) this.act2RazorChar.keysGroup.visible = false;
+    if (this.act2MiaChar?.phoneGroup) this.act2MiaChar.phoneGroup.visible = false;
+
+    if (stage === 'pink_slip_handover') {
+      this.hooks.sound.playBassImpact(0.85);
       if (this.act2M3Rig) {
         this.act2M3Rig.group.visible = true;
         this.act2M3Rig.group.position.set(this.act2AnchorX, this.act2AnchorY, this.act2AnchorZ);
@@ -534,19 +632,28 @@ export class CutsceneDirector {
         this.act2M3Rig.setDoorOpen('driver', 0);
       }
       if (this.act2RazorRig) {
+        const fwdX = Math.sin(this.act2Heading);
+        const fwdZ = Math.cos(this.act2Heading);
+        const leftX = Math.cos(this.act2Heading);
+        const leftZ = -Math.sin(this.act2Heading);
+        const rx = this.act2AnchorX + fwdX * 7.6 - leftX * 2.2;
+        const rz = this.act2AnchorZ + fwdZ * 7.6 - leftZ * 2.2;
         this.act2RazorRig.group.visible = true;
+        this.act2RazorRig.group.position.set(rx, getRockportGroundHeight(rx, rz), rz);
+        this.act2RazorRig.group.rotation.y = this.act2Heading + 0.14;
         this.act2RazorRig.setDoorOpen('driver', 0);
       }
-      if (this.act2RazorChar) {
-        this.act2RazorChar.root.visible = true;
-        if (this.act2RazorChar.keysGroup) this.act2RazorChar.keysGroup.visible = false;
-      }
-      if (this.act2CrewChar) this.act2CrewChar.root.visible = true;
+      if (this.act2AllyRig) this.act2AllyRig.group.visible = false;
+      for (const c of this.act2Cops) c.group.visible = false;
+      for (const cc of this.act2CopChars) cc.root.visible = false;
+      if (this.act2MiaChar) this.act2MiaChar.root.visible = false;
       if (this.act2PlayerChar) this.act2PlayerChar.root.visible = true;
-    } else if (stage === 'police_ambush') {
-      this.hooks.sound.playBassImpact(1.15);
+      if (this.act2RazorChar) this.act2RazorChar.root.visible = true;
+      if (this.act2CrewChar) this.act2CrewChar.root.visible = true;
+    } else if (stage === 'police_bust') {
+      this.hooks.sound.playBassImpact(1.0);
       this.hooks.sound.playChime('radio');
-      if (this.act2M3Rig) this.act2M3Rig.group.visible = false; // Razor already drove off with your M3!
+      if (this.act2M3Rig) this.act2M3Rig.group.visible = false; // Razor drove off with your BMW M3
       if (this.act2RazorRig) this.act2RazorRig.group.visible = false;
       if (this.act2RazorChar) this.act2RazorChar.root.visible = false;
       if (this.act2CrewChar) this.act2CrewChar.root.visible = false;
@@ -559,29 +666,30 @@ export class CutsceneDirector {
       }
       for (const cc of this.act2CopChars) cc.root.visible = true;
       if (this.act2PlayerChar) this.act2PlayerChar.root.visible = true;
-    } else if (stage === 'ally_rescue') {
-      this.hooks.sound.playGearShift(true, true);
+    } else if (stage === 'precinct_pickup') {
+      this.hooks.sound.playBassImpact(0.75);
+      if (this.act2StrobeLight) this.act2StrobeLight.intensity = 0;
+      if (this.act2M3Rig) this.act2M3Rig.group.visible = false;
+      if (this.act2RazorRig) this.act2RazorRig.group.visible = false;
+      if (this.act2RazorChar) this.act2RazorChar.root.visible = false;
+      if (this.act2CrewChar) this.act2CrewChar.root.visible = false;
+      for (const cc of this.act2CopChars) cc.root.visible = false;
+
+      // Show Rockport PD Precinct facade + 1 parked cruiser near the edge of the precinct curb
+      if (this.act2PrecinctGroup) this.act2PrecinctGroup.visible = true;
+      this.act2Cops.forEach((c, idx) => {
+        c.group.visible = idx === 1;
+        c.setDoorOpen('driver', 0);
+      });
       if (this.act2AllyRig) {
         this.act2AllyRig.group.visible = true;
         this.act2AllyRig.setDoorOpen('driver', 0);
         this.act2AllyRig.setDoorOpen('passenger', 0);
       }
       if (this.act2MiaChar) this.act2MiaChar.root.visible = true;
-      for (const c of this.act2Cops) c.group.visible = true;
-      for (const cc of this.act2CopChars) cc.root.visible = true;
       if (this.act2PlayerChar) this.act2PlayerChar.root.visible = true;
-    } else if (stage === 'ally_escape') {
-      this.hooks.sound.playIgnitionRev();
-      if (this.act2AllyRig) {
-        this.act2AllyRig.group.visible = true;
-        this.act2AllyRig.setDoorOpen('passenger', 0);
-      }
-      if (this.act2MiaChar) this.act2MiaChar.root.visible = true;
-      if (this.act2PlayerChar) this.act2PlayerChar.root.visible = true;
-      for (const c of this.act2Cops) c.group.visible = true;
-      for (const cc of this.act2CopChars) cc.root.visible = false;
-    } else if (stage === 'safehouse_arrival' && safehousePos) {
-      this.hooks.sound.playBassImpact(0.9);
+    } else if (stage === 'safehouse_drive_in' && safehousePos) {
+      this.hooks.sound.playBassImpact(0.8);
       if (this.act2StrobeLight) this.act2StrobeLight.intensity = 0;
       if (this.act2M3Rig) this.act2M3Rig.group.visible = false;
       if (this.act2RazorRig) this.act2RazorRig.group.visible = false;
@@ -590,7 +698,7 @@ export class CutsceneDirector {
       for (const c of this.act2Cops) c.group.visible = false;
       for (const cc of this.act2CopChars) cc.root.visible = false;
 
-      // Spawn the 3 starter cars right inside the Safehouse bay so Mia & Player walk right over to them!
+      // Spawn the 3 realistic starter cars inside the Safehouse bays
       this.startAct3Showroom(safehousePos.x, safehousePos.z, safehousePos.heading, false);
       if (this.act3PlayerChar) this.act3PlayerChar.root.visible = false;
       if (this.act3MiaChar) this.act3MiaChar.root.visible = false;
@@ -629,138 +737,89 @@ export class CutsceneDirector {
 
     let sirensOn = false;
     let engineActive = false;
-    let rpm = 1100;
-    let drifting = false;
+    let rpm = 1050;
+    const drifting = false;
     let throttle = false;
-    let nitrous = false;
-    let fov = 47;
+    const nitrous = false;
+    let fov = 45;
 
-    // Smoke rising from stalled M3 GTR during scenes 1 & 2
-    if (
-      (this.act2Stage === 'exit_and_slam' || (this.act2Stage === 'rival_steals_m3' && t < 5.0)) &&
-      this.act2M3Rig &&
-      Math.random() < 0.45
-    ) {
+    // Realistic white-grey coolant/oil vapor venting from the stalled M3 during handover
+    if (this.act2Stage === 'pink_slip_handover' && t < 5.6 && this.act2M3Rig && Math.random() < 0.45) {
       const m3p = this.act2M3Rig.group.position;
-      this.hooks.emitParticles(m3p.x + fwdX * 1.75, m3p.y + 0.9, m3p.z + fwdZ * 1.75, 1, 0x262626, 2.7, 0.9);
+      this.hooks.emitParticles(m3p.x + fwdX * 1.72, m3p.y + 0.88, m3p.z + fwdZ * 1.72, 1, 0xd4dae2, 2.1, 1.15);
     }
 
     // -----------------------------------------------------------------------
-    // SCENE 1: EXIT STALLED M3 GTR & SLAM HAND ON SMOKING HOOD IN FRUSTRATION
+    // SCENE 1: PINK-SLIP HANDOVER & RAZOR'S SECRET POLICE DISPATCH TIP-OFF
     // -----------------------------------------------------------------------
-    if (this.act2Stage === 'exit_and_slam' && this.act2M3Rig && this.act2PlayerChar) {
-      const seatPos = carLocalToWorld(this.act2M3Rig, this.act2M3Rig.driverSeatLocal, _vA);
-      const standPos = carLocalToWorld(this.act2M3Rig, this.act2M3Rig.driverStandLocal, _vB);
-      const hoodPos = carLocalToWorld(this.act2M3Rig, this.act2M3Rig.hoodFrontLocal, _vC);
-      // Offset hood standing point slightly to front-left fender corner
-      const slamStandX = hoodPos.x + leftX * 0.48 - fwdX * 0.12;
-      const slamStandZ = hoodPos.z + leftZ * 0.48 - fwdZ * 0.12;
-
-      if (t < 0.85) {
-        // Swing driver door open from inside
-        const p = easeOutCubic(t / 0.85);
-        if (!this.act2Flags.a) {
-          this.act2Flags.a = true;
-          this.hooks.sound.playDoorLatch(false);
-        }
-        this.act2M3Rig.setDoorOpen('driver', p);
-        this.act2PlayerChar.root.position.copy(seatPos);
-        this.act2PlayerChar.root.rotation.y = h;
-        this.act2PlayerChar.root.scale.setScalar(0.85);
-        updateCharacterRig(this.act2PlayerChar, 'drive_steer', t, dt);
-      } else if (t < 2.1) {
-        // Physically step out of the dead M3 onto the asphalt
-        const p = easeInOut((t - 0.85) / 1.25);
-        this.act2M3Rig.setDoorOpen('driver', 1.0);
-        this.act2PlayerChar.root.position.lerpVectors(seatPos, standPos, p);
-        this.act2PlayerChar.root.rotation.y = THREE.MathUtils.lerp(h, h + Math.PI * 0.42, p);
-        this.act2PlayerChar.root.scale.setScalar(THREE.MathUtils.lerp(0.85, 1.0, p));
-        updateCharacterRig(this.act2PlayerChar, 'exit_car', t, dt, { actionT: p });
-      } else if (t < 3.45) {
-        // Walk angrily forward to the smoking hood
-        const p = easeInOut((t - 2.1) / 1.35);
-        const cx = THREE.MathUtils.lerp(standPos.x, slamStandX, p);
-        const cz = THREE.MathUtils.lerp(standPos.z, slamStandZ, p);
-        this.act2PlayerChar.root.position.set(cx, getRockportGroundHeight(cx, cz), cz);
-        this.act2PlayerChar.root.rotation.y = THREE.MathUtils.lerp(h + 0.1, h + Math.PI * 0.88, p);
-        this.act2PlayerChar.root.scale.setScalar(1.0);
-        this.act2M3Rig.setDoorOpen('driver', Math.max(0.25, 1.0 - p * 0.75));
-        updateCharacterRig(this.act2PlayerChar, 'walk', t, dt);
-      } else {
-        // Slam both hands down onto the hot smoking hood in frustration!
-        const p = THREE.MathUtils.clamp((t - 3.45) / 1.9, 0, 1);
-        this.act2PlayerChar.root.position.set(slamStandX, getRockportGroundHeight(slamStandX, slamStandZ), slamStandZ);
-        this.act2PlayerChar.root.rotation.y = h + Math.PI * 0.88;
-        this.act2PlayerChar.root.scale.setScalar(1.0);
-        updateCharacterRig(this.act2PlayerChar, 'frustrated_slam_hood', t, dt, { actionT: p });
-        if (p > 0.42 && !this.act2Flags.b) {
-          this.act2Flags.b = true;
-          this.hooks.sound.playHoodSlam();
-          this.hooks.emitParticles(
-            this.act2AnchorX + fwdX * 1.85,
-            this.act2AnchorY + 0.92,
-            this.act2AnchorZ + fwdZ * 1.85,
-            10,
-            0xff9f38,
-            4.5,
-            0.55,
-          );
-        }
-      }
-
-      const sweep = easeInOut(t / 5.2);
-      camTargetOut.set(
-        this.act2AnchorX + leftX * (3.7 - sweep * 0.8) + fwdX * (1.2 + sweep * 3.4),
-        this.act2AnchorY + 1.48 - sweep * 0.16,
-        this.act2AnchorZ + leftZ * (3.7 - sweep * 0.8) + fwdZ * (1.2 + sweep * 3.4),
-      );
-      camLookOut.set(
-        this.act2PlayerChar.root.position.x,
-        this.act2AnchorY + 1.05,
-        this.act2PlayerChar.root.position.z,
-      );
-      fov = 45;
-    }
-
-    // -----------------------------------------------------------------------
-    // SCENE 2: RAZOR EXITS MUSTANG, SMIRKS, TAKES KEYS, GETS INTO YOUR M3 & DRIVES OFF!
-    // -----------------------------------------------------------------------
-    else if (
-      this.act2Stage === 'rival_steals_m3' &&
+    if (
+      this.act2Stage === 'pink_slip_handover' &&
       this.act2M3Rig &&
       this.act2RazorRig &&
       this.act2PlayerChar &&
       this.act2RazorChar &&
       this.act2CrewChar
     ) {
-      const m3Stand = carLocalToWorld(this.act2M3Rig, this.act2M3Rig.driverStandLocal, _vA).clone();
-      const m3Seat = carLocalToWorld(this.act2M3Rig, this.act2M3Rig.driverSeatLocal, _vB).clone();
+      const m3Seat = carLocalToWorld(this.act2M3Rig, this.act2M3Rig.driverSeatLocal, _vA).clone();
+      const m3Stand = carLocalToWorld(this.act2M3Rig, this.act2M3Rig.driverStandLocal, _vB).clone();
       const razSeat = carLocalToWorld(this.act2RazorRig, this.act2RazorRig.driverSeatLocal, _vC).clone();
       const razStand = carLocalToWorld(this.act2RazorRig, this.act2RazorRig.driverStandLocal, new THREE.Vector3());
 
-      // Player stands tense near front-left of M3 watching helplessly
-      const pStandX = this.act2AnchorX + leftX * 2.15 + fwdX * 2.1;
-      const pStandZ = this.act2AnchorZ + leftZ * 2.15 + fwdZ * 2.1;
-      this.act2PlayerChar.root.position.set(pStandX, getRockportGroundHeight(pStandX, pStandZ), pStandZ);
-      this.act2PlayerChar.root.rotation.y = Math.atan2(
-        this.act2RazorChar.root.position.x - pStandX,
-        this.act2RazorChar.root.position.z - pStandZ,
-      );
-      this.act2PlayerChar.root.scale.setScalar(1.0);
-      updateCharacterRig(this.act2PlayerChar, 'idle', t, dt);
+      const pStepBackX = this.act2AnchorX + leftX * 2.3 + fwdX * 1.6;
+      const pStepBackZ = this.act2AnchorZ + leftZ * 2.3 + fwdZ * 1.6;
+      const meetX = pStepBackX - leftX * 1.1 + fwdX * 0.65;
+      const meetZ = pStepBackZ - leftZ * 1.1 + fwdZ * 0.65;
 
-      // Crew member walks to Razor's Mustang driver door, gets in, and follows Razor!
-      const crewStartX = razStand.x + leftX * 2.8 + fwdX * 1.4;
-      const crewStartZ = razStand.z + leftZ * 2.8 + fwdZ * 1.4;
-      if (t < 3.6) {
-        const cp = easeInOut(t / 3.6);
+      // Player exits dead M3 calmly and steps beside front fender
+      if (t < 0.7) {
+        const p = easeOutCubic(t / 0.7);
+        if (!this.act2Flags.a) {
+          this.act2Flags.a = true;
+          this.hooks.sound.playDoorLatch(false);
+        }
+        this.act2M3Rig.setDoorOpen('driver', p);
+        this.act2PlayerChar.root.position.copy(m3Seat);
+        this.act2PlayerChar.root.rotation.y = h;
+        this.act2PlayerChar.root.scale.setScalar(0.85);
+        updateCharacterRig(this.act2PlayerChar, 'drive_steer', t, dt);
+      } else if (t < 1.65) {
+        const p = easeInOut((t - 0.7) / 0.95);
+        this.act2M3Rig.setDoorOpen('driver', 1.0);
+        this.act2PlayerChar.root.position.lerpVectors(m3Seat, m3Stand, p);
+        this.act2PlayerChar.root.rotation.y = THREE.MathUtils.lerp(h, h + Math.PI * 0.36, p);
+        this.act2PlayerChar.root.scale.setScalar(THREE.MathUtils.lerp(0.85, 1.0, p));
+        updateCharacterRig(this.act2PlayerChar, 'exit_car', t, dt, { actionT: p });
+      } else if (t < 2.65) {
+        const p = easeInOut((t - 1.65) / 1.0);
+        const cx = THREE.MathUtils.lerp(m3Stand.x, pStepBackX, p);
+        const cz = THREE.MathUtils.lerp(m3Stand.z, pStepBackZ, p);
+        this.act2PlayerChar.root.position.set(cx, getRockportGroundHeight(cx, cz), cz);
+        this.act2PlayerChar.root.rotation.y = Math.atan2(meetX - cx, meetZ - cz);
+        this.act2PlayerChar.root.scale.setScalar(1.0);
+        this.act2M3Rig.setDoorOpen('driver', Math.max(0.18, 1.0 - p * 0.82));
+        updateCharacterRig(this.act2PlayerChar, 'walk', t, dt);
+      } else {
+        this.act2PlayerChar.root.position.set(pStepBackX, getRockportGroundHeight(pStepBackX, pStepBackZ), pStepBackZ);
+        this.act2PlayerChar.root.rotation.y = Math.atan2(
+          this.act2RazorChar.root.position.x - pStepBackX,
+          this.act2RazorChar.root.position.z - pStepBackZ,
+        );
+        this.act2PlayerChar.root.scale.setScalar(1.0);
+        updateCharacterRig(this.act2PlayerChar, 'idle', t, dt);
+      }
+
+      // Crew member quietly takes over Razor's Mustang GT
+      const crewStartX = razStand.x + leftX * 2.5 + fwdX * 1.2;
+      const crewStartZ = razStand.z + leftZ * 2.5 + fwdZ * 1.2;
+      if (t < 4.0) {
+        const cp = easeInOut(Math.max(0, (t - 1.2) / 2.8));
         const cx = THREE.MathUtils.lerp(crewStartX, razStand.x, cp);
         const cz = THREE.MathUtils.lerp(crewStartZ, razStand.z, cp);
         this.act2CrewChar.root.position.set(cx, getRockportGroundHeight(cx, cz), cz);
         this.act2CrewChar.root.rotation.y = Math.atan2(razStand.x - crewStartX, razStand.z - crewStartZ);
-        updateCharacterRig(this.act2CrewChar, 'walk', t, dt);
-      } else if (t < 4.9) {
-        const cp = easeInOut((t - 3.6) / 1.3);
+        updateCharacterRig(this.act2CrewChar, cp > 0.02 && cp < 0.98 ? 'walk' : 'idle', t, dt);
+      } else if (t < 5.2) {
+        const cp = easeInOut((t - 4.0) / 1.2);
         this.act2CrewChar.root.position.lerpVectors(razStand, razSeat, cp);
         this.act2CrewChar.root.rotation.y = this.act2RazorRig.group.rotation.y;
         this.act2CrewChar.root.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.85, cp));
@@ -768,13 +827,13 @@ export class CutsceneDirector {
         updateCharacterRig(this.act2CrewChar, 'enter_car', t, dt, { actionT: cp });
       } else {
         this.act2RazorRig.setDoorOpen('driver', 0);
-        const driveT = Math.max(0, t - 5.4);
-        const moveDist = driveT * driveT * 10.5;
-        const nx = this.act2AnchorX + fwdX * (7.8 + moveDist) - leftX * 2.4;
-        const nz = this.act2AnchorZ + fwdZ * (7.8 + moveDist) - leftZ * 2.4;
+        const driveT = Math.max(0, t - 5.9);
+        const moveDist = driveT * driveT * 7.8;
+        const nx = this.act2AnchorX + fwdX * (7.6 + moveDist) - leftX * 2.2;
+        const nz = this.act2AnchorZ + fwdZ * (7.6 + moveDist) - leftZ * 2.2;
         this.act2RazorRig.group.position.set(nx, getRockportGroundHeight(nx, nz), nz);
         this.act2RazorRig.group.rotation.y = h;
-        for (const w of this.act2RazorRig.wheels) w.rotation.x += dt * driveT * 24;
+        for (const w of this.act2RazorRig.wheels) w.rotation.x += dt * driveT * 18;
         carLocalToWorld(this.act2RazorRig, this.act2RazorRig.driverSeatLocal, _vC);
         this.act2CrewChar.root.position.copy(_vC);
         this.act2CrewChar.root.rotation.y = h;
@@ -782,57 +841,57 @@ export class CutsceneDirector {
         updateCharacterRig(this.act2CrewChar, 'drive_steer', t, dt);
       }
 
-      // Razor timeline:
-      // 0..1.2s exit Mustang -> 1.2..2.5s walk over to Player -> 2.5..3.5s smirk & snatch keys ->
-      // 3.5..4.4s walk to M3 door & open it -> 4.4..5.4s enter M3 & close door -> 5.4..7.2s fire up & steal M3!
-      const tauntX = pStandX - leftX * 1.15 + fwdX * 0.75;
-      const tauntZ = pStandZ - leftZ * 1.15 + fwdZ * 0.75;
-
-      if (t < 1.2) {
-        const p = easeInOut(t / 1.2);
+      // Razor timeline: exit Mustang -> take pink slip/keys -> secret phone tip-off to police -> drive off in your M3!
+      if (t < 1.3) {
+        const p = easeInOut(t / 1.3);
         this.act2RazorRig.setDoorOpen('driver', Math.min(1, p * 1.4));
         this.act2RazorChar.root.position.lerpVectors(razSeat, razStand, p);
         this.act2RazorChar.root.rotation.y = h + Math.PI;
-        this.act2RazorChar.root.scale.setScalar(THREE.MathUtils.lerp(0.86, 1.0, p));
+        this.act2RazorChar.root.scale.setScalar(THREE.MathUtils.lerp(0.85, 1.0, p));
         updateCharacterRig(this.act2RazorChar, 'exit_car', t, dt, { actionT: p });
-      } else if (t < 2.5) {
-        const p = easeInOut((t - 1.2) / 1.3);
-        const cx = THREE.MathUtils.lerp(razStand.x, tauntX, p);
-        const cz = THREE.MathUtils.lerp(razStand.z, tauntZ, p);
+      } else if (t < 2.65) {
+        const p = easeInOut((t - 1.3) / 1.35);
+        const cx = THREE.MathUtils.lerp(razStand.x, meetX, p);
+        const cz = THREE.MathUtils.lerp(razStand.z, meetZ, p);
         this.act2RazorChar.root.position.set(cx, getRockportGroundHeight(cx, cz), cz);
-        this.act2RazorChar.root.rotation.y = Math.atan2(tauntX - razStand.x, tauntZ - razStand.z);
+        this.act2RazorChar.root.rotation.y = Math.atan2(meetX - razStand.x, meetZ - razStand.z);
         this.act2RazorChar.root.scale.setScalar(1.0);
         updateCharacterRig(this.act2RazorChar, 'walk', t, dt);
-      } else if (t < 3.6) {
-        this.act2RazorChar.root.position.set(tauntX, getRockportGroundHeight(tauntX, tauntZ), tauntZ);
-        this.act2RazorChar.root.rotation.y = Math.atan2(pStandX - tauntX, pStandZ - tauntZ);
+      } else if (t < 3.65) {
+        // Claims the BMW M3 keys by street rule
+        this.act2RazorChar.root.position.set(meetX, getRockportGroundHeight(meetX, meetZ), meetZ);
+        this.act2RazorChar.root.rotation.y = Math.atan2(pStepBackX - meetX, pStepBackZ - meetZ);
         if (this.act2RazorChar.keysGroup) this.act2RazorChar.keysGroup.visible = true;
+        if (this.act2RazorChar.phoneGroup) this.act2RazorChar.phoneGroup.visible = false;
         updateCharacterRig(this.act2RazorChar, 'taunt', t, dt);
-      } else if (t < 4.55) {
-        const p = easeInOut((t - 3.6) / 0.95);
-        const cx = THREE.MathUtils.lerp(tauntX, m3Stand.x, p);
-        const cz = THREE.MathUtils.lerp(tauntZ, m3Stand.z, p);
+      } else if (t < 4.95) {
+        // Turns away toward M3 and secretly calls police dispatch on his phone
+        const p = easeInOut((t - 3.65) / 1.3);
+        const cx = THREE.MathUtils.lerp(meetX, m3Stand.x, p);
+        const cz = THREE.MathUtils.lerp(meetZ, m3Stand.z, p);
         this.act2RazorChar.root.position.set(cx, getRockportGroundHeight(cx, cz), cz);
-        this.act2RazorChar.root.rotation.y = Math.atan2(m3Stand.x - tauntX, m3Stand.z - tauntZ);
-        if (p > 0.65) {
-          if (!this.act2Flags.a) {
-            this.act2Flags.a = true;
+        this.act2RazorChar.root.rotation.y = Math.atan2(m3Stand.x - meetX, m3Stand.z - meetZ);
+        if (this.act2RazorChar.keysGroup) this.act2RazorChar.keysGroup.visible = false;
+        if (this.act2RazorChar.phoneGroup) this.act2RazorChar.phoneGroup.visible = true;
+        if (p > 0.72) {
+          if (!this.act2Flags.b) {
+            this.act2Flags.b = true;
             this.hooks.sound.playDoorLatch(false);
           }
-          this.act2M3Rig.setDoorOpen('driver', easeOutCubic((p - 0.65) / 0.35));
-          updateCharacterRig(this.act2RazorChar, 'open_door', t, dt, { actionT: (p - 0.65) / 0.35, doorSide: 1 });
-        } else {
-          updateCharacterRig(this.act2RazorChar, 'walk', t, dt);
+          this.act2M3Rig.setDoorOpen('driver', easeOutCubic((p - 0.72) / 0.28));
         }
-      } else if (t < 5.55) {
-        const p = easeInOut((t - 4.55) / 1.0);
+        updateCharacterRig(this.act2RazorChar, 'phone_call', t, dt);
+      } else if (t < 5.95) {
+        // Razor enters your BMW M3 GTR & closes the door
+        const p = easeInOut((t - 4.95) / 1.0);
+        if (this.act2RazorChar.phoneGroup) this.act2RazorChar.phoneGroup.visible = false;
         this.act2RazorChar.root.position.lerpVectors(m3Stand, m3Seat, p);
         this.act2RazorChar.root.rotation.y = THREE.MathUtils.lerp(h - Math.PI * 0.45, h, p);
         this.act2RazorChar.root.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.85, p));
         if (p > 0.72) {
           this.act2M3Rig.setDoorOpen('driver', 1.0 - (p - 0.72) / 0.28);
-          if (p > 0.92 && !this.act2Flags.b) {
-            this.act2Flags.b = true;
+          if (p > 0.92 && !this.act2Flags.c) {
+            this.act2Flags.c = true;
             this.hooks.sound.playDoorLatch(true);
             this.hooks.sound.playIgnitionRev();
           }
@@ -841,20 +900,17 @@ export class CutsceneDirector {
         }
         updateCharacterRig(this.act2RazorChar, 'enter_car', t, dt, { actionT: p });
       } else {
-        // Razor speeds off in YOUR stolen BMW M3 GTR!
+        // Razor drives off cleanly in your BMW M3 GTR
         engineActive = true;
         throttle = true;
-        rpm = 6500;
-        const driveT = t - 5.55;
-        const dist = driveT * driveT * 14.5;
+        rpm = 5400;
+        const driveT = t - 5.95;
+        const dist = driveT * driveT * 10.5;
         const mx = this.act2AnchorX + fwdX * dist;
         const mz = this.act2AnchorZ + fwdZ * dist;
         this.act2M3Rig.group.position.set(mx, getRockportGroundHeight(mx, mz), mz);
         this.act2M3Rig.setDoorOpen('driver', 0);
-        for (const w of this.act2M3Rig.wheels) w.rotation.x += dt * driveT * 32;
-        if (Math.random() < 0.6) {
-          this.hooks.emitParticles(mx - fwdX * 2.1, this.act2AnchorY + 0.28, mz - fwdZ * 2.1, 2, 0xd1d5db, 3.4, 0.45);
-        }
+        for (const w of this.act2M3Rig.wheels) w.rotation.x += dt * driveT * 24;
         carLocalToWorld(this.act2M3Rig, this.act2M3Rig.driverSeatLocal, _vB);
         this.act2RazorChar.root.position.copy(_vB);
         this.act2RazorChar.root.rotation.y = h;
@@ -862,281 +918,254 @@ export class CutsceneDirector {
         updateCharacterRig(this.act2RazorChar, 'drive_steer', t, dt);
       }
 
+      const pan = easeInOut(t / 7.8);
       camTargetOut.set(
-        this.act2AnchorX + leftX * 5.2 + fwdX * 3.8,
-        this.act2AnchorY + 1.75,
-        this.act2AnchorZ + leftZ * 5.2 + fwdZ * 3.8,
+        this.act2AnchorX + leftX * (5.2 - pan * 0.6) + fwdX * (2.6 + pan * 2.2),
+        this.act2AnchorY + 1.58,
+        this.act2AnchorZ + leftZ * (5.2 - pan * 0.6) + fwdZ * (2.6 + pan * 2.2),
       );
       camLookOut.set(
-        this.act2RazorChar.root.position.x,
-        this.act2AnchorY + 1.08,
-        this.act2RazorChar.root.position.z,
+        THREE.MathUtils.lerp(this.act2PlayerChar.root.position.x, this.act2RazorChar.root.position.x, 0.55),
+        this.act2AnchorY + 1.05,
+        THREE.MathUtils.lerp(this.act2PlayerChar.root.position.z, this.act2RazorChar.root.position.z, 0.55),
       );
-      fov = 46;
+      fov = 44;
     }
 
     // -----------------------------------------------------------------------
-    // SCENE 3: POLICE AMBUSH — CRUISERS BOX IN & 2 OFFICERS EXIT WITH FLASHLIGHTS & HANDCUFFS
+    // SCENE 2: POLICE BUST — SERGEANT CROSS INTERCEPTOR & REALISTIC ARREST
     // -----------------------------------------------------------------------
-    else if (this.act2Stage === 'police_ambush' && this.act2PlayerChar) {
+    else if (this.act2Stage === 'police_bust' && this.act2PlayerChar) {
       sirensOn = true;
-      engineActive = true;
-      rpm = 2200;
+      engineActive = t < 2.2;
+      rpm = 1800;
 
-      // Player stands stranded on the street raising hands slightly / looking around at sirens
-      const pX = this.act2AnchorX + leftX * 1.1;
-      const pZ = this.act2AnchorZ + leftZ * 1.1;
+      const pX = this.act2AnchorX + leftX * 1.05;
+      const pZ = this.act2AnchorZ + leftZ * 1.05;
       this.act2PlayerChar.root.position.set(pX, getRockportGroundHeight(pX, pZ), pZ);
-      this.act2PlayerChar.root.rotation.y = h + Math.sin(t * 1.6) * 0.55;
       this.act2PlayerChar.root.scale.setScalar(1.0);
-      updateCharacterRig(this.act2PlayerChar, 'idle', t, dt);
 
-      const brakeT = easeOutCubic(t / 1.7);
+      // Unmarked black-and-white Cross interceptor leads two patrol cruisers pulling up cleanly
+      const brakeT = easeOutCubic(t / 1.85);
       this.act2Cops.forEach((cop, idx) => {
-        const startFwd = idx === 0 ? 28 : idx === 1 ? -26 : 22;
-        const endFwd = idx === 0 ? 7.8 : idx === 1 ? -8.5 : 5.4;
-        const lat = idx === 0 ? 2.4 : idx === 1 ? -2.2 : -3.8;
+        const startFwd = idx === 0 ? 24 : idx === 1 ? -24 : 28;
+        const endFwd = idx === 0 ? 6.2 : idx === 1 ? -7.8 : 9.4;
+        const lat = idx === 0 ? 1.8 : idx === 1 ? -2.4 : -3.4;
         const curFwd = THREE.MathUtils.lerp(startFwd, endFwd, brakeT);
         const cx = this.act2AnchorX + fwdX * curFwd + leftX * lat;
         const cz = this.act2AnchorZ + fwdZ * curFwd + leftZ * lat;
         cop.group.position.set(cx, getRockportGroundHeight(cx, cz), cz);
-        cop.group.rotation.y = h + (idx === 1 ? 0.14 : Math.PI - 0.18);
+        cop.group.rotation.y = h + (idx === 1 ? 0.12 : Math.PI - 0.14);
         if (brakeT < 0.96) {
-          for (const w of cop.wheels) w.rotation.x += dt * (1 - brakeT) * 28;
+          for (const w of cop.wheels) w.rotation.x += dt * (1 - brakeT) * 24;
         }
         if (cop.lightBarRed && cop.lightBarBlue) {
-          const flash = Math.floor((t + idx * 0.16) * 9) % 2 === 0;
-          cop.lightBarRed.emissiveIntensity = flash ? 5.8 : 0.35;
-          cop.lightBarBlue.emissiveIntensity = flash ? 0.35 : 5.8;
+          const flash = Math.floor((t + idx * 0.16) * 8) % 2 === 0;
+          cop.lightBarRed.emissiveIntensity = flash ? 5.2 : 0.35;
+          cop.lightBarBlue.emissiveIntensity = flash ? 0.35 : 5.2;
         }
       });
 
-      // Two uniformed Highway Patrol Officers exit Cruiser 0 and Cruiser 2 & advance with flashlights & handcuffs!
+      // Sergeant Cross (cruiser 0) & patrol officer (cruiser 2) exit and handcuff the stranded player
       const officerCruisers = [this.act2Cops[0], this.act2Cops[2]];
       this.act2CopChars.forEach((officer, idx) => {
         const cruiser = officerCruisers[idx];
         if (!cruiser) return;
         const cSeat = carLocalToWorld(cruiser, cruiser.driverSeatLocal, _vA).clone();
         const cStand = carLocalToWorld(cruiser, cruiser.driverStandLocal, _vB).clone();
-        if (t < 1.75) {
+        if (t < 1.85) {
           officer.root.position.copy(cSeat);
           officer.root.rotation.y = cruiser.group.rotation.y;
           officer.root.scale.setScalar(0.85);
           updateCharacterRig(officer, 'drive_steer', t, dt);
-        } else if (t < 2.8) {
-          const ep = easeInOut((t - 1.75) / 1.05);
+        } else if (t < 2.95) {
+          const ep = easeInOut((t - 1.85) / 1.1);
           if (!this.act2Flags.a && idx === 0) {
             this.act2Flags.a = true;
             this.hooks.sound.playDoorLatch(false);
           }
-          cruiser.setDoorOpen('driver', Math.min(1, ep * 1.4));
+          cruiser.setDoorOpen('driver', Math.min(1, ep * 1.35));
           officer.root.position.lerpVectors(cSeat, cStand, ep);
           officer.root.rotation.y = Math.atan2(pX - cStand.x, pZ - cStand.z);
           officer.root.scale.setScalar(THREE.MathUtils.lerp(0.85, 1.0, ep));
           updateCharacterRig(officer, 'exit_car', t, dt, { actionT: ep });
         } else {
-          const wp = THREE.MathUtils.clamp((t - 2.8) / 2.2, 0, 1);
-          const targetX = pX + (idx === 0 ? fwdX * 1.9 + leftX * 0.6 : fwdX * 1.5 - leftX * 1.2);
-          const targetZ = pZ + (idx === 0 ? fwdZ * 1.9 + leftZ * 0.6 : fwdZ * 1.5 - leftZ * 1.2);
+          const wp = easeInOut((t - 2.95) / 1.6);
+          const targetX = pX + (idx === 0 ? fwdX * 0.95 + leftX * 0.28 : fwdX * 1.8 - leftX * 1.15);
+          const targetZ = pZ + (idx === 0 ? fwdZ * 0.95 + leftZ * 0.28 : fwdZ * 1.8 - leftZ * 1.15);
           const ox = THREE.MathUtils.lerp(cStand.x, targetX, wp);
           const oz = THREE.MathUtils.lerp(cStand.z, targetZ, wp);
           officer.root.position.set(ox, getRockportGroundHeight(ox, oz), oz);
           officer.root.rotation.y = Math.atan2(pX - ox, pZ - oz);
           officer.root.scale.setScalar(1.0);
-          updateCharacterRig(officer, 'arrest_walk', t, dt);
+          updateCharacterRig(officer, wp < 0.94 ? 'arrest_walk' : 'idle', t, dt);
         }
       });
 
-      const orbitAng = h + 0.5 + t * 0.25;
+      // Player complies & gets handcuffed once Sergeant Cross reaches them (~4.3s)
+      if (t < 4.25) {
+        this.act2PlayerChar.root.rotation.y = h + Math.sin(t * 1.2) * 0.28;
+        updateCharacterRig(this.act2PlayerChar, 'idle', t, dt);
+      } else {
+        if (!this.act2Flags.b) {
+          this.act2Flags.b = true;
+          this.hooks.sound.playMetalSlam();
+        }
+        this.act2PlayerChar.root.rotation.y = h + Math.PI;
+        updateCharacterRig(this.act2PlayerChar, 'handcuffed', t, dt);
+      }
+
+      const orbitAng = h + 0.45 + t * 0.16;
       camTargetOut.set(
-        pX + Math.sin(orbitAng) * 6.8,
-        this.act2AnchorY + 1.85,
-        pZ + Math.cos(orbitAng) * 6.8,
+        pX + Math.sin(orbitAng) * 6.4,
+        this.act2AnchorY + 1.65,
+        pZ + Math.cos(orbitAng) * 6.4,
       );
-      camLookOut.set(pX, this.act2AnchorY + 1.08, pZ);
-      fov = 50;
+      camLookOut.set(pX, this.act2AnchorY + 1.05, pZ);
+      fov = 46;
     }
 
     // -----------------------------------------------------------------------
-    // SCENE 4: MIA DRIFTS AROUND CORNER, PUSHES PASSENGER DOOR OPEN, PLAYER SPRINTS & JUMPS IN!
+    // SCENE 3: PRECINCT RELEASE & MIA'S CURBSIDE RX-8 PICKUP (NO STUNTS)
     // -----------------------------------------------------------------------
     else if (
-      this.act2Stage === 'ally_rescue' &&
+      this.act2Stage === 'precinct_pickup' &&
+      this.act2PrecinctGroup &&
       this.act2AllyRig &&
-      this.act2PlayerChar &&
-      this.act2MiaChar
+      this.act2MiaChar &&
+      this.act2PlayerChar
     ) {
-      sirensOn = true;
-      engineActive = true;
-      rpm = 5400;
-      drifting = t < 1.85;
+      // Facade sits at anchor + left * 7.8 + fwd * 1.5, facing toward the curb (-left)
+      const doorWorldX = this.act2AnchorX + leftX * 7.5 + fwdX * 1.5;
+      const doorWorldZ = this.act2AnchorZ + leftZ * 7.5 + fwdZ * 1.5;
+      const curbWaitX = this.act2AnchorX + leftX * 4.3 + fwdX * 1.5;
+      const curbWaitZ = this.act2AnchorZ + leftZ * 4.3 + fwdZ * 1.5;
 
-      const pStartX = this.act2AnchorX + leftX * 1.1;
-      const pStartZ = this.act2AnchorZ + leftZ * 1.1;
-
-      // Mia's RX-8 drifts sideways into frame right beside the player!
-      const slideT = THREE.MathUtils.clamp(t / 1.9, 0, 1);
-      const ease = easeOutCubic(slideT);
-      const lat = THREE.MathUtils.lerp(18, 4.4, ease);
-      const fwd = THREE.MathUtils.lerp(-14, 0.2, ease);
-      const ax = this.act2AnchorX + leftX * lat + fwdX * fwd;
-      const az = this.act2AnchorZ + leftZ * lat + fwdZ * fwd;
-      const ay = getRockportGroundHeight(ax, az);
-      const driftYaw = Math.sin(slideT * Math.PI) * 0.78;
-      this.act2AllyRig.group.position.set(ax, ay, az);
-      this.act2AllyRig.group.rotation.y = h + driftYaw;
-      if (slideT < 0.9) {
-        for (const w of this.act2AllyRig.wheels) w.rotation.x += dt * 34;
-        if (Math.random() < 0.8) {
-          this.hooks.emitParticles(ax, ay + 0.26, az, 2, 0xe5e7eb, 3.8, 0.55);
+      // Park one background cruiser down the block from the precinct
+      const bgCop = this.act2Cops[1];
+      if (bgCop) {
+        const bx = this.act2AnchorX + leftX * 2.8 - fwdX * 9.5;
+        const bz = this.act2AnchorZ + leftZ * 2.8 - fwdZ * 9.5;
+        bgCop.group.position.set(bx, getRockportGroundHeight(bx, bz), bz);
+        bgCop.group.rotation.y = h;
+        if (bgCop.lightBarRed && bgCop.lightBarBlue) {
+          bgCop.lightBarRed.emissiveIntensity = 0.25;
+          bgCop.lightBarBlue.emissiveIntensity = 0.25;
         }
       }
 
-      // Mia seated in driver seat (+X), leaning over to push open passenger door (-X)!
+      // Precinct double doors swing open cleanly as player walks out onto the sidewalk
+      const doorOpen =
+        t < 1.35
+          ? easeOutCubic(t / 1.0)
+          : Math.max(0, 1 - easeInOut((t - 1.7) / 1.0));
+      if (this.act2PrecinctLeftDoor) this.act2PrecinctLeftDoor.rotation.y = -doorOpen * 1.25;
+      if (this.act2PrecinctRightDoor) this.act2PrecinctRightDoor.rotation.y = doorOpen * 1.25;
+
+      // Mia's RX-8 rolls calmly down the street and stops right at the curb (heading + PI so passenger side -X is closest to sidewalk +left!)
+      const rxHeading = h + Math.PI;
+      const pullInT = easeOutCubic(Math.max(0, (t - 0.9) / 2.2));
+      const driveOutT = Math.max(0, t - 5.9);
+      const rxFwdOffset =
+        driveOutT > 0
+          ? 1.5 - driveOutT * driveOutT * 6.2
+          : THREE.MathUtils.lerp(18.5, 1.5, pullInT);
+      const rxX = this.act2AnchorX + leftX * 2.1 + fwdX * rxFwdOffset;
+      const rxZ = this.act2AnchorZ + leftZ * 2.1 + fwdZ * rxFwdOffset;
+      const rxY = getRockportGroundHeight(rxX, rxZ);
+      this.act2AllyRig.group.position.set(rxX, rxY, rxZ);
+      this.act2AllyRig.group.rotation.y = rxHeading;
+
+      if (pullInT > 0 && pullInT < 0.98) {
+        engineActive = true;
+        rpm = 1900;
+        for (const w of this.act2AllyRig.wheels) w.rotation.x += dt * (1 - pullInT) * 18;
+      } else if (driveOutT > 0) {
+        engineActive = true;
+        throttle = true;
+        rpm = 3800;
+        for (const w of this.act2AllyRig.wheels) w.rotation.x += dt * driveOutT * 18;
+      }
+
+      // Mia seated in driver seat
       const miaSeat = carLocalToWorld(this.act2AllyRig, this.act2AllyRig.driverSeatLocal, _vA);
       this.act2MiaChar.root.position.copy(miaSeat);
-      this.act2MiaChar.root.rotation.y = this.act2AllyRig.group.rotation.y;
+      this.act2MiaChar.root.rotation.y = rxHeading;
       this.act2MiaChar.root.scale.setScalar(0.85);
-      updateCharacterRig(this.act2MiaChar, 'drive_steer', t, dt, { steerRad: driftYaw });
+      updateCharacterRig(this.act2MiaChar, 'drive_steer', t, dt);
 
       const passStand = carLocalToWorld(this.act2AllyRig, this.act2AllyRig.passengerStandLocal, _vB).clone();
       const passSeat = carLocalToWorld(this.act2AllyRig, this.act2AllyRig.passengerSeatLocal, _vC).clone();
 
-      // Cops keep closing in desperately
-      this.act2CopChars.forEach((officer, idx) => {
-        const ox = pStartX + fwdX * (2.6 - Math.min(1.4, t * 0.45)) + (idx === 0 ? leftX * 0.4 : -leftX * 1.1);
-        const oz = pStartZ + fwdZ * (2.6 - Math.min(1.4, t * 0.45)) + (idx === 0 ? leftZ * 0.4 : -leftZ * 1.1);
-        officer.root.position.set(ox, getRockportGroundHeight(ox, oz), oz);
-        officer.root.rotation.y = Math.atan2(this.act2PlayerChar!.root.position.x - ox, this.act2PlayerChar!.root.position.z - oz);
-        updateCharacterRig(officer, 'arrest_walk', t, dt);
-      });
-
-      // Passenger door swings wide open as soon as Mia stops -> Player sprints -> jumps into passenger seat -> slams door shut!
-      if (t < 1.85) {
-        this.act2AllyRig.setDoorOpen('passenger', 0);
-        this.act2PlayerChar.root.position.set(pStartX, getRockportGroundHeight(pStartX, pStartZ), pStartZ);
-        this.act2PlayerChar.root.rotation.y = Math.atan2(ax - pStartX, az - pStartZ);
+      // Player exits precinct -> walks down steps to curb -> Mia pops passenger door -> Player gets in & closes door!
+      if (t < 2.3) {
+        const wp = easeInOut(t / 2.3);
+        const pxNow = THREE.MathUtils.lerp(doorWorldX, curbWaitX, wp);
+        const pzNow = THREE.MathUtils.lerp(doorWorldZ, curbWaitZ, wp);
+        const stepY = getRockportGroundHeight(pxNow, pzNow) + Math.max(0, (1 - wp * 1.45) * 0.45);
+        this.act2PlayerChar.root.position.set(pxNow, stepY, pzNow);
+        this.act2PlayerChar.root.rotation.y = Math.atan2(-leftX, -leftZ);
+        this.act2PlayerChar.root.scale.setScalar(1.0);
+        updateCharacterRig(this.act2PlayerChar, 'walk', t, dt);
+      } else if (t < 3.4) {
+        // Stands at curb watching Mia's RX-8 pull up
+        this.act2PlayerChar.root.position.set(curbWaitX, getRockportGroundHeight(curbWaitX, curbWaitZ), curbWaitZ);
+        this.act2PlayerChar.root.rotation.y = Math.atan2(rxX - curbWaitX, rxZ - curbWaitZ);
+        this.act2PlayerChar.root.scale.setScalar(1.0);
         updateCharacterRig(this.act2PlayerChar, 'idle', t, dt);
-      } else if (t < 3.15) {
-        // Mia pushes passenger door open while player SPRINTS across the asphalt!
-        const rp = easeInOut((t - 1.85) / 1.3);
+      } else if (t < 4.35) {
+        // Mia pops passenger door open; player walks calmly to the open door
+        const wp = easeInOut((t - 3.4) / 0.95);
         if (!this.act2Flags.a) {
           this.act2Flags.a = true;
           this.hooks.sound.playDoorLatch(false);
         }
-        this.act2AllyRig.setDoorOpen('passenger', easeOutCubic(Math.min(1, rp * 2.2)));
-        const pxNow = THREE.MathUtils.lerp(pStartX, passStand.x, rp);
-        const pzNow = THREE.MathUtils.lerp(pStartZ, passStand.z, rp);
+        this.act2AllyRig.setDoorOpen('passenger', easeOutCubic(Math.min(1, wp * 1.8)));
+        const pxNow = THREE.MathUtils.lerp(curbWaitX, passStand.x, wp);
+        const pzNow = THREE.MathUtils.lerp(curbWaitZ, passStand.z, wp);
         this.act2PlayerChar.root.position.set(pxNow, getRockportGroundHeight(pxNow, pzNow), pzNow);
-        this.act2PlayerChar.root.rotation.y = Math.atan2(passStand.x - pStartX, passStand.z - pStartZ);
-        this.act2PlayerChar.root.scale.setScalar(1.0);
-        updateCharacterRig(this.act2PlayerChar, 'run', t, dt);
-      } else if (t < 4.25) {
-        // Player leaps physically into the passenger seat!
-        const ep = easeInOut((t - 3.15) / 1.1);
+        this.act2PlayerChar.root.rotation.y = Math.atan2(passStand.x - curbWaitX, passStand.z - curbWaitZ);
+        updateCharacterRig(this.act2PlayerChar, 'walk', t, dt);
+      } else if (t < 5.35) {
+        // Player physically enters passenger seat
+        const ep = easeInOut((t - 4.35) / 1.0);
         this.act2AllyRig.setDoorOpen('passenger', 1.0);
         this.act2PlayerChar.root.position.lerpVectors(passStand, passSeat, ep);
-        this.act2PlayerChar.root.rotation.y = THREE.MathUtils.lerp(h + Math.PI * 0.45, h, ep);
+        this.act2PlayerChar.root.rotation.y = THREE.MathUtils.lerp(Math.atan2(-leftX, -leftZ), rxHeading, ep);
         this.act2PlayerChar.root.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.85, ep));
         updateCharacterRig(this.act2PlayerChar, 'enter_car', t, dt, { actionT: ep });
       } else {
-        // Slam passenger door shut & brace!
-        const cp = easeInOut((t - 4.25) / 0.55);
+        // Closes passenger door cleanly & Mia pulls away from the precinct
+        const cp = easeInOut(Math.min(1, (t - 5.35) / 0.55));
         this.act2AllyRig.setDoorOpen('passenger', 1.0 - cp);
-        if (cp > 0.8 && !this.act2Flags.b) {
+        if (cp > 0.85 && !this.act2Flags.b) {
           this.act2Flags.b = true;
           this.hooks.sound.playDoorLatch(true);
         }
         this.act2PlayerChar.root.position.copy(passSeat);
-        this.act2PlayerChar.root.rotation.y = h;
+        this.act2PlayerChar.root.rotation.y = rxHeading;
         this.act2PlayerChar.root.scale.setScalar(0.85);
         updateCharacterRig(this.act2PlayerChar, 'passenger_sit', t, dt);
       }
 
       camTargetOut.set(
-        this.act2AnchorX - leftX * 2.6 - fwdX * 4.4,
-        this.act2AnchorY + 1.42,
-        this.act2AnchorZ - leftZ * 2.6 - fwdZ * 4.4,
+        this.act2AnchorX - leftX * 3.8 + fwdX * (driveOutT > 0 ? 1.5 - driveOutT * 2.5 : 5.8),
+        this.act2AnchorY + 1.9,
+        this.act2AnchorZ - leftZ * 3.8 + fwdZ * (driveOutT > 0 ? 1.5 - driveOutT * 2.5 : 5.8),
       );
       camLookOut.set(
-        THREE.MathUtils.lerp(pStartX, ax, 0.55),
-        this.act2AnchorY + 0.96,
-        THREE.MathUtils.lerp(pStartZ, az, 0.55),
+        THREE.MathUtils.lerp(curbWaitX, rxX, 0.45),
+        this.act2AnchorY + 1.25,
+        THREE.MathUtils.lerp(curbWaitZ, rxZ, 0.45),
       );
-      fov = 48;
+      fov = 44;
     }
 
     // -----------------------------------------------------------------------
-    // SCENE 5: HIGH-SPEED NIGHT ESCAPE WITH MIA DRIVING & PLAYER IN PASSENGER SEAT
+    // SCENE 4: SAFEHOUSE DRIVE-IN — MIA CALLS LOCAL CAR-LOT CONTACT
     // -----------------------------------------------------------------------
     else if (
-      this.act2Stage === 'ally_escape' &&
-      this.act2AllyRig &&
-      this.act2MiaChar &&
-      this.act2PlayerChar
-    ) {
-      sirensOn = true;
-      engineActive = true;
-      throttle = true;
-      nitrous = t > 1.8;
-      rpm = 6900;
-
-      const travel = t * 44;
-      const weave = Math.sin(t * 2.1) * 2.6;
-      const ax = this.act2AnchorX + fwdX * travel + leftX * (4.4 + weave);
-      const az = this.act2AnchorZ + fwdZ * travel + leftZ * (4.4 + weave);
-      const ay = getRockportGroundHeight(ax, az);
-      const steerYaw = Math.cos(t * 2.1) * 0.16;
-      this.act2AllyRig.group.position.set(ax, ay, az);
-      this.act2AllyRig.group.rotation.y = h + steerYaw;
-      this.act2AllyRig.setDoorOpen('driver', 0);
-      this.act2AllyRig.setDoorOpen('passenger', 0);
-      for (const w of this.act2AllyRig.wheels) w.rotation.x += dt * 38;
-
-      carLocalToWorld(this.act2AllyRig, this.act2AllyRig.driverSeatLocal, _vA);
-      this.act2MiaChar.root.position.copy(_vA);
-      this.act2MiaChar.root.rotation.y = h + steerYaw;
-      this.act2MiaChar.root.scale.setScalar(0.85);
-      updateCharacterRig(this.act2MiaChar, 'drive_steer', t, dt, { steerRad: steerYaw * 2.4 });
-
-      carLocalToWorld(this.act2AllyRig, this.act2AllyRig.passengerSeatLocal, _vB);
-      this.act2PlayerChar.root.position.copy(_vB);
-      this.act2PlayerChar.root.rotation.y = h + steerYaw;
-      this.act2PlayerChar.root.scale.setScalar(0.85);
-      updateCharacterRig(this.act2PlayerChar, 'passenger_sit', t, dt);
-
-      if (this.act2StrobeLight) {
-        this.act2StrobeLight.position.set(ax - fwdX * 14, ay + 3.0, az - fwdZ * 14);
-      }
-      this.act2Cops.forEach((cop, idx) => {
-        const lag = 15 + idx * 7.5 + t * 3.1;
-        const cx = this.act2AnchorX + fwdX * (travel - lag) + leftX * (4.4 + (idx === 0 ? -2.2 : 2.2));
-        const cz = this.act2AnchorZ + fwdZ * (travel - lag) + leftZ * (4.4 + (idx === 0 ? -2.2 : 2.2));
-        cop.group.position.set(cx, getRockportGroundHeight(cx, cz), cz);
-        cop.group.rotation.y = h;
-        cop.setDoorOpen('driver', 0);
-        for (const w of cop.wheels) w.rotation.x += dt * 34;
-        if (cop.lightBarRed && cop.lightBarBlue) {
-          const flash = Math.floor((t + idx * 0.2) * 9) % 2 === 0;
-          cop.lightBarRed.emissiveIntensity = flash ? 5.5 : 0.4;
-          cop.lightBarBlue.emissiveIntensity = flash ? 0.4 : 5.5;
-        }
-      });
-
-      camTargetOut.set(
-        ax - fwdX * 6.2 + leftX * Math.sin(t * 1.2) * 2.4,
-        ay + 1.65,
-        az - fwdZ * 6.2 + leftZ * Math.sin(t * 1.2) * 2.4,
-      );
-      camLookOut.set(ax + fwdX * 12, ay + 0.9, az + fwdZ * 12);
-      fov = 63;
-    }
-
-    // -----------------------------------------------------------------------
-    // SCENE 6: ARRIVING AT SAFEHOUSE — BOTH MIA & PLAYER STEP OUT & WALK TO 3 STARTER CARS!
-    // -----------------------------------------------------------------------
-    else if (
-      this.act2Stage === 'safehouse_arrival' &&
+      this.act2Stage === 'safehouse_drive_in' &&
       this.act2AllyRig &&
       this.act2MiaChar &&
       this.act2PlayerChar
@@ -1148,18 +1177,20 @@ export class CutsceneDirector {
       const shLeftZ = -Math.sin(shH);
       const shY = getRockportGroundHeight(safehousePos.x, safehousePos.z);
 
-      // RX-8 slides cleanly in front-left of the 3-car starter lineup and parks
-      const slideT = easeOutCubic(t / 1.5);
+      // RX-8 pulls calmly into the discreet Safehouse garage and parks
+      const slideT = easeOutCubic(t / 1.65);
       const rxEndX = safehousePos.x - shFwdX * 6.8 + shLeftX * 2.4;
       const rxEndZ = safehousePos.z - shFwdZ * 6.8 + shLeftZ * 2.4;
-      const rxStartX = rxEndX - shFwdX * 13;
-      const rxStartZ = rxEndZ - shFwdZ * 13;
+      const rxStartX = rxEndX - shFwdX * 11;
+      const rxStartZ = rxEndZ - shFwdZ * 11;
       const rxX = THREE.MathUtils.lerp(rxStartX, rxEndX, slideT);
       const rxZ = THREE.MathUtils.lerp(rxStartZ, rxEndZ, slideT);
       this.act2AllyRig.group.position.set(rxX, getRockportGroundHeight(rxX, rxZ), rxZ);
-      this.act2AllyRig.group.rotation.y = shH - 0.22 * slideT;
+      this.act2AllyRig.group.rotation.y = shH - 0.14 * slideT;
       if (slideT < 0.96) {
-        for (const w of this.act2AllyRig.wheels) w.rotation.x += dt * (1 - slideT) * 26;
+        engineActive = true;
+        rpm = 1600;
+        for (const w of this.act2AllyRig.wheels) w.rotation.x += dt * (1 - slideT) * 18;
       }
 
       const miaSeat = carLocalToWorld(this.act2AllyRig, this.act2AllyRig.driverSeatLocal, _vA).clone();
@@ -1167,13 +1198,12 @@ export class CutsceneDirector {
       const pSeat = carLocalToWorld(this.act2AllyRig, this.act2AllyRig.passengerSeatLocal, _vC).clone();
       const pStand = carLocalToWorld(this.act2AllyRig, this.act2AllyRig.passengerStandLocal, new THREE.Vector3());
 
-      // Target standing positions facing the 3-car lineup
       const miaDestX = safehousePos.x - shFwdX * 3.8 + shLeftX * 0.9;
       const miaDestZ = safehousePos.z - shFwdZ * 3.8 + shLeftZ * 0.9;
       const pDestX = safehousePos.x - shFwdX * 4.0 - shLeftX * 0.65;
       const pDestZ = safehousePos.z - shFwdZ * 4.0 - shLeftZ * 0.65;
 
-      if (t < 1.55) {
+      if (t < 1.7) {
         this.act2MiaChar.root.position.copy(miaSeat);
         this.act2MiaChar.root.rotation.y = this.act2AllyRig.group.rotation.y;
         this.act2MiaChar.root.scale.setScalar(0.85);
@@ -1183,9 +1213,8 @@ export class CutsceneDirector {
         this.act2PlayerChar.root.rotation.y = this.act2AllyRig.group.rotation.y;
         this.act2PlayerChar.root.scale.setScalar(0.85);
         updateCharacterRig(this.act2PlayerChar, 'passenger_sit', t, dt);
-      } else if (t < 2.85) {
-        // Both doors swing open and BOTH Mia & Player physically step out of the RX-8!
-        const ep = easeInOut((t - 1.55) / 1.3);
+      } else if (t < 2.95) {
+        const ep = easeInOut((t - 1.7) / 1.25);
         if (!this.act2Flags.a) {
           this.act2Flags.a = true;
           this.hooks.sound.playDoorLatch(false);
@@ -1203,8 +1232,7 @@ export class CutsceneDirector {
         this.act2PlayerChar.root.scale.setScalar(THREE.MathUtils.lerp(0.85, 1.0, ep));
         updateCharacterRig(this.act2PlayerChar, 'exit_car', t, dt, { actionT: ep });
       } else {
-        // Walk together toward the 3 spotlight-lit starter cars!
-        const wp = easeInOut((t - 2.85) / 1.65);
+        const wp = easeInOut((t - 2.95) / 1.6);
         this.act2AllyRig.setDoorOpen('driver', Math.max(0, 1 - wp * 1.6));
         this.act2AllyRig.setDoorOpen('passenger', Math.max(0, 1 - wp * 1.6));
         if (wp > 0.65 && !this.act2Flags.b) {
@@ -1216,26 +1244,27 @@ export class CutsceneDirector {
         const mz = THREE.MathUtils.lerp(miaStand.z, miaDestZ, wp);
         this.act2MiaChar.root.position.set(mx, getRockportGroundHeight(mx, mz), mz);
         this.act2MiaChar.root.rotation.y = shH;
-        updateCharacterRig(this.act2MiaChar, wp < 0.96 ? 'walk' : 'hold_tablet', t, dt);
+        if (this.act2MiaChar.phoneGroup) this.act2MiaChar.phoneGroup.visible = wp >= 0.88;
+        updateCharacterRig(this.act2MiaChar, wp < 0.92 ? 'walk' : 'phone_call', t, dt);
 
         const pxNow = THREE.MathUtils.lerp(pStand.x, pDestX, wp);
         const pzNow = THREE.MathUtils.lerp(pStand.z, pDestZ, wp);
         this.act2PlayerChar.root.position.set(pxNow, getRockportGroundHeight(pxNow, pzNow), pzNow);
         this.act2PlayerChar.root.rotation.y = shH;
-        updateCharacterRig(this.act2PlayerChar, wp < 0.96 ? 'walk' : 'idle', t, dt);
+        updateCharacterRig(this.act2PlayerChar, wp < 0.92 ? 'walk' : 'idle', t, dt);
       }
 
       camTargetOut.set(
-        safehousePos.x - shFwdX * 11.2 - shLeftX * 4.4,
-        shY + 2.35,
-        safehousePos.z - shFwdZ * 11.2 - shLeftZ * 4.4,
+        safehousePos.x - shFwdX * 11.0 - shLeftX * 4.2,
+        shY + 2.25,
+        safehousePos.z - shFwdZ * 11.0 - shLeftZ * 4.2,
       );
       camLookOut.set(
         safehousePos.x - shFwdX * 1.2,
         shY + 1.05,
         safehousePos.z - shFwdZ * 1.2,
       );
-      fov = 48;
+      fov = 46;
     }
 
     // Update red/blue police strobe point light
@@ -1243,7 +1272,7 @@ export class CutsceneDirector {
       if (sirensOn) {
         const isRed = Math.floor(t * 7.5) % 2 === 0;
         this.act2StrobeLight.color.setHex(isRed ? 0xff1e38 : 0x2563eb);
-        this.act2StrobeLight.intensity = 44;
+        this.act2StrobeLight.intensity = 40;
       } else {
         this.act2StrobeLight.intensity = 0;
       }
@@ -1256,6 +1285,18 @@ export class CutsceneDirector {
     if (this.act2Group) {
       this.scene.remove(this.act2Group);
       this.act2Group = null;
+    }
+    if (this.act2PrecinctGroup) {
+      this.act2PrecinctGroup.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry?.dispose();
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+          else obj.material?.dispose();
+        }
+      });
+      this.act2PrecinctGroup = null;
+      this.act2PrecinctLeftDoor = null;
+      this.act2PrecinctRightDoor = null;
     }
     if (this.act2M3Rig) {
       disposeCarRig(this.act2M3Rig);

@@ -9,6 +9,7 @@ import {
   Moon,
   Orbit,
   Pause,
+  Radio,
   ShieldAlert,
   Sun,
   Sunset,
@@ -20,6 +21,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { CAST_PORTRAITS } from '../game/castPortraits';
 import type { CustomMapTrack } from '../game/customMapParser';
 import {
   EDGE_POLYLINES,
@@ -898,9 +900,9 @@ export function GameHud({
       )}
 
       {/* TOP BAR: Minimal Utility Strip (Left) | Weather + Fading Zone Banner (Center) | Score Multiplier + Camera Toggle + Pause (Right) */}
-      <div className="relative flex items-start justify-between gap-3">
+      <div className="relative flex items-start justify-between gap-2">
         {/* Top-Left Stack: Minimal Action Bar + Optional Opening Shakedown Objective Card */}
-        <div className="ml-24 sm:ml-28 flex flex-col items-start gap-2">
+        <div className="flex flex-col items-start gap-2 shrink-0">
         <div className="pointer-events-auto flex items-center bg-[#090d15]/90 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/10">
           <input
             ref={hudUploadInputRef}
@@ -1042,7 +1044,7 @@ export function GameHud({
         </div>
 
         {/* TOP-CENTER: Weather & Time-of-Day Toggle Bar + Fading Zone Banner + Active Event Telemetry */}
-        <div className="flex flex-col items-center gap-2 max-w-[560px] flex-1">
+        <div className="flex flex-col items-center gap-2 max-w-[540px] flex-1 min-w-0">
           <div className="flex flex-wrap items-center justify-center gap-2">
             {/* Dynamic Day / Night / Rain Weather Toggle Bar */}
             {hud.weather && (
@@ -1274,54 +1276,78 @@ export function GameHud({
             </div>
           )}
 
-          {/* Act 1 Scripted Sabotage Live Mechanical Warning Telemetry */}
+          {/* Act 1 Realistic Oil-Line Sabotage Telemetry + Mia Live Radio Callout */}
           {hud.race?.sabotageTriggered && (hud.race.sabotageStage ?? 0) > 0 && (
-            <div className="w-full border-2 border-[#ff2e4c] bg-[#1a060b]/95 px-4 py-2.5 shadow-[0_0_28px_rgba(255,46,76,0.55)]">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <ShieldAlert className="h-4 w-4 shrink-0 text-[#ff2e4c]" />
-                  <span className="font-display italic font-black text-sm sm:text-base uppercase tracking-wider text-white">
-                    {hud.race.sabotageWarning || 'ENGINE FAILURE DETECTED'}
+            <div className="w-full space-y-2">
+              <div className="w-full border border-amber-400/60 bg-[#0b0e14]/94 px-3.5 py-2.5 flex items-center gap-3 shadow-lg">
+                <div className="h-11 w-11 shrink-0 overflow-hidden border border-zinc-700 bg-zinc-900">
+                  <img
+                    src={CAST_PORTRAITS.mia}
+                    alt="Mia Townsend Radio"
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover object-top"
+                  />
+                </div>
+                <div className="min-w-0 flex-1 text-left">
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono-num font-bold uppercase tracking-wider text-amber-400">
+                    <Radio className="h-3 w-3 shrink-0" />
+                    <span>MIA TOWNSEND · LIVE RADIO</span>
+                  </div>
+                  <p className="mt-0.5 text-xs sm:text-sm font-semibold text-white leading-snug">
+                    {hud.race.sabotageStage === 3
+                      ? '“Engine’s seized—coast it onto the shoulder! Razor’s crew cut your oil line before staging!”'
+                      : '“Something’s wrong with your ride—you left a huge oil slick at the start line!”'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="w-full border-2 border-[#D2372A] bg-[#160708]/95 px-4 py-2.5 shadow-[0_0_24px_rgba(210,55,42,0.45)]">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-[#ff4b3e]" />
+                    <span className="font-display italic font-black text-sm sm:text-base uppercase tracking-wider text-white">
+                      {hud.race.sabotageWarning || 'LOW OIL PRESSURE'}
+                    </span>
+                  </div>
+                  <span className="font-mono-num text-[11px] font-black text-amber-300 shrink-0">
+                    {hud.race.sabotageStage === 3
+                      ? '0 PSI · ENGINE SEIZED'
+                      : hud.race.sabotageStage === 2
+                        ? 'ENGINE TEMP CRITICAL'
+                        : 'LOW OIL PRESSURE'}
                   </span>
                 </div>
-                <span className="font-mono-num text-[11px] font-black text-amber-300 shrink-0">
-                  {hud.race.sabotageStage === 3
-                    ? '0 PSI · STALLED'
-                    : hud.race.sabotageStage === 2
-                      ? 'TEMP CRITICAL'
-                      : 'OIL DROP'}
-                </span>
-              </div>
-              <div className="mt-2 grid grid-cols-2 gap-3 text-[10px] font-mono-num">
-                <div>
-                  <div className="flex justify-between text-zinc-300 mb-1">
-                    <span>OIL PRESSURE</span>
-                    <span className="text-[#ff2e4c] font-bold">
-                      {hud.race.sabotageStage === 3 ? '0 PSI' : hud.race.sabotageStage === 2 ? '8 PSI' : '22 PSI'}
-                    </span>
+                <div className="mt-2 grid grid-cols-2 gap-3 text-[10px] font-mono-num">
+                  <div>
+                    <div className="flex justify-between text-zinc-300 mb-1">
+                      <span>OIL PRESSURE</span>
+                      <span className="text-[#ff4b3e] font-bold">
+                        {hud.race.sabotageStage === 3 ? '0 PSI' : hud.race.sabotageStage === 2 ? '6 PSI' : '18 PSI'}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full bg-zinc-900">
+                      <div
+                        className="h-full bg-[#D2372A] transition-all duration-150"
+                        style={{
+                          width:
+                            hud.race.sabotageStage === 3 ? '3%' : hud.race.sabotageStage === 2 ? '16%' : '38%',
+                        }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-1.5 w-full bg-zinc-900">
-                    <div
-                      className="h-full bg-[#ff2e4c] transition-all duration-150"
-                      style={{
-                        width:
-                          hud.race.sabotageStage === 3 ? '4%' : hud.race.sabotageStage === 2 ? '18%' : '42%',
-                      }}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <div className="flex justify-between text-zinc-300 mb-1">
-                    <span>ENGINE TEMP</span>
-                    <span className="text-amber-400 font-bold">
-                      {hud.race.sabotageEngineTemp ?? 85}%
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full bg-zinc-900">
-                    <div
-                      className="h-full bg-gradient-to-r from-amber-400 to-[#ff2e4c] transition-all duration-150"
-                      style={{ width: `${hud.race.sabotageEngineTemp ?? 85}%` }}
-                    />
+                  <div>
+                    <div className="flex justify-between text-zinc-300 mb-1">
+                      <span>ENGINE TEMP</span>
+                      <span className="text-amber-400 font-bold">
+                        {hud.race.sabotageEngineTemp ?? 85}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full bg-zinc-900">
+                      <div
+                        className="h-full bg-gradient-to-r from-amber-400 to-[#D2372A] transition-all duration-150"
+                        style={{ width: `${hud.race.sabotageEngineTemp ?? 85}%` }}
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1410,7 +1436,7 @@ export function GameHud({
         </div>
 
         {/* TOP-RIGHT: Camera View Toggle (Chase / Hood / Cinematic), Pause Button & Live Drift/Speed Score Multiplier */}
-        <div className="flex flex-col items-end gap-2">
+        <div className="flex flex-col items-end gap-2 shrink-0">
           <div className="pointer-events-auto flex items-center gap-1.5">
             {/* Camera View Toggle Bar: Chase | Hood | Cinematic + 360° */}
             <div className="flex items-center bg-[#090d15]/92 border border-white/14 rounded-lg overflow-hidden divide-x divide-white/10 shadow-lg">

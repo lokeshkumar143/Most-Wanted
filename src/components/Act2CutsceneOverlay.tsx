@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronRight, FastForward, Flame, Radio, ShieldAlert, Siren, Warehouse } from 'lucide-react';
+import { Building2, ChevronRight, FastForward, PhoneCall, Radio, ShieldAlert, Siren, Warehouse } from 'lucide-react';
+import { CAST_PORTRAITS } from '../game/castPortraits';
 import type { Act2CutsceneStage } from '../game/engine';
 
 interface CutsceneBeatDef {
@@ -9,82 +10,63 @@ interface CutsceneBeatDef {
   headline: string;
   speaker: string;
   role: string;
+  portraitUrl: string;
   dialogue: string;
   statusStamp: string;
-  accent: 'crimson' | 'siren' | 'cyan' | 'amber';
+  accent: 'crimson' | 'siren' | 'amber';
 }
 
 const ACT2_BEATS: CutsceneBeatDef[] = [
   {
-    stage: 'exit_and_slam',
-    durationMs: 5500,
-    actTag: 'ACT 2 · SCENE 01 / 06',
-    headline: 'Engine Seized — Stranded Before the Line',
-    speaker: 'You',
-    role: 'BMW M3 GTR · Sabotaged Oil Line',
-    dialogue:
-      'Smoke pours from the vents as you throw the driver’s door open, step onto the wet asphalt, and slam your hands down on the blistering hood in frustration.',
-    statusStamp: 'ENGINE SEIZED · SABOTAGE CONFIRMED',
-    accent: 'crimson',
-  },
-  {
-    stage: 'rival_steals_m3',
-    durationMs: 7400,
-    actTag: 'ACT 2 · SCENE 02 / 06',
-    headline: 'Razor Claims Your Keys & Steals the BMW M3 GTR',
+    stage: 'pink_slip_handover',
+    durationMs: 8200,
+    actTag: 'ACT 2 · SCENE 01 / 04',
+    headline: 'Pink-Slip Seizure & Dispatch Tip-Off',
     speaker: 'Clarence "Razor" Callahan',
-    role: 'Blacklist #1 · Saboteur',
+    role: 'Crew Leader · Rival #1',
+    portraitUrl: CAST_PORTRAITS.razor,
     dialogue:
-      '“Oil pressure dropped right on cue, didn’t it? Pink-slip rules mean winner takes the loser’s ride. Thanks for warming up my new M3—my crew’s got the Mustang.”',
-    statusStamp: 'PINK-SLIP CLAIMED · RAZOR DRIVES OFF IN YOUR M3',
+      '“Oil line gave out? Tough break. Street rules say winner takes the keys and the pink slip. I’ll take good care of your M3—and I’d start walking before the cops show up.”',
+    statusStamp: 'PINK SLIP CLAIMED · RAZOR TIPS OFF ROCKPORT PD DISPATCH',
     accent: 'crimson',
   },
   {
-    stage: 'police_ambush',
-    durationMs: 5200,
-    actTag: 'ACT 2 · SCENE 03 / 06',
-    headline: 'Rockport PD Ambush — Officers Moving In',
+    stage: 'police_bust',
+    durationMs: 6200,
+    actTag: 'ACT 2 · SCENE 02 / 04',
+    headline: 'Sergeant Cross — Highway Task Force Arrest',
     speaker: 'Sergeant Cross',
-    role: 'Rockport PD · Tactical Interceptor',
+    role: 'Rockport PD · Unmarked Interceptor',
+    portraitUrl: CAST_PORTRAITS.cross,
     dialogue:
-      '“Box the block! Officers out of your cruisers—flashlights up, cuffs ready! Suspect is stranded on foot with nowhere left to run!”',
-    statusStamp: 'POLICE AMBUSH · OFFICERS ADVANCING ON FOOT',
+      '“Hands behind your back, racer. No car, no keys, and an anonymous call placing you at an illegal highway meet. You’re taking a ride down to Precinct 04.”',
+    statusStamp: 'ARRESTED ON FOOT · TRANSPORTED TO ROCKPORT PRECINCT 04',
     accent: 'siren',
   },
   {
-    stage: 'ally_rescue',
-    durationMs: 5200,
-    actTag: 'ACT 2 · SCENE 04 / 06',
-    headline: 'Last-Second Drift Rescue',
+    stage: 'precinct_pickup',
+    durationMs: 7800,
+    actTag: 'ACT 2 · SCENE 03 / 04',
+    headline: 'Precinct Release & Mia’s Curbside Pickup',
     speaker: 'Mia Townsend',
-    role: 'Street Mechanic & Racer Ally',
+    role: 'Street Insider · Tuned RX-8',
+    portraitUrl: CAST_PORTRAITS.mia,
     dialogue:
-      '“Don’t freeze—SPRINT! I popped the passenger door—jump in and pull it shut before Cross slaps cuffs on you!”',
-    statusStamp: 'ALLY RESCUE · SPRINTING INTO PASSENGER SEAT',
-    accent: 'cyan',
+      '“No car, no radar lock—they had to cut you loose. Hop in. While you were locked up, Razor fixed your M3, moved straight to #1 on the Blacklist, and locked down the whole city.”',
+    statusStamp: 'RELEASED FOR LACK OF EVIDENCE · CURBSIDE PICKUP',
+    accent: 'amber',
   },
   {
-    stage: 'ally_escape',
-    durationMs: 4800,
-    actTag: 'ACT 2 · SCENE 05 / 06',
-    headline: 'High-Speed Night Escape',
+    stage: 'safehouse_drive_in',
+    durationMs: 5800,
+    actTag: 'ACT 3 · SAFEHOUSE SETUP',
+    headline: 'Discreet Safehouse & Local Car-Lot Contact',
     speaker: 'Mia Townsend',
-    role: 'Street Mechanic · Behind the Wheel',
+    role: 'Street Insider · Safehouse',
+    portraitUrl: CAST_PORTRAITS.mia,
     dialogue:
-      '“Brace yourself! We’re diving through the neon industrial alleys onto Highway 99—I know a hidden underground garage where Cross will never look.”',
-    statusStamp: 'EVADING PURSUIT · SHAKING ROCKPORT PD',
-    accent: 'siren',
-  },
-  {
-    stage: 'safehouse_arrival',
-    durationMs: 4800,
-    actTag: 'ACT 3 · SAFEHOUSE ARRIVAL',
-    headline: 'Hidden Underground Safehouse & Starter Bays',
-    speaker: 'Mia Townsend',
-    role: 'Underground Ally · Starter Garage',
-    dialogue:
-      '“We lost them. Step out—let’s walk over to the spotlight bays. You still have your cash stash left, so grab my tablet and pick your first ride back.”',
-    statusStamp: 'ARRIVED · WALKING TO 3 STARTER CAR BAYS',
+      '“This place stays off Cross’s radar. I’m calling my local car-lot contact right now—you still have $25,000 left, enough to get a clean starter ride and start climbing back up.”',
+    statusStamp: 'SAFEHOUSE SECURED · CALLING LOCAL CAR LOT',
     accent: 'amber',
   },
 ];
@@ -131,12 +113,11 @@ export const Act2CutsceneOverlay: React.FC<Act2CutsceneOverlayProps> = ({
     return () => cancelAnimationFrame(raf);
   }, [beatIdx, beat.stage, beat.durationMs, onStageChange, onComplete]);
 
-  // Alternate subtle red/blue cinema edge flash during police ambush & escape
   useEffect(() => {
     if (!isSirenBeat) return;
     const id = window.setInterval(() => {
       setStrobeRed((prev) => !prev);
-    }, 180);
+    }, 220);
     return () => window.clearInterval(id);
   }, [isSirenBeat]);
 
@@ -165,20 +146,20 @@ export const Act2CutsceneOverlay: React.FC<Act2CutsceneOverlayProps> = ({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between select-none text-white">
-      {/* Dramatic Police Red/Blue Side Edge Wash during Ambush & Escape */}
+      {/* Subtle grounded red/blue perimeter wash only during the Police Bust scene */}
       {isSirenBeat && (
         <div
-          className="pointer-events-none fixed inset-0 transition-opacity duration-100"
+          className="pointer-events-none fixed inset-0 transition-opacity duration-150"
           style={{
             boxShadow: strobeRed
-              ? 'inset 0 0 110px rgba(255, 30, 56, 0.42)'
-              : 'inset 0 0 110px rgba(37, 99, 235, 0.42)',
+              ? 'inset 0 0 90px rgba(210, 55, 42, 0.34)'
+              : 'inset 0 0 90px rgba(37, 99, 235, 0.34)',
           }}
         />
       )}
 
       {/* TOP WIDESCREEN LETTERBOX BAR */}
-      <div className="pointer-events-auto flex items-center justify-between gap-4 border-b border-white/14 bg-black/94 px-5 py-3.5 sm:px-8">
+      <div className="pointer-events-auto flex items-center justify-between gap-4 border-b border-white/12 bg-black/92 px-5 py-3.5 sm:px-8">
         <div className="flex items-center gap-3 min-w-0">
           <span
             className={`-skew-x-12 px-2.5 py-0.5 font-mono-num text-[11px] font-black uppercase tracking-wider shrink-0 ${
@@ -186,11 +167,9 @@ export const Act2CutsceneOverlay: React.FC<Act2CutsceneOverlayProps> = ({
                 ? 'bg-[#D2372A] text-white'
                 : beat.accent === 'siren'
                   ? strobeRed
-                    ? 'bg-[#ff1e38] text-white'
+                    ? 'bg-[#D2372A] text-white'
                     : 'bg-blue-600 text-white'
-                  : beat.accent === 'cyan'
-                    ? 'bg-cyan-400 text-black'
-                    : 'bg-amber-400 text-black'
+                  : 'bg-amber-400 text-black'
             }`}
           >
             <span className="skew-x-12 inline-block">{beat.actTag}</span>
@@ -199,15 +178,15 @@ export const Act2CutsceneOverlay: React.FC<Act2CutsceneOverlayProps> = ({
             <div className="font-display italic font-black text-base sm:text-xl uppercase tracking-wide text-white truncate leading-none">
               {beat.headline}
             </div>
-            <div className="mt-1 flex items-center gap-1.5 text-[10px] font-mono-num font-bold uppercase tracking-[0.2em] text-zinc-400 truncate">
-              {beat.accent === 'siren' ? (
-                <Siren className="h-3 w-3 text-[#ff2e4c] shrink-0" />
-              ) : beat.accent === 'crimson' ? (
+            <div className="mt-1 flex items-center gap-1.5 text-[10px] font-mono-num font-bold uppercase tracking-[0.18em] text-zinc-400 truncate">
+              {beat.stage === 'police_bust' ? (
+                <Siren className="h-3 w-3 text-[#ff4b3e] shrink-0" />
+              ) : beat.stage === 'pink_slip_handover' ? (
                 <ShieldAlert className="h-3 w-3 text-[#D2372A] shrink-0" />
-              ) : beat.stage === 'safehouse_arrival' ? (
-                <Warehouse className="h-3 w-3 text-amber-400 shrink-0" />
+              ) : beat.stage === 'precinct_pickup' ? (
+                <Building2 className="h-3 w-3 text-amber-400 shrink-0" />
               ) : (
-                <Flame className="h-3 w-3 text-cyan-400 shrink-0" />
+                <Warehouse className="h-3 w-3 text-amber-400 shrink-0" />
               )}
               <span className="truncate">{beat.statusStamp}</span>
             </div>
@@ -224,41 +203,56 @@ export const Act2CutsceneOverlay: React.FC<Act2CutsceneOverlayProps> = ({
         </button>
       </div>
 
-      {/* BOTTOM WIDESCREEN CINEMA BAR WITH SUBTITLES & SCENE STEPPER */}
-      <div className="pointer-events-auto border-t border-white/14 bg-black/94 px-5 py-4 sm:px-8 sm:py-5">
+      {/* BOTTOM WIDESCREEN CINEMA BAR WITH DOCUMENTARY PORTRAIT & SUBTITLES */}
+      <div className="pointer-events-auto border-t border-white/12 bg-black/94 px-5 py-4 sm:px-8 sm:py-5">
         <div className="mx-auto max-w-5xl">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2">
-              <Radio
-                className={`h-3.5 w-3.5 ${
-                  beat.accent === 'crimson'
-                    ? 'text-[#D2372A]'
-                    : beat.accent === 'siren'
-                      ? 'text-blue-400'
-                      : beat.accent === 'cyan'
-                        ? 'text-cyan-400'
-                        : 'text-amber-400'
-                }`}
+          <div className="flex items-start gap-4">
+            <div className="h-16 w-14 sm:h-20 sm:w-16 shrink-0 overflow-hidden border border-zinc-700 bg-zinc-900">
+              <img
+                src={beat.portraitUrl}
+                alt={beat.speaker}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover object-top"
               />
-              <span className="font-display italic font-extrabold text-sm sm:text-base uppercase tracking-wide text-white">
-                {beat.speaker}
-              </span>
-              <span aria-hidden="true" className="text-zinc-600">·</span>
-              <span className="font-mono-num text-[11px] uppercase tracking-wider text-zinc-400">
-                {beat.role}
-              </span>
             </div>
-            <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">
-              SPACE / ENTER · NEXT BEAT
-            </span>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
+                  {beat.stage === 'safehouse_drive_in' ? (
+                    <PhoneCall className="h-3.5 w-3.5 text-amber-400" />
+                  ) : (
+                    <Radio
+                      className={`h-3.5 w-3.5 ${
+                        beat.accent === 'crimson'
+                          ? 'text-[#D2372A]'
+                          : beat.accent === 'siren'
+                            ? 'text-blue-400'
+                            : 'text-amber-400'
+                      }`}
+                    />
+                  )}
+                  <span className="font-display italic font-extrabold text-sm sm:text-base uppercase tracking-wide text-white">
+                    {beat.speaker}
+                  </span>
+                  <span aria-hidden="true" className="text-zinc-600">·</span>
+                  <span className="font-mono-num text-[11px] uppercase tracking-wider text-zinc-400">
+                    {beat.role}
+                  </span>
+                </div>
+                <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500">
+                  SPACE / ENTER · NEXT SCENE
+                </span>
+              </div>
+
+              <p className="mt-1.5 font-display italic font-bold text-base sm:text-xl leading-snug text-zinc-100">
+                {beat.dialogue}
+              </p>
+            </div>
           </div>
 
-          <p className="mt-2 font-display italic font-bold text-base sm:text-xl leading-snug text-zinc-100">
-            {beat.dialogue}
-          </p>
-
           <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
-            {/* 5-Beat Progress Segments */}
+            {/* 4-Scene Progress Segments */}
             <div className="flex items-center gap-1.5 flex-1 min-w-[180px] max-w-md">
               {ACT2_BEATS.map((b, idx) => (
                 <div key={b.stage} className="h-1.5 flex-1 bg-zinc-800 overflow-hidden">
@@ -283,7 +277,7 @@ export const Act2CutsceneOverlay: React.FC<Act2CutsceneOverlayProps> = ({
               onClick={handleAdvance}
               className="flex items-center gap-1.5 bg-[#D2372A] px-5 py-2 text-xs font-black uppercase tracking-wider text-white transition-colors hover:bg-[#e54436] cursor-pointer whitespace-nowrap"
             >
-              <span>{beatIdx < ACT2_BEATS.length - 1 ? 'Next Scene' : 'Enter Starter Garage'}</span>
+              <span>{beatIdx < ACT2_BEATS.length - 1 ? 'Next Scene' : 'Open Car-Lot Lineup'}</span>
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
