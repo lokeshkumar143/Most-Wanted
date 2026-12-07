@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Flame, Gauge, MapPin, ShieldAlert, Zap } from 'lucide-react';
 import { GameLogo } from './GameLogo';
 
@@ -57,37 +57,52 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({ onComplete }) => {
   const [tipIndex, setTipIndex] = useState(() => Math.floor(Math.random() * DRIVING_TIPS.length));
   const [fadingOut, setFadingOut] = useState(false);
 
-  useEffect(() => {
-    let rafId = 0;
-    const start = performance.now();
-    const totalMs = 2350;
-    let finished = false;
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+  const finishedRef = useRef(false);
 
-    const tick = (now: number) => {
-      const elapsed = now - start;
+  useEffect(() => {
+    const start = performance.now();
+    const totalMs = 2100;
+    let holdTimer: number | undefined;
+    let fadeTimer: number | undefined;
+
+    const triggerFinish = () => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+      setProgress(100);
+      holdTimer = window.setTimeout(() => {
+        setFadingOut(true);
+        fadeTimer = window.setTimeout(() => {
+          onCompleteRef.current();
+        }, 380);
+      }, 180);
+    };
+
+    const tick = () => {
+      if (finishedRef.current) return;
+      const elapsed = performance.now() - start;
       const t = Math.min(1, elapsed / totalMs);
-      // Smooth tachometer rev curve: brisk initial spool, brief mid-gear pull, snap to 100%
       const eased =
         t < 0.7
           ? (t / 0.7) * 0.76
           : 0.76 + Math.pow((t - 0.7) / 0.3, 0.78) * 0.24;
       const pct = Math.min(100, Math.round(eased * 100));
       setProgress(pct);
-
-      if (t >= 1 && !finished) {
-        finished = true;
-        window.setTimeout(() => {
-          setFadingOut(true);
-          window.setTimeout(onComplete, 420);
-        }, 220);
-        return;
+      if (t >= 1) {
+        triggerFinish();
       }
-      rafId = requestAnimationFrame(tick);
     };
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [onComplete]);
+    const intervalId = window.setInterval(tick, 32);
+    tick();
+
+    return () => {
+      window.clearInterval(intervalId);
+      if (holdTimer !== undefined) window.clearTimeout(holdTimer);
+      if (fadeTimer !== undefined) window.clearTimeout(fadeTimer);
+    };
+  }, []);
 
   // Rotate driving tips smoothly during load
   useEffect(() => {
@@ -97,18 +112,19 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({ onComplete }) => {
     return () => window.clearInterval(id);
   }, []);
 
-  // Optional quick skip once past 60% via Enter/Space
+  // Optional quick skip via Enter/Space once past 50%
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.code === 'Enter' || e.code === 'Space') && progress >= 60 && !fadingOut) {
+      if ((e.code === 'Enter' || e.code === 'Space') && progress >= 50 && !finishedRef.current) {
+        finishedRef.current = true;
         setProgress(100);
         setFadingOut(true);
-        window.setTimeout(onComplete, 260);
+        window.setTimeout(() => onCompleteRef.current(), 220);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [progress, fadingOut, onComplete]);
+  }, [progress]);
 
   const stageLabel =
     STAGE_LABELS.reduce(

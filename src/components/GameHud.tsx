@@ -60,6 +60,7 @@ interface GameHudProps {
   onOpenSafehouse: (
     tab: 'blacklist' | 'garage' | 'performance' | 'body' | 'dealership' | 'challenges' | 'rapsheet',
   ) => void;
+  onOpenBlacklist?: () => void;
   onTriggerPursuit: () => void;
   onInteractPrompt: (prompt: NonNullable<HudSnapshot['nearbyPrompt']>) => void;
   onCancelActivity: () => void;
@@ -110,6 +111,7 @@ export function GameHud({
   onOpenMap,
   onUploadMap,
   onOpenSafehouse,
+  onOpenBlacklist,
   onTriggerPursuit,
   onInteractPrompt,
   onCancelActivity,
@@ -632,6 +634,27 @@ export function GameHud({
           ctx.lineWidth = 1.2;
           ctx.stroke();
           ctx.restore();
+        } else if (m.kind === 'rival') {
+          // High-visibility roaming Blacklist Boss diamond + #rank stamp
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.beginPath();
+          ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255, 46, 76, 0.28)';
+          ctx.fill();
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = '#ff2e4c';
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 1.8;
+          ctx.fillRect(-5.4, -5.4, 10.8, 10.8);
+          ctx.strokeRect(-5.4, -5.4, 10.8, 10.8);
+          ctx.rotate(-Math.PI / 4);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '900 7.5px monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(m.rank ? `${m.rank}` : 'B', 0, 0.5);
+          ctx.restore();
         } else if (m.kind === 'racer') {
           ctx.save();
           ctx.translate(mx, my);
@@ -894,11 +917,11 @@ export function GameHud({
                 <span className="hidden md:inline">Garage</span>
               </button>
               <button
-                onClick={() => onOpenSafehouse('blacklist')}
+                onClick={() => (onOpenBlacklist ? onOpenBlacklist() : onOpenSafehouse('blacklist'))}
                 className="flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#cbd5e1] hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
-                title="Blacklist Career Events"
+                title="Open Blacklist Rivals Dossier & Live Activity Feed"
               >
-                <Trophy className="w-3.5 h-3.5 text-[#c8ff00]" />
+                <Trophy className="w-3.5 h-3.5 text-[#ff2e4c]" />
                 <span className="hidden lg:inline">Blacklist</span>
               </button>
               <button
@@ -1510,16 +1533,32 @@ export function GameHud({
           {hud.nearbyPrompt && (
             <button
               onClick={() => onInteractPrompt(hud.nearbyPrompt!)}
-              className="pointer-events-auto flex items-center gap-3 px-5 py-3 bg-[#090d15]/94 hover:bg-[#131924] border border-[#ff2e4c]/70 rounded-xl text-left transition-colors cursor-pointer"
+              className={`pointer-events-auto flex items-center gap-3 px-5 py-3 rounded-xl text-left transition-colors cursor-pointer ${
+                hud.nearbyPrompt.type === 'rival'
+                  ? 'bg-[#17090e]/95 hover:bg-[#240d15] border-2 border-[#ff2e4c] shadow-[0_0_24px_rgba(255,46,76,0.4)]'
+                  : 'bg-[#090d15]/94 hover:bg-[#131924] border border-[#ff2e4c]/70'
+              }`}
             >
-              <span className="w-7 h-7 rounded-md bg-[#ff2e4c] text-white font-mono-num font-bold text-xs flex items-center justify-center shrink-0">
+              <span
+                className={`w-8 h-8 rounded-md font-mono-num font-black text-xs flex items-center justify-center shrink-0 ${
+                  hud.nearbyPrompt.type === 'rival'
+                    ? 'bg-amber-400 text-black'
+                    : 'bg-[#ff2e4c] text-white'
+                }`}
+              >
                 E
               </span>
               <div>
-                <div className="font-display italic font-bold text-lg text-white uppercase leading-none">
+                <div className="font-display italic font-black text-lg text-white uppercase leading-none">
                   {hud.nearbyPrompt.title}
                 </div>
-                <div className="text-xs text-[#94a3b8] mt-0.5">{hud.nearbyPrompt.subtitle}</div>
+                <div
+                  className={`text-xs mt-0.5 ${
+                    hud.nearbyPrompt.type === 'rival' ? 'text-amber-300 font-semibold' : 'text-[#94a3b8]'
+                  }`}
+                >
+                  {hud.nearbyPrompt.subtitle}
+                </div>
               </div>
             </button>
           )}

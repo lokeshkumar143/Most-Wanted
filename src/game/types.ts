@@ -213,8 +213,10 @@ export interface RapSheetStats {
 export interface CareerState {
   started: boolean;
   prologueDone: boolean;
+  storyIntroSeen?: boolean;
   storyChapter: StoryChapterId;
   cash: number;
+  rep: number;
   bounty: number;
   currentTargetRank: number; // 15 down to 1, 0 = defeated Razor / completed
   finalEscapeActive: boolean;
@@ -223,6 +225,8 @@ export interface CareerState {
   activeCarId: string;
   completedEventIds: string[];
   completedMilestoneIds: string[];
+  discoveredShortcuts: string[];
+  topSpeedKmh: number;
   defeatedRanks: number[];
   completedChallengeIds: string[];
   getOutOfJailPasses: number;
@@ -286,6 +290,7 @@ export interface MinimapEntity {
   kind:
     | 'player'
     | 'racer'
+    | 'rival'
     | 'cop'
     | 'rhino'
     | 'heli'
@@ -300,6 +305,27 @@ export interface MinimapEntity {
     | 'train'
     | 'station';
   label?: string;
+  rank?: number;
+}
+
+export type RivalActivityKind =
+  | 'garage_tuning'
+  | 'dock_drifting'
+  | 'highway_nitrous'
+  | 'heat_evasion'
+  | 'basement_meet'
+  | 'alley_run';
+
+export interface RivalStandoffHud {
+  active: boolean;
+  rivalRank: number;
+  rivalName: string;
+  rivalAlias: string;
+  carLabel: string;
+  territory: string;
+  quote: string;
+  countdownText: string;
+  progress: number; // 0..1
 }
 
 export type CameraMode = 'chase' | 'hood' | 'cinematic' | 'far' | 'drift';
@@ -349,11 +375,13 @@ export interface HudSnapshot {
   freeLookLocked: boolean;
   weather: WeatherHudState;
   nearbyPrompt: {
-    type: 'event' | 'safehouse' | 'shop' | 'bridge';
+    type: 'event' | 'safehouse' | 'shop' | 'bridge' | 'rival';
     id: string;
     title: string;
     subtitle: string;
+    rivalRank?: number;
   } | null;
+  standoff?: RivalStandoffHud | null;
   pursuit: ActivePursuitHud;
   race: ActiveRaceHud | null;
   minimap: MinimapEntity[];

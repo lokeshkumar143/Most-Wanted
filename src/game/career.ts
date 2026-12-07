@@ -60,8 +60,10 @@ export function createInitialCareer(): CareerState {
   return {
     started: false,
     prologueDone: false,
+    storyIntroSeen: false,
     storyChapter: 'ch1_arrival',
     cash: 65000,
+    rep: 0,
     bounty: 0,
     currentTargetRank: 15,
     finalEscapeActive: false,
@@ -70,6 +72,8 @@ export function createInitialCareer(): CareerState {
     activeCarId: m3.instanceId,
     completedEventIds: [],
     completedMilestoneIds: [],
+    discoveredShortcuts: [],
+    topSpeedKmh: 0,
     defeatedRanks: [],
     completedChallengeIds: [],
     getOutOfJailPasses: 1,
@@ -102,6 +106,13 @@ export function loadCareer(): CareerState {
     }
     return {
       ...parsed,
+      rep: typeof parsed.rep === 'number' ? parsed.rep : Math.round((parsed.bounty ?? 0) * 0.5),
+      storyIntroSeen: Boolean(parsed.storyIntroSeen ?? parsed.started),
+      discoveredShortcuts: Array.isArray(parsed.discoveredShortcuts) ? parsed.discoveredShortcuts : [],
+      topSpeedKmh:
+        typeof parsed.topSpeedKmh === 'number'
+          ? parsed.topSpeedKmh
+          : Math.round((parsed.rapSheet?.topSpeedMph ?? 0) * 1.609),
       ownedCars: parsed.ownedCars.map((c) => {
         const canonicalSpecId = resolveCarSpecId(c.specId);
         return {

@@ -7,11 +7,15 @@ import {
   StarterCarPickerModal,
   StoryBeatModal,
 } from './components/CareerOverlays';
+import { BlacklistDashboardModal } from './components/BlacklistDashboardModal';
 import { GameHud } from './components/GameHud';
 import { LoadingScreen } from './components/LoadingScreen';
+import { RivalStandoffOverlay } from './components/RivalStandoffOverlay';
 import { SafehouseModal, type SafehouseTab } from './components/SafehouseModal';
+import { StoryIntroModal } from './components/StoryIntroModal';
 import { TitleScreen } from './components/TitleScreen';
 import { WorldMapModal } from './components/WorldMapModal';
+import { getRivalIntel } from './game/blacklistIntel';
 import {
   createOwnedCar,
   generateRewardMarkers,
@@ -57,6 +61,8 @@ import type {
 type OverlayState =
   | { kind: 'loading' }
   | { kind: 'title' }
+  | { kind: 'storyIntro'; nextAction: 'career' | 'title' }
+  | { kind: 'blacklist'; returnTo: 'title' | 'playing' }
   | { kind: 'playing' }
   | { kind: 'pause' }
   | { kind: 'map' }
@@ -151,13 +157,22 @@ export default function App() {
     const eng = engineRef.current;
     if (!eng) return;
     if (mapModalOpen) {
-      eng.setViewMode(overlay.kind === 'title' || overlay.kind === 'loading' ? 'title' : 'paused');
+      eng.setViewMode(
+        overlay.kind === 'title' || overlay.kind === 'loading' || overlay.kind === 'storyIntro'
+          ? 'title'
+          : 'paused',
+      );
       return;
     }
-    if (overlay.kind === 'title' || overlay.kind === 'loading') eng.setViewMode('title');
-    else if (overlay.kind === 'playing') eng.setViewMode('playing');
-    else if (overlay.kind === 'safehouse') eng.setViewMode('garage');
-    else eng.setViewMode('paused');
+    if (overlay.kind === 'title' || overlay.kind === 'loading' || overlay.kind === 'storyIntro') {
+      eng.setViewMode('title');
+    } else if (overlay.kind === 'playing') {
+      eng.setViewMode('playing');
+    } else if (overlay.kind === 'safehouse' || overlay.kind === 'blacklist') {
+      eng.setViewMode('garage');
+    } else {
+      eng.setViewMode('paused');
+    }
   }, [overlay.kind, mapModalOpen]);
 
   // Evaluate Blacklist pursuit milestones whenever a pursuit ends or speed camera triggers
@@ -204,25 +219,60 @@ export default function App() {
     const engine = new MostWantedEngine(mount, initialCar, {
       onHudUpdate: (snapshot) => {
         setHud(snapshot);
-        // Track top recorded speed silently on Rap Sheet
-        if (snapshot.speedMph > careerRef.current.rapSheet.topSpeedMph) {
+        // Track top recorded speed silently on Rap Sheet & Blacklist Milestones
+        if (
+          snapshot.speedMph > careerRef.current.rapSheet.topSpeedMph ||
+          snapshot.speedKmh > careerRef.current.topSpeedKmh
+        ) {
           setCareer((prev) => {
-            if (snapshot.speedMph <= prev.rapSheet.topSpeedMph) return prev;
+            if (
+              snapshot.speedMph <= prev.rapSheet.topSpeedMph &&
+              snapshot.speedKmh <= prev.topSpeedKmh
+            ) {
+              return prev;
+            }
             const next = {
               ...prev,
-              rapSheet: { ...prev.rapSheet, topSpeedMph: snapshot.speedMph },
+              topSpeedKmh: Math.max(prev.topSpeedKmh, snapshot.speedKmh),
+              rapSheet: {
+                ...prev.rapSheet,
+                topSpeedMph: Math.max(prev.rapSheet.topSpeedMph, snapshot.speedMph),
+              },
             };
             saveCareer(next);
             return next;
           });
         }
       },
+      onShortcutDiscovered: (edgeId, streetName) => {
+        commitCareer((prev) => {
+          if (prev.discoveredShortcuts.includes(edgeId)) return prev;
+          engineRef.current?.showBanner(
+            `NEW SHORTCUT DISCOVERED · ${streetName.toUpperCase()} (+850 REP)`,
+            'cyan',
+            2.8,
+          );
+          return {
+            ...prev,
+            rep: prev.rep + 850,
+            discoveredShortcuts: [...prev.discoveredShortcuts, edgeId],
+          };
+        });
+      },
+      onRepEarned: (repDelta) => {
+        if (repDelta <= 0) return;
+        commitCareer((prev) => ({
+          ...prev,
+          rep: prev.rep + repDelta,
+        }));
+      },
       onSpeedCameraHit: (speedMph) => {
         commitCareer((prev) => {
           const ev = evaluateMilestones(prev, { speedCamera: speedMph });
-          if (ev.newlyCompletedLabels.length === 0) return prev;
+          const speedRep = Math.round(speedMph * 4);
           return {
             ...prev,
+            rep: prev.rep + speedRep,
             bounty: prev.bounty + ev.bonusBounty,
             completedMilestoneIds: ev.updatedIds,
             rapSheet: {
@@ -233,6 +283,19 @@ export default function App() {
         });
       },
       onInteractPrompt: (prompt) => {
+        if (prompt.type === 'rival' && prompt.rivalRank) {
+          const rival = BLACKLIST_RIVALS.find((r) => r.rank === prompt.rivalRank);
+          const bossEv =
+            RACE_EVENTS.find((e) => e.bossRank === prompt.rivalRank) ??
+            RACE_EVENTS.find((e) => e.isBossEvent);
+          if (rival && bossEv) {
+            lastEventRef.current = bossEv;
+            lastChallengeRef.current = null;
+            engineRef.current?.startRaceEvent(bossEv, getActiveCar(careerRef.current));
+            setOverlay({ kind: 'playing' });
+          }
+          return;
+        }
         if (prompt.id === 'safehouse') setOverlay({ kind: 'safehouse', tab: 'garage' });
         else if (prompt.id === 'dealership') setOverlay({ kind: 'safehouse', tab: 'dealership' });
         else if (prompt.id === 'performance') setOverlay({ kind: 'safehouse', tab: 'performance' });
@@ -287,10 +350,17 @@ export default function App() {
               ? [...prev.completedChallengeIds, result.challengeId]
               : prev.completedChallengeIds;
 
+          const bossRep =
+            result.isBossEvent && result.won && result.bossRank
+              ? getRivalIntel(result.bossRank).winRepReward
+              : 0;
+          const raceRep = bossRep > 0 ? bossRep : result.won ? 2400 : 450;
+
           return {
             ...prev,
             cash: prev.cash + result.cashEarned,
             bounty: prev.bounty + result.bountyEarned,
+            rep: prev.rep + raceRep,
             completedEventIds,
             completedChallengeIds,
             rapSheet: {
@@ -432,10 +502,15 @@ export default function App() {
   // Keep 3D active vehicle mesh synced whenever active car or overlay exits garage preview
   const activeCar = getActiveCar(career);
   useEffect(() => {
-    if (overlay.kind !== 'safehouse') {
+    if (overlay.kind !== 'safehouse' && overlay.kind !== 'blacklist') {
       engineRef.current?.rebuildPlayerCar(activeCar);
     }
   }, [activeCar, overlay.kind]);
+
+  // Keep in-world roaming Blacklist rivals synced with defeated progress
+  useEffect(() => {
+    engineRef.current?.setDefeatedBlacklistRanks(career.defeatedRanks, career.currentTargetRank);
+  }, [career.defeatedRanks, career.currentTargetRank]);
 
   // Global keyboard shortcuts: M to mute audio, Tab to toggle Rockport World Map
   useEffect(() => {
@@ -464,14 +539,32 @@ export default function App() {
 
   const handleStartCareer = useCallback(() => {
     engineRef.current?.sound.unlock();
-    if (!career.prologueDone) {
+    if (!career.storyIntroSeen && !career.prologueDone) {
+      setOverlay({ kind: 'storyIntro', nextAction: 'career' });
+    } else if (!career.prologueDone) {
       setOverlay({ kind: 'story', chapter: 'ch1_arrival' });
     } else if (career.finalEscapeActive && !career.finalEscapeDone) {
       setOverlay({ kind: 'story', chapter: 'ch7_escape' });
     } else {
       setOverlay({ kind: 'playing' });
     }
-  }, [career.prologueDone, career.finalEscapeActive, career.finalEscapeDone]);
+  }, [career.storyIntroSeen, career.prologueDone, career.finalEscapeActive, career.finalEscapeDone]);
+
+  const handleCompleteStoryIntro = useCallback(
+    (nextAction: 'career' | 'title') => {
+      commitCareer((prev) => (prev.storyIntroSeen ? prev : { ...prev, storyIntroSeen: true }));
+      if (nextAction === 'career') {
+        if (!careerRef.current.prologueDone) {
+          setOverlay({ kind: 'story', chapter: 'ch1_arrival' });
+        } else {
+          setOverlay({ kind: 'playing' });
+        }
+      } else {
+        setOverlay({ kind: 'title' });
+      }
+    },
+    [commitCareer],
+  );
 
   const handleEnterFreeRoam = useCallback(() => {
     engineRef.current?.sound.unlock();
@@ -739,6 +832,18 @@ export default function App() {
     setOverlay({ kind: 'playing' });
   }, []);
 
+  const handleChallengeRivalByRank = useCallback(
+    (rank: number) => {
+      const bossEv =
+        RACE_EVENTS.find((e) => e.bossRank === rank) ??
+        RACE_EVENTS.find((e) => e.isBossEvent);
+      if (bossEv) {
+        handleLaunchEvent(bossEv);
+      }
+    },
+    [handleLaunchEvent],
+  );
+
   const handleLaunchChallenge = useCallback((ch: ChallengeMission) => {
     lastChallengeRef.current = ch;
     lastEventRef.current = null;
@@ -771,16 +876,9 @@ export default function App() {
     engineRef.current?.setWeatherMode(mode);
   }, []);
 
-  const handleQuickCustomize = useCallback(
-    (patch: Partial<CarVisuals>, cue: GarageFeedbackCue) => {
-      const active = getActiveCar(careerRef.current);
-      const spec = getCarSpec(active.specId);
-      const nextVisuals = normalizeCarVisuals({ ...active.visuals, ...patch }, active.specId);
-      handleUpdateVisuals(active.instanceId, patch);
-      engineRef.current?.previewVehicle(spec, nextVisuals, active.upgrades, cue);
-    },
-    [handleUpdateVisuals],
-  );
+  const handleLoadingComplete = useCallback(() => {
+    setOverlay({ kind: 'title' });
+  }, []);
 
   const activeSpec = getCarSpec(activeCar.specId);
   const liveWeatherMode = hud?.weather?.mode ?? weatherMode;
@@ -791,26 +889,32 @@ export default function App() {
       <div ref={canvasMountRef} className="fixed inset-0 w-full h-full" />
 
       {overlay.kind === 'loading' && (
-        <LoadingScreen onComplete={() => setOverlay({ kind: 'title' })} />
+        <LoadingScreen onComplete={handleLoadingComplete} />
       )}
 
       {overlay.kind === 'title' && (
         <TitleScreen
           career={career}
-          activeCar={activeCar}
           activeSpec={activeSpec}
           weatherMode={liveWeatherMode}
           onSetWeatherMode={handleSetWeatherMode}
-          onQuickCustomize={handleQuickCustomize}
           onContinueCareer={handleStartCareer}
           onNewCareer={() => {
             handleResetCareer();
-            handleStartCareer();
+            setOverlay({ kind: 'storyIntro', nextAction: 'career' });
           }}
           onFreeRoam={handleEnterFreeRoam}
           onOpenGarage={() => {
             engineRef.current?.sound.unlock();
             setOverlay({ kind: 'safehouse', tab: 'garage' });
+          }}
+          onOpenBlacklist={() => {
+            engineRef.current?.sound.unlock();
+            setOverlay({ kind: 'blacklist', returnTo: 'title' });
+          }}
+          onOpenStoryIntro={() => {
+            engineRef.current?.sound.unlock();
+            setOverlay({ kind: 'storyIntro', nextAction: 'title' });
           }}
           onOpenChallenges={() => {
             engineRef.current?.sound.unlock();
@@ -820,7 +924,47 @@ export default function App() {
         />
       )}
 
-      {overlay.kind === 'playing' && hud && (
+      {overlay.kind === 'storyIntro' && (
+        <StoryIntroModal
+          onComplete={() => handleCompleteStoryIntro(overlay.nextAction)}
+          onSkip={() => handleCompleteStoryIntro(overlay.nextAction)}
+        />
+      )}
+
+      {overlay.kind === 'blacklist' && (
+        <BlacklistDashboardModal
+          career={career}
+          onClose={() => {
+            engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
+            setOverlay({ kind: overlay.returnTo });
+          }}
+          onChallengeRival={(_rival, ev) => {
+            handleLaunchEvent(ev);
+          }}
+          onTrackRivalGps={(rival, x, z, label) => {
+            engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
+            engineRef.current?.setGpsTarget({ x, z, label: `#${rival.rank} ${rival.name} · ${label}` });
+            engineRef.current?.showBanner(
+              `TRACKING BLACKLIST #${rival.rank} ${rival.name.toUpperCase()} — ${label.toUpperCase()}`,
+              'amber',
+              2.8,
+            );
+            setOverlay({ kind: 'playing' });
+          }}
+          onPreviewRivalCar={(spec, visuals) => {
+            engineRef.current?.previewVehicle(spec, visuals);
+          }}
+        />
+      )}
+
+      {overlay.kind === 'playing' && hud && hud.standoff?.active && (
+        <RivalStandoffOverlay
+          standoff={hud.standoff}
+          onSkip={() => engineRef.current?.skipStandoff()}
+        />
+      )}
+
+      {overlay.kind === 'playing' && hud && !hud.standoff?.active && (
         <GameHud
           hud={hud}
           career={career}
@@ -835,8 +979,13 @@ export default function App() {
           onOpenMap={() => setMapModalOpen(true)}
           onUploadMap={handleUploadMap}
           onOpenSafehouse={(tab) => setOverlay({ kind: 'safehouse', tab })}
+          onOpenBlacklist={() => setOverlay({ kind: 'blacklist', returnTo: 'playing' })}
           onTriggerPursuit={handleStartPursuit}
           onInteractPrompt={(prompt) => {
+            if (prompt.type === 'rival' && prompt.rivalRank) {
+              handleChallengeRivalByRank(prompt.rivalRank);
+              return;
+            }
             if (prompt.id === 'safehouse') setOverlay({ kind: 'safehouse', tab: 'garage' });
             else if (prompt.id === 'dealership') setOverlay({ kind: 'safehouse', tab: 'dealership' });
             else if (prompt.id === 'performance') setOverlay({ kind: 'safehouse', tab: 'performance' });

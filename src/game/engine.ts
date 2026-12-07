@@ -17,6 +17,7 @@ import {
   RACE_EVENTS,
   SAFEHOUSE_POS,
 } from './data';
+import { getRivalIntel } from './blacklistIntel';
 import type {
   ActivePursuitHud,
   ActiveRaceHud,
@@ -35,6 +36,7 @@ import type {
   PursuitStage,
   RaceEvent,
   RaceFinishResult,
+  RivalStandoffHud,
   WeatherHudState,
   WeatherMode,
 } from './types';
@@ -214,6 +216,24 @@ interface Particle {
   color: THREE.Color;
 }
 
+interface RoamingRival {
+  rank: number;
+  name: string;
+  alias: string;
+  carLabel: string;
+  territory: string;
+  rig: BuiltCarRig;
+  badgeSprite: THREE.Sprite;
+  badgeTexture: THREE.CanvasTexture;
+  route: Array<{ x: number; z: number }>;
+  segIdx: number;
+  segT: number;
+  x: number;
+  z: number;
+  heading: number;
+  speed: number;
+}
+
 export interface EngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
   onRaceFinish: (result: RaceFinishResult) => void;
@@ -221,6 +241,8 @@ export interface EngineCallbacks {
   onInteractPrompt: (prompt: NonNullable<HudSnapshot['nearbyPrompt']>) => void;
   onSpeedCameraHit: (speedMph: number) => void;
   onOpenPause: () => void;
+  onShortcutDiscovered?: (edgeId: string, streetName: string) => void;
+  onRepEarned?: (repDelta: number, reason: string) => void;
 }
 
 export type EngineViewMode = 'title' | 'playing' | 'garage' | 'paused';
@@ -401,9 +423,23 @@ export class MostWantedEngine {
   private helicopter: ReturnType<typeof buildPoliceHelicopter>;
   private heliActive = false;
 
-  // Civilian traffic, roaming Rockport PD Patrols & Live Road Accident Scenes
+  // Civilian traffic, roaming Rockport PD Patrols, Roaming Blacklist Rivals & Live Road Accident Scenes
   private traffic: TrafficCar[] = [];
   private patrolCops: TrafficCar[] = [];
+  private roamingRivals: RoamingRival[] = [];
+  private defeatedBlacklistRanks: number[] = [];
+  private targetBlacklistRank = 15;
+  private standoffTimer = 0;
+  private standoffDuration = 4.2;
+  private standoffLastBeepSec = 4;
+  private standoffRival: {
+    rank: number;
+    name: string;
+    alias: string;
+    carLabel: string;
+    territory: string;
+    quote: string;
+  } | null = null;
   private accidents: AccidentScene[] = [];
   private nearMissStreak = 0;
   private nearMissStreakTimer = 0;
@@ -589,10 +625,11 @@ export class MostWantedEngine {
       this.signalByNodeId.set(sig.nodeId, sig);
     }
 
-    // Build Streaming Civilian Traffic, Free-Roam Police Patrols & Real-World Road Accident Scenes!
+    // Build Streaming Civilian Traffic, Free-Roam Police Patrols, Roaming Blacklist Rivals & Accident Scenes!
     this.spawnTraffic();
     this.spawnPatrolCops();
     this.spawnAccidents();
+    this.rebuildRoamingRivals();
 
     // Build Pooled Instanced Particle System
     const pGeo = new THREE.DodecahedronGeometry(0.42, 0);
@@ -2322,23 +2359,30 @@ export class MostWantedEngine {
     this.pTirePunctureSec = 0;
     this.pGear = 1;
 
-    const startWp = event.waypoints[0];
-    const nextWp = event.waypoints[1];
-    const startHeading = Math.atan2(nextWp.x - startWp.x, nextWp.z - startWp.z);
-    this.teleportTo(startWp.x, startWp.z, startHeading);
-
-    // Spawn AI opponents
-    const rightX = Math.cos(startHeading);
-    const rightZ = -Math.sin(startHeading);
-    const fwdX = Math.sin(startHeading);
-    const fwdZ = Math.cos(startHeading);
-
     const bossRival = event.bossRank
       ? BLACKLIST_RIVALS.find((r) => r.rank === event.bossRank)
       : event.isPrologueRazor
         ? BLACKLIST_RIVALS.find((r) => r.rank === 1)
         : null;
 
+    const triggerStandoff = Boolean(bossRival && (event.isBossEvent || event.isPrologueRazor));
+
+    const startWp = event.waypoints[0];
+    const nextWp = event.waypoints[1];
+    const startHeading = Math.atan2(nextWp.x - startWp.x, nextWp.z - startWp.z);
+    const rightX = Math.cos(startHeading);
+    const rightZ = -Math.sin(startHeading);
+    const fwdX = Math.sin(startHeading);
+    const fwdZ = Math.cos(startHeading);
+
+    // Side-by-side dramatic starting grid for Blacklist Boss Showdowns!
+    if (triggerStandoff) {
+      this.teleportTo(startWp.x - rightX * 2.35, startWp.z - rightZ * 2.35, startHeading);
+    } else {
+      this.teleportTo(startWp.x, startWp.z, startHeading);
+    }
+
+    // Spawn AI opponents
     for (let i = 0; i < event.opponentsCount; i++) {
       const rivalSpec =
         i === 0 && bossRival
@@ -2360,11 +2404,12 @@ export class MostWantedEngine {
         : rivalVisuals;
 
       const rig = buildVehicleMesh(finalSpec, finalVis, { maxAniso: this.maxAniso });
-      const laneOff = i % 2 === 0 ? 4.2 : -4.2;
-      const backOff = -7 * (Math.floor(i / 2) + 1);
+      const laneOff = triggerStandoff && i === 0 ? 2.35 : i % 2 === 0 ? 4.2 : -4.2;
+      const backOff = triggerStandoff && i === 0 ? 0 : -7 * (Math.floor(i / 2) + 1);
       const ax = startWp.x + rightX * laneOff + fwdX * backOff;
       const az = startWp.z + rightZ * laneOff + fwdZ * backOff;
-      rig.group.position.set(ax, 0, az);
+      const ay = getRockportGroundHeight(ax, az);
+      rig.group.position.set(ax, ay, az);
       rig.group.rotation.y = startHeading;
       this.scene.add(rig.group);
 
@@ -2389,17 +2434,273 @@ export class MostWantedEngine {
       });
     }
 
+    if (triggerStandoff && bossRival) {
+      const intel = getRivalIntel(bossRival.rank);
+      const spec = getCarSpec(bossRival.carSpecId);
+      this.standoffTimer = this.standoffDuration;
+      this.standoffLastBeepSec = 4;
+      this.standoffRival = {
+        rank: bossRival.rank,
+        name: bossRival.name,
+        alias: bossRival.alias,
+        carLabel: `${spec.brand} ${spec.name}`,
+        territory: intel.territoryLabel,
+        quote: bossRival.quote,
+      };
+    } else {
+      this.standoffTimer = 0;
+      this.standoffRival = null;
+    }
+
     this.recomputeDynamicRoute();
     this.updateCheckpointGateMesh();
     this.viewMode = 'playing';
     this.sound.unlock();
-    this.showBanner(
-      event.type === 'drag'
-        ? 'DRAG RACE — SHIFT UP [E] IN GREEN RPM ZONE'
-        : `${event.name.toUpperCase()} — GO!`,
-      'amber',
-      3.0,
-    );
+    if (!triggerStandoff) {
+      this.showBanner(
+        event.type === 'drag'
+          ? 'DRAG RACE — SHIFT UP [E] IN GREEN RPM ZONE'
+          : `${event.name.toUpperCase()} — GO!`,
+        'amber',
+        3.0,
+      );
+    }
+  }
+
+  public skipStandoff() {
+    if (this.standoffTimer <= 0) return;
+    this.standoffTimer = 0;
+    this.standoffRival = null;
+    this.sound.playChime('checkpoint');
+    this.showBanner(`${(this.currentRace?.name ?? 'BLACKLIST SHOWDOWN').toUpperCase()} — GO!`, 'amber', 2.4);
+  }
+
+  public setDefeatedBlacklistRanks(defeatedRanks: number[], targetRank: number) {
+    const keyBefore = `${this.targetBlacklistRank}:${this.defeatedBlacklistRanks.join(',')}`;
+    const keyAfter = `${targetRank}:${defeatedRanks.join(',')}`;
+    if (keyBefore === keyAfter && this.roamingRivals.length > 0) return;
+    this.defeatedBlacklistRanks = [...defeatedRanks];
+    this.targetBlacklistRank = targetRank;
+    this.rebuildRoamingRivals();
+  }
+
+  private createRivalBadgeSprite(rank: number, name: string): {
+    sprite: THREE.Sprite;
+    texture: THREE.CanvasTexture;
+  } {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 84;
+    const ctx = canvas.getContext('2d')!;
+
+    // High-contrast slanted Most Wanted rival callsign tag
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'rgba(8, 11, 18, 0.90)';
+    ctx.beginPath();
+    ctx.moveTo(18, 8);
+    ctx.lineTo(310, 8);
+    ctx.lineTo(298, 66);
+    ctx.lineTo(6, 66);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#ff2e4c';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Rank block
+    ctx.fillStyle = '#ff2e4c';
+    ctx.beginPath();
+    ctx.moveTo(18, 8);
+    ctx.lineTo(96, 8);
+    ctx.lineTo(86, 66);
+    ctx.lineTo(6, 66);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 italic 30px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`#${rank}`, 50, 38);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 italic 24px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(name.toUpperCase(), 106, 30);
+
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = '800 13px monospace';
+    ctx.fillText('BLACKLIST RIVAL · [E]', 106, 53);
+
+    // Downward pointer caret
+    ctx.fillStyle = '#ff2e4c';
+    ctx.beginPath();
+    ctx.moveTo(150, 66);
+    ctx.lineTo(170, 66);
+    ctx.lineTo(160, 82);
+    ctx.closePath();
+    ctx.fill();
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(5.4, 1.42, 1);
+    sprite.position.set(0, 3.65, 0);
+    return { sprite, texture };
+  }
+
+  private clearRoamingRivals() {
+    for (const r of this.roamingRivals) {
+      this.scene.remove(r.rig.group);
+      disposeCarRig(r.rig);
+      r.badgeTexture.dispose();
+      (r.badgeSprite.material as THREE.SpriteMaterial).dispose();
+    }
+    this.roamingRivals = [];
+  }
+
+  private rebuildRoamingRivals() {
+    this.clearRoamingRivals();
+    const defeated = new Set(this.defeatedBlacklistRanks);
+
+    // Choose up to 3 active unchallenged rivals patrolling their home territories
+    const candidateRanks: number[] = [];
+    if (this.targetBlacklistRank > 0 && !defeated.has(this.targetBlacklistRank)) {
+      candidateRanks.push(this.targetBlacklistRank);
+    }
+    const showcaseOrder = [10, 6, 4, 1, 8, 5, 2, 12, 14, 15, 9, 7, 3, 11, 13];
+    for (const rank of showcaseOrder) {
+      if (candidateRanks.length >= 3) break;
+      if (!defeated.has(rank) && !candidateRanks.includes(rank)) {
+        candidateRanks.push(rank);
+      }
+    }
+
+    for (const rank of candidateRanks) {
+      const rival = BLACKLIST_RIVALS.find((b) => b.rank === rank);
+      if (!rival) continue;
+      const intel = getRivalIntel(rank);
+      const spec = getCarSpec(rival.carSpecId);
+
+      // Build a smooth closed road loop along their home territory nodes
+      const route: Array<{ x: number; z: number }> = [];
+      const nodes = intel.roamRouteNodes;
+      for (let i = 0; i < nodes.length; i++) {
+        const nodeA = NODE_BY_ID[nodes[i]];
+        const nodeB = NODE_BY_ID[nodes[(i + 1) % nodes.length]];
+        if (!nodeA || !nodeB) continue;
+        const leg = computeExactRoadRoute(nodeA.x, nodeA.z, nodeB.x, nodeB.z, false);
+        for (let k = 0; k < leg.points.length; k++) {
+          if (route.length > 0 && k === 0) continue;
+          route.push(leg.points[k]);
+        }
+      }
+      if (route.length < 3) continue;
+
+      const rig = buildVehicleMesh(spec, rival.visuals, { maxAniso: this.maxAniso });
+      const { sprite, texture } = this.createRivalBadgeSprite(rival.rank, rival.name);
+      rig.group.add(sprite);
+
+      const startPt = route[0];
+      const nextPt = route[1];
+      const heading = Math.atan2(nextPt.x - startPt.x, nextPt.z - startPt.z);
+      const gy = getRockportGroundHeight(startPt.x, startPt.z);
+      rig.group.position.set(startPt.x, gy, startPt.z);
+      rig.group.rotation.y = heading;
+      rig.headlightBeams.visible = true;
+      rig.headlightBeams.scale.set(0.85, 0.85, 0.72);
+      this.scene.add(rig.group);
+
+      this.roamingRivals.push({
+        rank: rival.rank,
+        name: rival.name,
+        alias: rival.alias,
+        carLabel: `${spec.brand} ${spec.name}`,
+        territory: intel.territoryLabel,
+        rig,
+        badgeSprite: sprite,
+        badgeTexture: texture,
+        route,
+        segIdx: 0,
+        segT: 0,
+        x: startPt.x,
+        z: startPt.z,
+        heading,
+        speed: 24 + (16 - rival.rank) * 0.55,
+      });
+    }
+  }
+
+  private updateRoamingRivals(dt: number) {
+    const showRoaming =
+      !this.currentRace && !this.isFinalEscape && !this.customTrack && this.viewMode === 'playing';
+    const timeSec = performance.now() * 0.001;
+
+    for (let i = 0; i < this.roamingRivals.length; i++) {
+      const r = this.roamingRivals[i];
+      r.rig.group.visible = showRoaming;
+      if (!showRoaming || r.route.length < 2) continue;
+
+      let step = r.speed * dt;
+      let guard = 0;
+      while (step > 0 && guard++ < 8) {
+        const a = r.route[r.segIdx % r.route.length];
+        const b = r.route[(r.segIdx + 1) % r.route.length];
+        const segLen = Math.max(0.5, Math.hypot(b.x - a.x, b.z - a.z));
+        const rem = (1 - r.segT) * segLen;
+        if (step < rem) {
+          r.segT += step / segLen;
+          step = 0;
+        } else {
+          step -= rem;
+          r.segIdx = (r.segIdx + 1) % r.route.length;
+          r.segT = 0;
+        }
+      }
+
+      const a = r.route[r.segIdx % r.route.length];
+      const b = r.route[(r.segIdx + 1) % r.route.length];
+      const targetHeading = Math.atan2(b.x - a.x, b.z - a.z);
+      // Drive cleanly in the right-hand lane (+2.4m) so oncoming traffic passes smoothly
+      const rightX = Math.cos(targetHeading) * 2.4;
+      const rightZ = -Math.sin(targetHeading) * 2.4;
+
+      r.x = THREE.MathUtils.lerp(a.x, b.x, r.segT) + rightX;
+      r.z = THREE.MathUtils.lerp(a.z, b.z, r.segT) + rightZ;
+      let dh = targetHeading - r.heading;
+      while (dh > Math.PI) dh -= Math.PI * 2;
+      while (dh < -Math.PI) dh += Math.PI * 2;
+      r.heading += dh * Math.min(1, dt * 8.5);
+
+      const gy = getRockportGroundHeight(r.x, r.z);
+      r.rig.group.position.set(r.x, gy, r.z);
+      r.rig.group.rotation.y = r.heading;
+      for (const wObj of r.rig.wheels) {
+        wObj.rotation.x += r.speed * dt * 2.6;
+      }
+
+      // Gentle overhead bob + distance-responsive readability for the 3D Rival Badge
+      const distPlayer = Math.hypot(this.px - r.x, this.pz - r.z);
+      const badgeScale = THREE.MathUtils.clamp(0.95 + distPlayer * 0.011, 1.0, 2.35);
+      r.badgeSprite.scale.set(5.2 * badgeScale, 1.38 * badgeScale, 1);
+      r.badgeSprite.position.y = 3.55 + Math.sin(timeSec * 3.1 + i * 1.4) * 0.22;
+      r.badgeSprite.visible = distPlayer < 260;
+
+      // Prevent player clipping directly through roaming rival chassis
+      if (distPlayer < 3.4 && distPlayer > 0.05) {
+        const push = (3.4 - distPlayer) * 0.65;
+        this.px += ((this.px - r.x) / distPlayer) * push;
+        this.pz += ((this.pz - r.z) / distPlayer) * push;
+        this.pSpeed *= 0.88;
+      }
+    }
   }
 
   public startChallengeMission(mission: ChallengeMission) {
@@ -2503,6 +2804,8 @@ export class MostWantedEngine {
   private clearActiveRace() {
     this.currentRace = null;
     this.currentChallenge = null;
+    this.standoffTimer = 0;
+    this.standoffRival = null;
     for (const ai of this.aiRacers) {
       this.scene.remove(ai.rig.group);
     }
@@ -2899,6 +3202,72 @@ export class MostWantedEngine {
   }
 
   private updatePlayerPhysics(dt: number, simDt: number) {
+    // Dramatic Starting-Line Boss Standoff: lock launch while both cars rev engines & pop exhaust flames!
+    if (this.standoffTimer > 0 && this.standoffRival) {
+      this.standoffTimer = Math.max(0, this.standoffTimer - dt);
+      const secBucket = Math.ceil(this.standoffTimer);
+      if (secBucket < this.standoffLastBeepSec && secBucket >= 1 && secBucket <= 3) {
+        this.standoffLastBeepSec = secBucket;
+        this.sound.playChime('camera');
+      }
+
+      const tNow = this.standoffDuration - this.standoffTimer;
+      const revWave = 0.5 + 0.5 * Math.sin(tNow * 8.2);
+      this.pSpeed = 0;
+      this.pGear = 1;
+      this.pRpm = 3100 + revWave * 4100 + (this.keys.forward ? 950 : 0);
+
+      // Subtle chassis torque-rock on both cars + exhaust backfire pops
+      const rockPlayer = Math.sin(tNow * 14.5) * 0.012 * (0.4 + revWave * 0.6);
+      this.playerRig.group.position.set(this.px, this.py, this.pz);
+      this.playerRig.group.rotation.set(0, this.pHeading, rockPlayer);
+      this.playerRig.headlightBeams.visible = true;
+      this.playerRig.headlightBeams.scale.set(1.05, 1.05, 1.0);
+      this.playerRig.brakeLights.emissiveIntensity = 2.4;
+
+      if (this.aiRacers.length > 0) {
+        const boss = this.aiRacers[0];
+        const rockBoss = Math.sin(tNow * 15.8 + 1.2) * 0.014;
+        boss.rig.group.rotation.set(0, boss.heading, rockBoss);
+        boss.rig.headlightBeams.visible = true;
+        boss.rig.headlightBeams.scale.set(1.05, 1.05, 1.0);
+        boss.rig.brakeLights.emissiveIntensity = 2.4;
+        if (Math.random() < 0.14) {
+          const bx = boss.x - Math.sin(boss.heading) * 2.3;
+          const bz = boss.z - Math.cos(boss.heading) * 2.3;
+          this.emitParticles(bx, getRockportGroundHeight(boss.x, boss.z) + 0.42, bz, 3, 0xf97316, 4.4, 0.35);
+        }
+      }
+      if (Math.random() < 0.14) {
+        const pxBack = this.px - Math.sin(this.pHeading) * 2.3;
+        const pzBack = this.pz - Math.cos(this.pHeading) * 2.3;
+        this.emitParticles(pxBack, this.py + 0.42, pzBack, 3, 0x38bdf8, 4.4, 0.35);
+      }
+
+      this.sound.updateContinuous({
+        active: true,
+        rpm: this.pRpm,
+        gear: 1,
+        airflow: 0,
+        shifting: false,
+        inTunnel: this.inTunnel,
+        throttle: true,
+        nitrous: false,
+        drifting: false,
+        sirenActive: false,
+        isGtr: this.activeCar.specId === 'bmw_m3_gtr',
+        speedbreaker: false,
+        dt,
+      });
+
+      if (this.standoffTimer === 0) {
+        this.standoffRival = null;
+        this.sound.playChime('checkpoint');
+        this.showBanner(`${(this.currentRace?.name ?? 'BLACKLIST SHOWDOWN').toUpperCase()} — GO!`, 'amber', 2.4);
+      }
+      return;
+    }
+
     const speedbreakerOn = this.keys.speedbreaker && this.pSpeedbreaker > 0.04 && Math.abs(this.pSpeed) > 6;
     if (speedbreakerOn) {
       this.pSpeedbreaker = Math.max(0, this.pSpeedbreaker - dt * 0.28);
@@ -3162,7 +3531,11 @@ export class MostWantedEngine {
     } else if (this.pDriftComboTimer > 0) {
       this.pDriftComboTimer = Math.max(0, this.pDriftComboTimer - simDt);
       if (this.pDriftComboTimer === 0 && this.pDriftScore >= 25) {
-        this.pTotalStuntScore += Math.round(this.pDriftScore * this.pDriftMultiplier);
+        const banked = Math.round(this.pDriftScore * this.pDriftMultiplier);
+        this.pTotalStuntScore += banked;
+        if (banked >= 150) {
+          this.callbacks.onRepEarned?.(Math.min(1800, Math.round(banked * 0.35)), 'DRIFT & SPEED COMBO');
+        }
         this.pDriftScore = 0;
         this.pDriftMultiplier = 1.0;
       } else if (this.pDriftComboTimer === 0) {
@@ -4226,6 +4599,7 @@ export class MostWantedEngine {
   }
 
   private updateRace(dt: number) {
+    if (this.standoffTimer > 0) return;
     if (this.isFinalEscape) {
       this.raceElapsed += dt;
       return;
@@ -4896,6 +5270,20 @@ export class MostWantedEngine {
 
   private findNearbyPrompt(): HudSnapshot['nearbyPrompt'] {
     if (this.currentRace || this.isFinalEscape || this.pursuitStage === 'pursuit') return null;
+
+    // Check roaming Blacklist rivals in Free Roam for impromptu street challenges!
+    for (const r of this.roamingRivals) {
+      if (Math.hypot(this.px - r.x, this.pz - r.z) < 34) {
+        return {
+          type: 'rival',
+          id: `rival_${r.rank}`,
+          title: `BLACKLIST #${r.rank} · ${r.name.toUpperCase()}`,
+          subtitle: `Press E — Challenge ${r.alias} (${r.carLabel}) to a Street Showdown`,
+          rivalRank: r.rank,
+        };
+      }
+    }
+
     for (const b of this.world.beacons) {
       if (Math.hypot(this.px - b.x, this.pz - b.z) < 16) {
         return {
@@ -5151,6 +5539,62 @@ export class MostWantedEngine {
       const lookYOffset = isNarrowViewport ? -0.14 : -0.12;
       this.camera.position.set(tx, this.py + camY, tz);
       this.camera.lookAt(this.px, this.py + lookYOffset, this.pz);
+      return;
+    }
+
+    // Dramatic Pre-Race Standoff Sweeping Camera showing both cars revving at the starting line!
+    if (this.standoffTimer > 0 && this.standoffRival) {
+      const p = THREE.MathUtils.clamp(1 - this.standoffTimer / this.standoffDuration, 0, 1);
+      const fwdX = Math.sin(this.pHeading);
+      const fwdZ = Math.cos(this.pHeading);
+      const rightX = Math.cos(this.pHeading);
+      const rightZ = -Math.sin(this.pHeading);
+
+      const boss = this.aiRacers[0];
+      const midX = boss ? (this.px + boss.x) * 0.5 : this.px;
+      const midZ = boss ? (this.pz + boss.z) * 0.5 : this.pz;
+
+      if (p < 0.72) {
+        // Sweep dramatically from the rival's front fender across both headlights to the player's front bumper
+        const s = p / 0.72;
+        const lateral = THREE.MathUtils.lerp(5.8, -4.6, s);
+        const forward = THREE.MathUtils.lerp(5.2, 6.4, Math.sin(s * Math.PI));
+        const height = THREE.MathUtils.lerp(1.12, 1.85, s);
+        this.camera.position.set(
+          midX + rightX * lateral + fwdX * forward,
+          this.py + height,
+          midZ + rightZ * lateral + fwdZ * forward,
+        );
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 46, 6, Math.min(0.05, dt));
+        this.camera.updateProjectionMatrix();
+        this.camera.up.set(0, 1, 0);
+        this.camera.lookAt(midX, this.py + 0.85, midZ + fwdZ * 0.5);
+      } else {
+        // Smooth whip-swing behind the player's tail into launch-ready chase alignment
+        const s = (p - 0.72) / 0.28;
+        const ease = s * s * (3 - 2 * s);
+        const startX = midX - rightX * 4.6 + fwdX * 5.2;
+        const startZ = midZ - rightZ * 4.6 + fwdZ * 5.2;
+        const chaseX = this.px - fwdX * 5.6;
+        const chaseZ = this.pz - fwdZ * 5.6;
+        this.camera.position.set(
+          THREE.MathUtils.lerp(startX, chaseX, ease),
+          this.py + THREE.MathUtils.lerp(1.85, 2.05, ease),
+          THREE.MathUtils.lerp(startZ, chaseZ, ease),
+        );
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 62, 8, Math.min(0.05, dt));
+        this.camera.updateProjectionMatrix();
+        this.camera.up.set(0, 1, 0);
+        this.camera.lookAt(
+          THREE.MathUtils.lerp(midX, this.px + fwdX * 14, ease),
+          this.py + 1.05,
+          THREE.MathUtils.lerp(midZ, this.pz + fwdZ * 14, ease),
+        );
+      }
+      this.camPos.copy(this.camera.position);
+      this.camTrailHeading = this.pHeading;
+      this.sunLight.position.set(this.px + 65, 110, this.pz + 55);
+      this.sunLight.target.position.set(this.px, this.py, this.pz);
       return;
     }
 
@@ -5483,6 +5927,18 @@ export class MostWantedEngine {
       for (const acc of this.accidents) {
         minimap.push({ x: acc.x, z: acc.z, heading: acc.heading, kind: 'accident' });
       }
+      if (!this.isFinalEscape && !this.customTrack) {
+        for (const r of this.roamingRivals) {
+          minimap.push({
+            x: r.x,
+            z: r.z,
+            heading: r.heading,
+            kind: 'rival',
+            rank: r.rank,
+            label: r.name,
+          });
+        }
+      }
     }
     if (this.currentRace) {
       const wp = this.currentRace.waypoints[this.raceWpIdx % this.currentRace.waypoints.length];
@@ -5680,6 +6136,29 @@ export class MostWantedEngine {
       bannerText: this.bannerTimer > 0 ? this.bannerText : null,
       bannerTone: this.bannerTone,
       weather: this.getWeatherHudState(),
+      standoff:
+        this.standoffTimer > 0 && this.standoffRival
+          ? ({
+              active: true,
+              rivalRank: this.standoffRival.rank,
+              rivalName: this.standoffRival.name,
+              rivalAlias: this.standoffRival.alias,
+              carLabel: this.standoffRival.carLabel,
+              territory: this.standoffRival.territory,
+              quote: this.standoffRival.quote,
+              progress: THREE.MathUtils.clamp(1 - this.standoffTimer / this.standoffDuration, 0, 1),
+              countdownText:
+                this.standoffTimer > 3.1
+                  ? 'GET READY'
+                  : this.standoffTimer > 2.1
+                    ? '3'
+                    : this.standoffTimer > 1.1
+                      ? '2'
+                      : this.standoffTimer > 0.25
+                        ? '1'
+                        : 'GO!',
+            } satisfies RivalStandoffHud)
+          : null,
     });
   }
 
@@ -5726,6 +6205,7 @@ export class MostWantedEngine {
           this.updateChaosProps(simDt);
           this.updateTraffic(simDt);
           this.updatePatrolCops(simDt);
+          this.updateRoamingRivals(simDt);
         }
         this.updateRace(simDt);
         this.updatePursuit(simDt);
@@ -5787,7 +6267,9 @@ export class MostWantedEngine {
     if (onShortcut) {
       if (this.activeShortcutId !== roadProj.edgeId) {
         this.activeShortcutId = roadProj.edgeId;
-        this.showBanner(`SHORTCUT · ${getStreetNameForEdge(roadProj.edgeId).toUpperCase()}`, 'amber', 2.0);
+        const shortcutStreet = getStreetNameForEdge(roadProj.edgeId);
+        this.showBanner(`SHORTCUT · ${shortcutStreet.toUpperCase()}`, 'amber', 2.0);
+        this.callbacks.onShortcutDiscovered?.(roadProj.edgeId, shortcutStreet);
       }
     } else if (this.activeShortcutId !== null) {
       this.activeShortcutId = null;
@@ -5849,6 +6331,7 @@ export class MostWantedEngine {
     canvasEl.removeEventListener('pointercancel', this.handleCanvasPointerUp);
     canvasEl.removeEventListener('contextmenu', this.handleCanvasContextMenu);
     canvasEl.removeEventListener('wheel', this.handleCanvasWheel);
+    this.clearRoamingRivals();
     this.airflowMesh.geometry.dispose();
     this.airflowMat.dispose();
     this.rainLines.geometry.dispose();

@@ -4,14 +4,14 @@ import {
   CloudRain,
   Clock,
   Compass,
+  Film,
   Flame,
   Gamepad2,
   Map as MapIcon,
   Moon,
-  Palette,
   Play,
   RotateCcw,
-  Sparkles,
+  ShieldAlert,
   Sun,
   Trophy,
   Wrench,
@@ -20,36 +20,24 @@ import {
 import {
   CareerState,
   CarSpec,
-  CarVisuals,
-  GarageFeedbackCue,
-  OwnedCar,
-  RimStyle,
   WeatherMode,
 } from '../game/types';
-import { PAINT_SWATCHES, UNDERGLOW_SWATCHES } from '../game/data';
 import { GameLogo } from './GameLogo';
 
 interface TitleScreenProps {
   career: CareerState;
-  activeCar: OwnedCar;
   activeSpec: CarSpec;
   weatherMode: WeatherMode;
   onSetWeatherMode: (mode: WeatherMode) => void;
-  onQuickCustomize: (patch: Partial<CarVisuals>, cue: GarageFeedbackCue) => void;
   onContinueCareer: () => void;
   onNewCareer: () => void;
   onFreeRoam: () => void;
   onOpenGarage: () => void;
+  onOpenBlacklist: () => void;
+  onOpenStoryIntro: () => void;
   onOpenChallenges: () => void;
   onOpenMap: () => void;
 }
-
-const RIM_OPTIONS: Array<{ id: RimStyle; label: string }> = [
-  { id: 'stock', label: 'Stock' },
-  { id: 'mesh', label: 'Mesh' },
-  { id: 'fiveSpoke', label: '5-Spoke' },
-  { id: 'deepDish', label: 'Deep Dish' },
-];
 
 const WEATHER_OPTIONS: Array<{
   mode: WeatherMode;
@@ -65,24 +53,22 @@ const WEATHER_OPTIONS: Array<{
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   career,
-  activeCar,
   activeSpec,
   weatherMode,
   onSetWeatherMode,
-  onQuickCustomize,
   onContinueCareer,
   onNewCareer,
   onFreeRoam,
   onOpenGarage,
+  onOpenBlacklist,
+  onOpenStoryIntro,
   onOpenChallenges,
   onOpenMap,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
-  const [customizerOpen, setCustomizerOpen] = useState(true);
 
   const hasSavedCareer = career.started;
-  const visuals = activeCar.visuals;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 text-white select-none">
@@ -111,6 +97,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <span className="font-mono-num font-bold text-amber-400">
                 ${career.cash.toLocaleString()}
               </span>
+              <span className="text-zinc-600">|</span>
+              <span className="font-mono-num font-bold text-[#c8ff00]">
+                {career.rep.toLocaleString()} REP
+              </span>
+              <span className="text-zinc-600">|</span>
               <span className="font-mono-num font-bold text-cyan-300">
                 {career.currentTargetRank > 0
                   ? `BLACKLIST #${career.currentTargetRank}`
@@ -158,13 +149,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={onOpenStoryIntro}
+              className="-skew-x-6 border border-zinc-700 bg-zinc-950/92 px-3 py-1.5 text-[11px] font-black uppercase tracking-[0.16em] text-zinc-200 transition-colors hover:border-[#ff2e4c] hover:text-rose-300 cursor-pointer"
+            >
+              <span className="skew-x-6 flex items-center gap-1.5">
+                <Film className="h-3.5 w-3.5 text-[#ff2e4c]" />
+                Story Intro
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => setLegendOpen(true)}
-              className="-skew-x-6 border border-zinc-700 bg-zinc-950/92 px-3.5 py-1.5 text-[11px] font-black uppercase tracking-[0.16em] text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-300"
+              className="-skew-x-6 border border-zinc-700 bg-zinc-950/92 px-3 py-1.5 text-[11px] font-black uppercase tracking-[0.16em] text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-300 cursor-pointer"
             >
-              <span className="skew-x-6 flex items-center gap-2">
+              <span className="skew-x-6 flex items-center gap-1.5">
                 <BookOpen className="h-3.5 w-3.5 text-amber-400" />
                 Controls &amp; Map Legend
               </span>
@@ -172,9 +173,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <button
               type="button"
               onClick={onOpenMap}
-              className="-skew-x-6 border border-zinc-700 bg-zinc-950/92 px-3.5 py-1.5 text-[11px] font-black uppercase tracking-[0.16em] text-zinc-200 transition-colors hover:border-cyan-400 hover:text-cyan-300"
+              className="-skew-x-6 border border-zinc-700 bg-zinc-950/92 px-3 py-1.5 text-[11px] font-black uppercase tracking-[0.16em] text-zinc-200 transition-colors hover:border-cyan-400 hover:text-cyan-300 cursor-pointer"
             >
-              <span className="skew-x-6 flex items-center gap-2">
+              <span className="skew-x-6 flex items-center gap-1.5">
                 <MapIcon className="h-3.5 w-3.5 text-cyan-400" />
                 City Map
               </span>
@@ -204,6 +205,31 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
               <div className="flex h-11 w-11 items-center justify-center bg-black/15 transition-transform group-hover:translate-x-1">
                 <Play className="h-6 w-6 fill-black text-black" />
+              </div>
+            </div>
+          </button>
+
+          {/* Dedicated Blacklist Rivals Dossier CTA */}
+          <button
+            type="button"
+            onClick={onOpenBlacklist}
+            className="group relative -skew-x-6 overflow-hidden border-2 border-[#ff2e4c]/90 bg-gradient-to-r from-[#1a090f] via-[#250b14] to-zinc-950 px-5 py-3 text-left text-white shadow-[0_10px_28px_rgba(255,46,76,0.28)] transition-all hover:border-amber-400 hover:scale-[1.01] cursor-pointer"
+          >
+            <div className="skew-x-6 flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-[10px] font-mono-num font-black uppercase tracking-[0.22em] text-[#ff2e4c]">
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  <span>LIVE DOSSIER · {career.defeatedRanks.length}/15 DEFEATED</span>
+                </div>
+                <div className="mt-0.5 text-lg font-black italic uppercase tracking-tight text-white">
+                  BLACKLIST RIVALS
+                </div>
+                <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
+                  Live Activity Feeds · Rival Specs · Boss Showdowns
+                </div>
+              </div>
+              <div className="flex h-10 px-2.5 items-center justify-center border border-[#ff2e4c]/60 bg-[#ff2e4c]/15 font-mono-num text-sm font-black text-amber-300">
+                #{career.currentTargetRank > 0 ? career.currentTargetRank : 1}
               </div>
             </div>
           </button>
@@ -301,137 +327,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
           )}
         </div>
-
-        {/* Bottom-Right: Quick Customize Panel (Paint, Rims, Underglow) */}
-        <div className="pointer-events-auto w-full lg:w-[375px]">
-          <div className="-skew-x-3 border-r-4 border-amber-400 border-y border-l border-zinc-800 bg-zinc-950/92 shadow-2xl">
-            <div className="skew-x-3 p-3.5 sm:p-4">
-              {/* Header */}
-              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-zinc-800/90">
-                <div className="flex items-center gap-2">
-                  <Palette className="h-4 w-4 text-amber-400" />
-                  <span className="text-xs font-black italic uppercase tracking-[0.2em] text-white">
-                    QUICK CUSTOMIZE
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCustomizerOpen((v) => !v)}
-                  className="text-[10px] font-black uppercase tracking-[0.18em] text-zinc-400 hover:text-cyan-300"
-                >
-                  {customizerOpen ? 'HIDE' : 'EXPAND'}
-                </button>
-              </div>
-
-              {customizerOpen && (
-                <div className="mt-3 space-y-3">
-                  {/* 1. Paint Color */}
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em]">
-                      <span className="text-zinc-400">BODY PAINT</span>
-                      <span className="text-amber-300">
-                        {PAINT_SWATCHES.find((p) => p.hex === visuals.paintColor)?.name ?? 'Custom'}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-6 gap-1.5">
-                      {PAINT_SWATCHES.map((sw) => {
-                        const selected = visuals.paintColor.toLowerCase() === sw.hex.toLowerCase();
-                        return (
-                          <button
-                            key={sw.hex}
-                            type="button"
-                            title={sw.name}
-                            onClick={() => onQuickCustomize({ paintColor: sw.hex }, 'paint')}
-                            className={`h-6 w-full border transition-transform hover:scale-105 ${
-                              selected
-                                ? 'border-white ring-2 ring-amber-400/80'
-                                : 'border-zinc-700/90'
-                            }`}
-                            style={{ backgroundColor: sw.hex }}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* 2. Wheel Rims */}
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em]">
-                      <span className="text-zinc-400">WHEEL RIMS</span>
-                      <span className="text-cyan-300">
-                        {RIM_OPTIONS.find((r) => r.id === visuals.rims)?.label ?? visuals.rims}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {RIM_OPTIONS.map((rim) => {
-                        const selected = visuals.rims === rim.id;
-                        return (
-                          <button
-                            key={rim.id}
-                            type="button"
-                            onClick={() => onQuickCustomize({ rims: rim.id }, 'wheels')}
-                            className={`border py-1.5 text-[10px] font-black uppercase tracking-wider transition-colors ${
-                              selected
-                                ? 'border-cyan-400 bg-cyan-400/20 text-cyan-200'
-                                : 'border-zinc-800 bg-zinc-900/90 text-zinc-400 hover:border-zinc-600 hover:text-white'
-                            }`}
-                          >
-                            {rim.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* 3. Neon Underglow */}
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em]">
-                      <span className="flex items-center gap-1 text-zinc-400">
-                        <Sparkles className="h-3 w-3 text-cyan-400" />
-                        NEON UNDERGLOW
-                      </span>
-                      <span className="text-cyan-300">
-                        {UNDERGLOW_SWATCHES.find(
-                          (u) => u.hex === (visuals.underglowColor ?? 'none'),
-                        )?.name ?? 'Off'}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-7 gap-1.5">
-                      {UNDERGLOW_SWATCHES.map((u) => {
-                        const active = (visuals.underglowColor ?? 'none') === u.hex;
-                        return (
-                          <button
-                            key={u.hex}
-                            type="button"
-                            title={u.name}
-                            onClick={() =>
-                              onQuickCustomize({ underglowColor: u.hex }, 'underglow')
-                            }
-                            className={`flex h-6 items-center justify-center border text-[9px] font-black uppercase transition-transform hover:scale-105 ${
-                              active
-                                ? 'border-white ring-2 ring-cyan-400/80'
-                                : 'border-zinc-700/90'
-                            }`}
-                            style={
-                              u.hex === 'none'
-                                ? { backgroundColor: '#18181b', color: '#a1a1aa' }
-                                : {
-                                    backgroundColor: u.hex,
-                                    boxShadow: active ? `0 0 10px ${u.hex}` : undefined,
-                                  }
-                            }
-                          >
-                            {u.hex === 'none' ? 'OFF' : ''}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* CONTROLS & MAP LEGEND MODAL */}
@@ -527,6 +422,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       swatch: 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)]',
                       title: 'Police Cruisers, Rhinos & Pursuits',
                       detail: 'Red/blue blips on GPS radar. Trigger pursuit breakers or hide in basements to evade.',
+                    },
+                    {
+                      swatch: 'bg-[#ff2e4c] border border-amber-300 shadow-[0_0_8px_rgba(255,46,76,0.9)]',
+                      title: 'Roaming Blacklist Rivals (#1–#15)',
+                      detail: 'Crimson numbered diamonds patrolling their home turf — pull alongside and press E to challenge.',
                     },
                     {
                       swatch: 'bg-yellow-300 shadow-[0_0_8px_rgba(253,224,71,0.9)]',
