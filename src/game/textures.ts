@@ -100,52 +100,52 @@ export function getAsphaltTexture(maxAniso = 8): THREE.CanvasTexture {
 }
 
 export function getIntersectionTexture(maxAniso = 8): THREE.CanvasTexture {
-  const key = 'intersection_retro_street_v4';
+  const key = 'intersection_charcoal_seamless_v6';
   if (textureCache.has(key)) return textureCache.get(key)!;
 
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#181a2c';
-  ctx.fillRect(0, 0, 256, 256);
+  // Exact matching dark charcoal asphalt tarmac so roads flow seamlessly into junctions
+  ctx.fillStyle = '#181a20';
+  ctx.fillRect(0, 0, 512, 512);
 
-  for (let i = 0; i < 2000; i++) {
-    const v = 20 + Math.floor(Math.random() * 20);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 15})`;
-    ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+  // Matching fine mineral aggregate grain (same charcoal distribution as getAsphaltTexture)
+  for (let i = 0; i < 9500; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const v = 19 + Math.floor(Math.random() * 24);
+    ctx.fillStyle = `rgb(${v},${v + 1},${v + 4})`;
+    ctx.fillRect(x, y, 2, 2);
   }
 
-  // Retro twilight neon-gold intersection box + cyan corner ticks
-  ctx.strokeStyle = 'rgba(255, 190, 59, 0.65)';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(44, 44, 168, 168);
+  // Subtle weathered tire-polish patches for realistic urban intersection tarmac
+  for (let i = 0; i < 6; i++) {
+    const cx = 64 + ((i * 173) % 384);
+    const cy = 64 + ((i * 229) % 384);
+    const rad = 54 + (i % 3) * 28;
+    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
+    grad.addColorStop(0, 'rgba(8, 9, 13, 0.28)');
+    grad.addColorStop(1, 'rgba(8, 9, 13, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+  // Subtle dark tar-seal micro-seams
+  ctx.strokeStyle = 'rgba(9, 10, 14, 0.32)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(44, 44);
-  ctx.lineTo(212, 212);
-  ctx.moveTo(212, 44);
-  ctx.lineTo(44, 212);
+  ctx.moveTo(0, 128);
+  ctx.lineTo(512, 128);
+  ctx.moveTo(0, 384);
+  ctx.lineTo(512, 384);
+  ctx.moveTo(256, 0);
+  ctx.lineTo(256, 512);
   ctx.stroke();
-
-  // Crisp retro boulevard zebra crosswalk stripes on all 4 approaches
-  ctx.fillStyle = 'rgba(244, 247, 255, 0.92)';
-  for (let i = 30; i < 226; i += 19) {
-    ctx.fillRect(i, 6, 10, 26);
-    ctx.fillRect(i, 224, 10, 26);
-    ctx.fillRect(6, i, 26, 10);
-    ctx.fillRect(224, i, 26, 10);
-  }
-
-  // Glowing retro stop bars
-  ctx.fillStyle = '#ff2e63';
-  ctx.fillRect(36, 36, 184, 4);
-  ctx.fillRect(36, 216, 184, 4);
-  ctx.fillRect(36, 36, 4, 184);
-  ctx.fillRect(216, 36, 4, 184);
 
   const tex = finalizeTexture(canvas, 1, 1, maxAniso);
   textureCache.set(key, tex);

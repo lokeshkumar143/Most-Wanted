@@ -1062,8 +1062,9 @@ for (const def of ROCKPORT_EDGES) {
 
   const curve = new THREE.CatmullRomCurve3(ctrlVecs, false, 'centripetal', 0.45);
   const rawLen = curve.getLength();
-  const divisions = Math.max(10, Math.min(28, Math.round(rawLen / 85)));
-  const sampled = curve.getPoints(divisions);
+  // High-resolution uniform arc-length sampling (~20-24m per segment) so curves, turns, and bridge arches are silky smooth
+  const divisions = Math.max(18, Math.min(110, Math.round(rawLen / 22)));
+  const sampled = curve.getSpacedPoints(divisions);
   const points: RoadPoint[] = sampled.map((p) => ({ x: p.x, z: p.z }));
   const cumDist: number[] = [0];
 
@@ -1641,13 +1642,18 @@ export function getElevatedBridgeHeight(x: number, z: number): number {
         bestDistAlong = base + (next - base) * t;
       }
     }
-    const maxLat = ROAD_HALF_WIDTH + 9.5;
+    const maxLat = ROAD_HALF_WIDTH + 14.0;
     if (bestDistSq <= maxLat * maxLat && bb.edge.length > 1) {
       const u = Math.max(0, Math.min(1, bestDistAlong / bb.edge.length));
-      // Smooth C1 arch peaking at 7.2m over the river/bay and landing flush at 0m at both ends
-      const s = Math.sin(u * Math.PI);
-      const h = 7.2 * s * s;
-      if (h > maxH) maxH = h;
+      // Flat 0m landing apron at both bridge ends so bridge decks meet flat road junctions seamlessly with zero step
+      const margin = 0.055;
+      if (u > margin && u < 1 - margin) {
+        const t = (u - margin) / (1 - margin * 2);
+        // Smooth C1 sin² arch peaking at 7.2m over the river/bay and landing flush at 0m with zero slope
+        const s = Math.sin(t * Math.PI);
+        const h = 7.2 * s * s;
+        if (h > maxH) maxH = h;
+      }
     }
   }
   return maxH;

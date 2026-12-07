@@ -1435,9 +1435,59 @@ export class MostWantedEngine {
     ground.receiveShadow = true;
     group.add(ground);
 
-    // Helper: extruded flat ribbon along the exact custom track points
-    const buildFlatRibbon = (
-      halfWidth: number,
+    // Helper: miter-clamped cross-section frames for smooth custom track curves without corner pinching
+    const computeTrackFrames = () => {
+      const n = pts.length;
+      const frames: Array<{ rx: number; rz: number }> = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const p = pts[i];
+        if (i === 0 || i === n - 1) {
+          const other = i === 0 ? pts[Math.min(n - 1, 1)] : pts[Math.max(0, n - 2)];
+          let tx = i === 0 ? other.x - p.x : p.x - other.x;
+          let tz = i === 0 ? other.z - p.z : p.z - other.z;
+          const tl = Math.hypot(tx, tz) || 1;
+          tx /= tl;
+          tz /= tl;
+          frames[i] = { rx: -tz, rz: tx };
+          continue;
+        }
+        const prev = pts[i - 1];
+        const next = pts[i + 1];
+        let inX = p.x - prev.x;
+        let inZ = p.z - prev.z;
+        const inL = Math.hypot(inX, inZ) || 1;
+        inX /= inL;
+        inZ /= inL;
+        let outX = next.x - p.x;
+        let outZ = next.z - p.z;
+        const outL = Math.hypot(outX, outZ) || 1;
+        outX /= outL;
+        outZ /= outL;
+        const rInX = -inZ;
+        const rInZ = inX;
+        const rOutX = -outZ;
+        const rOutZ = outX;
+        let mx = rInX + rOutX;
+        let mz = rInZ + rOutZ;
+        const mLen = Math.hypot(mx, mz);
+        if (mLen < 1e-4) {
+          frames[i] = { rx: rOutX, rz: rOutZ };
+        } else {
+          mx /= mLen;
+          mz /= mLen;
+          const dot = mx * rInX + mz * rInZ;
+          const scale = Math.min(1.26, 1 / Math.max(0.58, dot));
+          frames[i] = { rx: mx * scale, rz: mz * scale };
+        }
+      }
+      return frames;
+    };
+    const trackFrames = computeTrackFrames();
+
+    // Helper: extruded flat ribbon between [latLeft, latRight] along the exact custom track points
+    const buildStripRibbon = (
+      latLeft: number,
+      latRight: number,
       yOffset: number,
       uvRepeatPerMeter: number,
     ): THREE.BufferGeometry => {
@@ -1450,25 +1500,16 @@ export class MostWantedEngine {
 
       for (let i = 0; i < n; i++) {
         const p = pts[i];
-        const prev = pts[Math.max(0, i - 1)];
-        const next = pts[Math.min(n - 1, i + 1)];
-        if (i > 0) acc += Math.hypot(p.x - prev.x, p.z - prev.z);
-
-        let tx = next.x - prev.x;
-        let tz = next.z - prev.z;
-        const tLen = Math.hypot(tx, tz) || 1;
-        tx /= tLen;
-        tz /= tLen;
-        const rx = -tz;
-        const rz = tx;
+        if (i > 0) acc += Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z);
+        const f = trackFrames[i];
 
         const vi = i * 2;
-        positions[vi * 3 + 0] = p.x - rx * halfWidth;
+        positions[vi * 3 + 0] = p.x + f.rx * latLeft;
         positions[vi * 3 + 1] = yOffset;
-        positions[vi * 3 + 2] = p.z - rz * halfWidth;
-        positions[(vi + 1) * 3 + 0] = p.x + rx * halfWidth;
+        positions[vi * 3 + 2] = p.z + f.rz * latLeft;
+        positions[(vi + 1) * 3 + 0] = p.x + f.rx * latRight;
         positions[(vi + 1) * 3 + 1] = yOffset;
-        positions[(vi + 1) * 3 + 2] = p.z + rz * halfWidth;
+        positions[(vi + 1) * 3 + 2] = p.z + f.rz * latRight;
 
         normals[vi * 3 + 1] = 1;
         normals[(vi + 1) * 3 + 1] = 1;
@@ -1489,7 +1530,6 @@ export class MostWantedEngine {
       geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
       geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
       geo.setIndex(indices);
-      geo.computeVertexNormals();
       return geo;
     };
 
@@ -1505,18 +1545,10 @@ export class MostWantedEngine {
       let acc = 0;
       for (let i = 0; i < n; i++) {
         const p = pts[i];
-        const prev = pts[Math.max(0, i - 1)];
-        const next = pts[Math.min(n - 1, i + 1)];
-        if (i > 0) acc += Math.hypot(p.x - prev.x, p.z - prev.z);
-        let tx = next.x - prev.x;
-        let tz = next.z - prev.z;
-        const tl = Math.hypot(tx, tz) || 1;
-        tx /= tl;
-        tz /= tl;
-        const rx = -tz;
-        const rz = tx;
-        const gx = p.x + rx * latOffset;
-        const gz = p.z + rz * latOffset;
+        if (i > 0) acc += Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z);
+        const f = trackFrames[i];
+        const gx = p.x + f.rx * latOffset;
+        const gz = p.z + f.rz * latOffset;
 
         const vi = i * 2;
         positions[vi * 3 + 0] = gx;
@@ -1543,7 +1575,7 @@ export class MostWantedEngine {
       return geo;
     };
 
-    // 2. Drivable Asphalt Road Deck + Concrete Shoulders + Curbs & Neon Guardrails
+    // 2. Drivable Asphalt Road Deck + Non-Overlapping Outer Concrete Shoulders + Curbs & Guardrails
     const asphaltTex = getAsphaltTexture(this.maxAniso).clone();
     asphaltTex.needsUpdate = true;
     asphaltTex.wrapS = THREE.RepeatWrapping;
@@ -1554,7 +1586,7 @@ export class MostWantedEngine {
       roughness: 0.3,
       metalness: 0.25,
     });
-    const roadMesh = new THREE.Mesh(buildFlatRibbon(ROAD_HALF_WIDTH, 0.04, 0.042), roadMat);
+    const roadMesh = new THREE.Mesh(buildStripRibbon(-ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, 0.04, 0.042), roadMat);
     roadMesh.receiveShadow = true;
     group.add(roadMesh);
 
@@ -1563,9 +1595,17 @@ export class MostWantedEngine {
       roughness: 0.78,
       metalness: 0.14,
     });
-    const shoulderMesh = new THREE.Mesh(buildFlatRibbon(ROAD_HALF_WIDTH + 5.2, -0.02, 0.05), shoulderMat);
-    shoulderMesh.receiveShadow = true;
-    group.add(shoulderMesh);
+    const shoulderLeft = new THREE.Mesh(
+      buildStripRibbon(-(ROAD_HALF_WIDTH + 5.2), -ROAD_HALF_WIDTH, 0.015, 0.05),
+      shoulderMat,
+    );
+    const shoulderRight = new THREE.Mesh(
+      buildStripRibbon(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + 5.2, 0.015, 0.05),
+      shoulderMat,
+    );
+    shoulderLeft.receiveShadow = true;
+    shoulderRight.receiveShadow = true;
+    group.add(shoulderLeft, shoulderRight);
 
     const curbMat = new THREE.MeshStandardMaterial({
       map: getCurbStripeTexture(this.maxAniso),

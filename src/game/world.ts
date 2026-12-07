@@ -165,60 +165,181 @@ function seededRand(seed: number) {
   return x - Math.floor(x);
 }
 
-// Build a continuous curved UV-mapped ribbon mesh along any RoadPoint polyline
-function createRoadRibbonGeometry(
+interface PolyFrame {
+  tx: number;
+  tz: number;
+  rx: number;
+  rz: number;
+}
+
+// Trim a RoadPoint polyline by exact physical meter distances from its start and end
+function trimPolylineByDistance(
   points: RoadPoint[],
-  halfWidth: number,
+  startDist: number,
+  endDist: number,
+): RoadPoint[] {
+  const n = points.length;
+  if (n < 2) return [];
+
+  const cum: number[] = [0];
+  let total = 0;
+  for (let i = 1; i < n; i++) {
+    total += Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z);
+    cum.push(total);
+  }
+
+  const s0 = Math.max(0, startDist);
+  const s1 = Math.min(total, total - Math.max(0, endDist));
+  if (s1 - s0 < 1.2) return [];
+
+  const sampleAt = (dist: number): RoadPoint => {
+    if (dist <= 0) return { x: points[0].x, z: points[0].z };
+    if (dist >= total) return { x: points[n - 1].x, z: points[n - 1].z };
+    for (let i = 0; i < n - 1; i++) {
+      if (dist <= cum[i + 1]) {
+        const segLen = cum[i + 1] - cum[i];
+        const t = segLen > 1e-5 ? (dist - cum[i]) / segLen : 0;
+        return {
+          x: points[i].x + (points[i + 1].x - points[i].x) * t,
+          z: points[i].z + (points[i + 1].z - points[i].z) * t,
+        };
+      }
+    }
+    return { x: points[n - 1].x, z: points[n - 1].z };
+  };
+
+  const out: RoadPoint[] = [sampleAt(s0)];
+  for (let i = 1; i < n - 1; i++) {
+    if (cum[i] > s0 + 0.45 && cum[i] < s1 - 0.45) {
+      out.push({ x: points[i].x, z: points[i].z });
+    }
+  }
+  out.push(sampleAt(s1));
+  return out;
+}
+
+// Compute smooth, miter-clamped cross-section frames so sharp turns never pinch, spike, or fold
+function computeMiterFrames(points: RoadPoint[]): PolyFrame[] {
+  const n = points.length;
+  const frames: PolyFrame[] = new Array(n);
+
+  for (let i = 0; i < n; i++) {
+    const p = points[i];
+    if (i === 0) {
+      const next = points[Math.min(n - 1, 1)];
+      let tx = next.x - p.x;
+      let tz = next.z - p.z;
+      const tl = Math.hypot(tx, tz) || 1;
+      tx /= tl;
+      tz /= tl;
+      frames[i] = { tx, tz, rx: -tz, rz: tx };
+      continue;
+    }
+    if (i === n - 1) {
+      const prev = points[Math.max(0, n - 2)];
+      let tx = p.x - prev.x;
+      let tz = p.z - prev.z;
+      const tl = Math.hypot(tx, tz) || 1;
+      tx /= tl;
+      tz /= tl;
+      frames[i] = { tx, tz, rx: -tz, rz: tx };
+      continue;
+    }
+
+    const prev = points[i - 1];
+    const next = points[i + 1];
+    let tInX = p.x - prev.x;
+    let tInZ = p.z - prev.z;
+    const inL = Math.hypot(tInX, tInZ) || 1;
+    tInX /= inL;
+    tInZ /= inL;
+
+    let tOutX = next.x - p.x;
+    let tOutZ = next.z - p.z;
+    const outL = Math.hypot(tOutX, tOutZ) || 1;
+    tOutX /= outL;
+    tOutZ /= outL;
+
+    let tx = tInX + tOutX;
+    let tz = tInZ + tOutZ;
+    const tSumL = Math.hypot(tx, tz);
+    if (tSumL < 1e-4) {
+      tx = tOutX;
+      tz = tOutZ;
+    } else {
+      tx /= tSumL;
+      tz /= tSumL;
+    }
+
+    const rInX = -tInZ;
+    const rInZ = tInX;
+    const rOutX = -tOutZ;
+    const rOutZ = tOutX;
+
+    let mx = rInX + rOutX;
+    let mz = rInZ + rOutZ;
+    const mLen = Math.hypot(mx, mz);
+    if (mLen < 1e-4) {
+      frames[i] = { tx, tz, rx: rOutX, rz: rOutZ };
+    } else {
+      mx /= mLen;
+      mz /= mLen;
+      const dot = mx * rInX + mz * rInZ;
+      const miterScale = Math.min(1.26, 1 / Math.max(0.58, dot));
+      frames[i] = { tx, tz, rx: mx * miterScale, rz: mz * miterScale };
+    }
+  }
+  return frames;
+}
+
+// Build a continuous curved UV-mapped ribbon mesh between [latLeft, latRight] along any RoadPoint polyline
+function createOffsetStripGeometry(
+  points: RoadPoint[],
+  latLeft: number,
+  latRight: number,
   yOffset: number,
   uvRepeatPerMeter: number,
   elevationFn?: (x: number, z: number) => number,
+  uLeft = 0,
+  uRight = 1,
 ): THREE.BufferGeometry {
   const n = points.length;
   const positions = new Float32Array(n * 2 * 3);
   const normals = new Float32Array(n * 2 * 3);
   const uvs = new Float32Array(n * 2 * 2);
   const indices: number[] = [];
+  const frames = computeMiterFrames(points);
 
   let accDist = 0;
   for (let i = 0; i < n; i++) {
     const p = points[i];
-    const prev = points[Math.max(0, i - 1)];
-    const next = points[Math.min(n - 1, i + 1)];
-    if (i > 0) accDist += Math.hypot(p.x - prev.x, p.z - prev.z);
+    if (i > 0) accDist += Math.hypot(p.x - points[i - 1].x, p.z - points[i - 1].z);
+    const f = frames[i];
 
-    let tx = next.x - prev.x;
-    let tz = next.z - prev.z;
-    const tLen = Math.hypot(tx, tz) || 1;
-    tx /= tLen;
-    tz /= tLen;
+    const lx = p.x + f.rx * latLeft;
+    const lz = p.z + f.rz * latLeft;
+    const rxp = p.x + f.rx * latRight;
+    const rzp = p.z + f.rz * latRight;
 
-    const rx = -tz;
-    const rz = tx;
-
-    const lx = p.x - rx * halfWidth;
-    const lz = p.z - rz * halfWidth;
-    const rxp = p.x + rx * halfWidth;
-    const rzp = p.z + rz * halfWidth;
-
-    const ly = (elevationFn ? elevationFn(lx, lz) : 0) + yOffset;
-    const ry = (elevationFn ? elevationFn(rxp, rzp) : 0) + yOffset;
+    // Evaluate elevation at the centerline so cross-sections stay dead-level across curved bridges
+    const baseY = (elevationFn ? elevationFn(p.x, p.z) : 0) + yOffset;
 
     const vi = i * 2;
     positions[vi * 3 + 0] = lx;
-    positions[vi * 3 + 1] = ly;
+    positions[vi * 3 + 1] = baseY;
     positions[vi * 3 + 2] = lz;
 
     positions[(vi + 1) * 3 + 0] = rxp;
-    positions[(vi + 1) * 3 + 1] = ry;
+    positions[(vi + 1) * 3 + 1] = baseY;
     positions[(vi + 1) * 3 + 2] = rzp;
 
     normals[vi * 3 + 1] = 1;
     normals[(vi + 1) * 3 + 1] = 1;
 
     const vCoord = accDist * uvRepeatPerMeter;
-    uvs[vi * 2 + 0] = 0;
+    uvs[vi * 2 + 0] = uLeft;
     uvs[vi * 2 + 1] = vCoord;
-    uvs[(vi + 1) * 2 + 0] = 1;
+    uvs[(vi + 1) * 2 + 0] = uRight;
     uvs[(vi + 1) * 2 + 1] = vCoord;
 
     if (i < n - 1) {
@@ -235,11 +356,24 @@ function createRoadRibbonGeometry(
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
-  geo.computeVertexNormals();
+  if (elevationFn) {
+    geo.computeVertexNormals();
+  }
   return geo;
 }
 
-// Build a continuous vertical guardrail/curb ribbon offset from a road polyline
+// Build a continuous curved UV-mapped symmetric road ribbon mesh along any RoadPoint polyline
+function createRoadRibbonGeometry(
+  points: RoadPoint[],
+  halfWidth: number,
+  yOffset: number,
+  uvRepeatPerMeter: number,
+  elevationFn?: (x: number, z: number) => number,
+): THREE.BufferGeometry {
+  return createOffsetStripGeometry(points, -halfWidth, halfWidth, yOffset, uvRepeatPerMeter, elevationFn, 0, 1);
+}
+
+// Build a continuous vertical guardrail/curb ribbon offset from a road polyline with miter-clamped frames
 function createGuardrailRibbonGeometry(
   points: RoadPoint[],
   lateralOffset: number,
@@ -251,25 +385,17 @@ function createGuardrailRibbonGeometry(
   const positions = new Float32Array(n * 2 * 3);
   const uvs = new Float32Array(n * 2 * 2);
   const indices: number[] = [];
+  const frames = computeMiterFrames(points);
 
   let accDist = 0;
   for (let i = 0; i < n; i++) {
     const p = points[i];
-    const prev = points[Math.max(0, i - 1)];
-    const next = points[Math.min(n - 1, i + 1)];
-    if (i > 0) accDist += Math.hypot(p.x - prev.x, p.z - prev.z);
+    if (i > 0) accDist += Math.hypot(p.x - points[i - 1].x, p.z - points[i - 1].z);
+    const f = frames[i];
 
-    let tx = next.x - prev.x;
-    let tz = next.z - prev.z;
-    const tLen = Math.hypot(tx, tz) || 1;
-    tx /= tLen;
-    tz /= tLen;
-
-    const rx = -tz;
-    const rz = tx;
-    const gx = p.x + rx * lateralOffset;
-    const gz = p.z + rz * lateralOffset;
-    const baseY = elevationFn ? elevationFn(gx, gz) : 0;
+    const gx = p.x + f.rx * lateralOffset;
+    const gz = p.z + f.rz * lateralOffset;
+    const baseY = elevationFn ? elevationFn(p.x, p.z) : 0;
 
     const vi = i * 2;
     positions[vi * 3 + 0] = gx;
@@ -302,6 +428,172 @@ function createGuardrailRibbonGeometry(
   return geo;
 }
 
+// Build a smooth vertical curb ribbon directly along an arbitrary 2D curve (used for curved junction corners)
+function createCurveWallGeometry(
+  curvePts: RoadPoint[],
+  yBottom: number,
+  yTop: number,
+): THREE.BufferGeometry {
+  const n = curvePts.length;
+  const positions = new Float32Array(n * 2 * 3);
+  const uvs = new Float32Array(n * 2 * 2);
+  const indices: number[] = [];
+
+  let accDist = 0;
+  for (let i = 0; i < n; i++) {
+    const p = curvePts[i];
+    if (i > 0) accDist += Math.hypot(p.x - curvePts[i - 1].x, p.z - curvePts[i - 1].z);
+    const vi = i * 2;
+    positions[vi * 3 + 0] = p.x;
+    positions[vi * 3 + 1] = yBottom;
+    positions[vi * 3 + 2] = p.z;
+    positions[(vi + 1) * 3 + 0] = p.x;
+    positions[(vi + 1) * 3 + 1] = yTop;
+    positions[(vi + 1) * 3 + 2] = p.z;
+
+    uvs[vi * 2 + 0] = accDist * 0.08;
+    uvs[vi * 2 + 1] = 0;
+    uvs[(vi + 1) * 2 + 0] = accDist * 0.08;
+    uvs[(vi + 1) * 2 + 1] = 1;
+
+    if (i < n - 1) {
+      const a = vi;
+      const b = vi + 1;
+      const c = vi + 2;
+      const d = vi + 3;
+      indices.push(a, c, b, b, c, d, a, b, c, b, d, c);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Build a flat UV-mapped sidewalk apron strip between an inner curve and outer curve (guaranteed +Y upward)
+function createCurveQuadStripGeometry(
+  innerPts: RoadPoint[],
+  outerPts: RoadPoint[],
+  y: number,
+  uvScale = 0.08,
+): THREE.BufferGeometry {
+  const n = Math.min(innerPts.length, outerPts.length);
+  const positions = new Float32Array(n * 2 * 3);
+  const normals = new Float32Array(n * 2 * 3);
+  const uvs = new Float32Array(n * 2 * 2);
+  const indices: number[] = [];
+
+  let accDist = 0;
+  for (let i = 0; i < n; i++) {
+    const a = innerPts[i];
+    const b = outerPts[i];
+    if (i > 0) accDist += Math.hypot(a.x - innerPts[i - 1].x, a.z - innerPts[i - 1].z);
+
+    const vi = i * 2;
+    positions[vi * 3 + 0] = a.x;
+    positions[vi * 3 + 1] = y;
+    positions[vi * 3 + 2] = a.z;
+    positions[(vi + 1) * 3 + 0] = b.x;
+    positions[(vi + 1) * 3 + 1] = y;
+    positions[(vi + 1) * 3 + 2] = b.z;
+
+    normals[vi * 3 + 1] = 1;
+    normals[(vi + 1) * 3 + 1] = 1;
+
+    uvs[vi * 2 + 0] = 0;
+    uvs[vi * 2 + 1] = accDist * uvScale;
+    uvs[(vi + 1) * 2 + 0] = 1;
+    uvs[(vi + 1) * 2 + 1] = accDist * uvScale;
+
+    if (i < n - 1) {
+      const i0 = vi;
+      const i1 = vi + 1;
+      const i2 = vi + 2;
+      const i3 = vi + 3;
+      // Check triangle winding in XZ so normal ALWAYS points +Y upward
+      const crossY =
+        (outerPts[i].z - innerPts[i].z) * (innerPts[i + 1].x - innerPts[i].x) -
+        (outerPts[i].x - innerPts[i].x) * (innerPts[i + 1].z - innerPts[i].z);
+      if (crossY >= 0) {
+        indices.push(i0, i1, i2, i1, i3, i2);
+      } else {
+        indices.push(i0, i2, i1, i1, i2, i3);
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+// Triangulate an arbitrary simple 2D XZ polygon (convex or concave) with guaranteed upward +Y normals
+function createFlatPolygonGeometry(
+  ring: RoadPoint[],
+  y: number,
+  uvScale = 0.045,
+): THREE.BufferGeometry | null {
+  if (ring.length < 3) return null;
+  // Deduplicate consecutive ultra-close vertices so Earcut never sees zero-length edges
+  const clean: RoadPoint[] = [];
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i];
+    const prev = clean[clean.length - 1];
+    if (!prev || Math.hypot(p.x - prev.x, p.z - prev.z) > 0.15) {
+      clean.push(p);
+    }
+  }
+  if (clean.length >= 2) {
+    const first = clean[0];
+    const last = clean[clean.length - 1];
+    if (Math.hypot(first.x - last.x, first.z - last.z) <= 0.15) clean.pop();
+  }
+  if (clean.length < 3) return null;
+
+  const contour = clean.map((p) => new THREE.Vector2(p.x, p.z));
+  const faces = THREE.ShapeUtils.triangulateShape(contour, []);
+  if (faces.length === 0) return null;
+
+  const n = clean.length;
+  const positions = new Float32Array(n * 3);
+  const normals = new Float32Array(n * 3);
+  const uvs = new Float32Array(n * 2);
+
+  for (let i = 0; i < n; i++) {
+    positions[i * 3 + 0] = clean[i].x;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = clean[i].z;
+    normals[i * 3 + 1] = 1;
+    uvs[i * 2 + 0] = clean[i].x * uvScale;
+    uvs[i * 2 + 1] = clean[i].z * uvScale;
+  }
+
+  const indices: number[] = [];
+  for (const [a, b, c] of faces) {
+    const pa = clean[a];
+    const pb = clean[b];
+    const pc = clean[c];
+    // (pb - pa) x (pc - pa) Y-component = (pb.z - pa.z)*(pc.x - pa.x) - (pb.x - pa.x)*(pc.z - pa.z)
+    const crossY = (pb.z - pa.z) * (pc.x - pa.x) - (pb.x - pa.x) * (pc.z - pa.z);
+    if (crossY >= 0) {
+      indices.push(a, b, c);
+    } else {
+      indices.push(a, c, b);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
 // Build a full 3D arched highway tunnel shell extruded cleanly along a curved polyline!
 function createTunnelTubeGeometry(points: RoadPoint[], halfWidth: number): THREE.BufferGeometry {
   const n = points.length;
@@ -317,28 +609,20 @@ function createTunnelTubeGeometry(points: RoadPoint[], halfWidth: number): THREE
   const positions = new Float32Array(n * pCount * 3);
   const uvs = new Float32Array(n * pCount * 2);
   const indices: number[] = [];
+  const frames = computeMiterFrames(points);
 
   let accDist = 0;
   for (let i = 0; i < n; i++) {
     const p = points[i];
-    const prev = points[Math.max(0, i - 1)];
-    const next = points[Math.min(n - 1, i + 1)];
-    if (i > 0) accDist += Math.hypot(p.x - prev.x, p.z - prev.z);
-
-    let tx = next.x - prev.x;
-    let tz = next.z - prev.z;
-    const tl = Math.hypot(tx, tz) || 1;
-    tx /= tl;
-    tz /= tl;
-    const rx = -tz;
-    const rz = tx;
+    if (i > 0) accDist += Math.hypot(p.x - points[i - 1].x, p.z - points[i - 1].z);
+    const f = frames[i];
 
     for (let j = 0; j < pCount; j++) {
       const [lat, h] = profile[j];
       const vi = i * pCount + j;
-      positions[vi * 3 + 0] = p.x + rx * lat;
+      positions[vi * 3 + 0] = p.x + f.rx * lat;
       positions[vi * 3 + 1] = h;
-      positions[vi * 3 + 2] = p.z + rz * lat;
+      positions[vi * 3 + 2] = p.z + f.rz * lat;
       uvs[vi * 2 + 0] = j / (pCount - 1);
       uvs[vi * 2 + 1] = accDist * 0.04;
     }
@@ -441,7 +725,8 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     roughness: 0.92,
     metalness: 0.04,
   });
-  root.add(makeUvGroundSlab(-0.26, 0.565, -0.26, 0.575, -0.22, rosewoodGroundMat));
+  // Staggered district terrain heights prevent any coplanar Z-fighting along district seams
+  root.add(makeUvGroundSlab(-0.26, 0.565, -0.26, 0.575, -0.26, rosewoodGroundMat));
 
   // Biome B: DOWNTOWN ROCKPORT METROPOLIS (Bottom-Left)
   const downtownGroundMat = new THREE.MeshStandardMaterial({
@@ -449,7 +734,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     roughness: 0.82,
     metalness: 0.14,
   });
-  root.add(makeUvGroundSlab(-0.26, 0.575, 0.57, 1.26, -0.22, downtownGroundMat));
+  root.add(makeUvGroundSlab(-0.26, 0.575, 0.57, 1.26, -0.24, downtownGroundMat));
 
   // Biome C: GRAY POINT CANYON & CLIFFS (Top-Right)
   const canyonGroundMat = new THREE.MeshStandardMaterial({
@@ -465,20 +750,20 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     roughness: 0.84,
     metalness: 0.12,
   });
-  root.add(makeUvGroundSlab(0.57, 0.86, 0.53, 0.885, -0.22, camdenDockGroundMat));
+  root.add(makeUvGroundSlab(0.57, 0.86, 0.53, 0.885, -0.20, camdenDockGroundMat));
 
   const beachSandMat = new THREE.MeshStandardMaterial({
     color: 0xc28a74,
     roughness: 0.9,
     metalness: 0.04,
   });
-  root.add(makeUvGroundSlab(0.835, 0.945, 0.51, 0.865, -0.19, beachSandMat));
+  root.add(makeUvGroundSlab(0.835, 0.945, 0.51, 0.865, -0.18, beachSandMat));
 
   // Point Camden Harbor Shipping Inlet water (scaled to 10 km!)
   const harborInlet = new THREE.Mesh(new THREE.PlaneGeometry(720, 1880), waterMat);
   harborInlet.rotation.x = -Math.PI / 2;
   const harborCenter = uvToWorld(0.705, 0.76);
-  harborInlet.position.set(harborCenter.x, -0.1, harborCenter.z);
+  harborInlet.position.set(harborCenter.x, -0.11, harborCenter.z);
   harborInlet.rotation.z = 0.16;
   root.add(harborInlet);
 
@@ -751,6 +1036,143 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   const gantryCandidates: Array<{ x: number; y: number; z: number; rotY: number; top: string; bottom: string; biome: BiomeId }> = [];
   const billboardCandidates: Array<{ x: number; z: number; rotY: number }> = [];
 
+  const SIDEWALK_WIDTH = 4.4;
+  const ROAD_Y = 0.03;
+  const SIDEWALK_Y = 0.014;
+
+  // --- PRE-COMPUTE EXACT NON-OVERLAPPING JUNCTION THROAT SETBACKS FOR EVERY ROAD ENDPOINT ---
+  // This guarantees zero coplanar Z-fighting at intersections, smooth curved fillets, and exact curb continuity!
+  const edgeThroats = new Map<string, { start: number; end: number }>();
+  for (const edge of EDGE_POLYLINES) {
+    edgeThroats.set(edge.id, { start: 0, end: 0 });
+  }
+
+  for (const node of ROCKPORT_NODES) {
+    if (node.isEscapeBridge) continue;
+
+    interface RawArm {
+      edge: (typeof EDGE_POLYLINES)[number];
+      isStart: boolean;
+      angle: number;
+      dirX: number;
+      dirZ: number;
+      halfW: number;
+    }
+
+    const arms: RawArm[] = [];
+    for (const edge of EDGE_POLYLINES) {
+      if (edge.points.length < 2) continue;
+      const isStart = edge.from === node.id;
+      const isEnd = edge.to === node.id;
+      if (!isStart && !isEnd) continue;
+
+      const p0 = isStart ? edge.points[0] : edge.points[edge.points.length - 1];
+      const pNext = isStart ? edge.points[1] : edge.points[edge.points.length - 2];
+      const dx = pNext.x - p0.x;
+      const dz = pNext.z - p0.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 1e-3) continue;
+      const dirX = dx / len;
+      const dirZ = dz / len;
+      arms.push({
+        edge,
+        isStart,
+        angle: Math.atan2(dirZ, dirX),
+        dirX,
+        dirZ,
+        halfW: getRoadEdgeHalfWidth(edge.id),
+      });
+    }
+
+    if (arms.length === 0) continue;
+    arms.sort((a, b) => a.angle - b.angle);
+
+    for (let k = 0; k < arms.length; k++) {
+      const arm = arms[k];
+      let throat = 2.0;
+
+      if (arms.length === 2) {
+        const other = arms[1 - k];
+        const dot = Math.max(-1, Math.min(1, arm.dirX * other.dirX + arm.dirZ * other.dirZ));
+        const delta = Math.acos(dot);
+        if (delta > 2.78) {
+          // Gently aligned 2-way continuation: short seamless transition
+          throat = 6.5;
+        } else {
+          const wS = arm.halfW + 1.8;
+          const wO = other.halfW + 1.8;
+          const d = (wO + wS * Math.cos(delta)) / Math.max(0.32, Math.sin(delta)) + 5.5;
+          throat = Math.max(Math.max(arm.halfW, other.halfW) + 4.5, Math.min(34, d));
+        }
+      } else if (arms.length >= 3) {
+        const prev = arms[(k - 1 + arms.length) % arms.length];
+        const next = arms[(k + 1) % arms.length];
+        const deltaPrev = (arm.angle - prev.angle + Math.PI * 2) % (Math.PI * 2);
+        const deltaNext = (next.angle - arm.angle + Math.PI * 2) % (Math.PI * 2);
+
+        let maxD = Math.max(arm.halfW, prev.halfW, next.halfW) + 5.0;
+        const wSelf = arm.halfW + 2.6;
+        for (const [nb, delta] of [
+          [prev, deltaPrev],
+          [next, deltaNext],
+        ] as const) {
+          if (delta < 2.84) {
+            const wNb = nb.halfW + 2.6;
+            const dNeed =
+              delta < 0.3
+                ? 36
+                : (wNb + wSelf * Math.cos(delta)) / Math.sin(delta) + 4.2;
+            if (dNeed > maxD) maxD = dNeed;
+          }
+        }
+        throat = Math.max(arm.halfW + 5.2, Math.min(42, maxD));
+      }
+
+      // Keep bridge throats strictly inside the flat 0m bridge landing zone
+      if (arm.edge.isBridge && !arm.edge.isEscapeBridge) {
+        throat = Math.min(throat, Math.max(8, arm.edge.length * 0.05));
+      }
+
+      const rec = edgeThroats.get(arm.edge.id)!;
+      if (arm.isStart) rec.start = throat;
+      else rec.end = throat;
+    }
+  }
+
+  // Ensure every single road edge always preserves a valid trimmed deck length
+  for (const edge of EDGE_POLYLINES) {
+    if (edge.isEscapeBridge) continue;
+    const rec = edgeThroats.get(edge.id)!;
+    const maxSum = Math.max(4, edge.length - 14);
+    if (rec.start + rec.end > maxSum && rec.start + rec.end > 0) {
+      const s = maxSum / (rec.start + rec.end);
+      rec.start *= s;
+      rec.end *= s;
+    }
+  }
+
+  interface JunctionArmSeam {
+    edgeId: string;
+    angle: number;
+    throat: number;
+    halfW: number;
+    isBridge: boolean;
+    isTunnel: boolean;
+    biome: BiomeId;
+    center: RoadPoint;
+    outDirX: number;
+    outDirZ: number;
+    L: RoadPoint;
+    R: RoadPoint;
+    Lsw: RoadPoint;
+    Rsw: RoadPoint;
+  }
+
+  const nodeJunctionSeams = new Map<string, JunctionArmSeam[]>();
+  for (const n of ROCKPORT_NODES) {
+    nodeJunctionSeams.set(n.id, []);
+  }
+
   for (const edge of EDGE_POLYLINES) {
     if (edge.isTunnel) tunnelEdgeIds.add(edge.id);
 
@@ -765,26 +1187,115 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     const roadHalfW =
       edge.isHighway && !edge.isTunnel && !edge.isEscapeBridge ? ROAD_HALF_WIDTH + 1.6 : ROAD_HALF_WIDTH;
 
-    // Road deck asphalt ribbon
-    const ribbonGeo = createRoadRibbonGeometry(edge.points, roadHalfW, 0.03, 0.042, elevFn);
+    const throats = edgeThroats.get(edge.id) ?? { start: 0, end: 0 };
+    const roadPts = trimPolylineByDistance(edge.points, throats.start, throats.end);
+
+    if (roadPts.length < 2) continue;
+
+    // Record EXACT throat seam vertices for every non-escape endpoint junction (bit-for-bit match to road deck!)
+    {
+      const frames = computeMiterFrames(roadPts);
+      const pStart = roadPts[0];
+      const fStart = frames[0];
+      const startNode = NODE_BY_ID[edge.from];
+      const startList = startNode && !startNode.isEscapeBridge ? nodeJunctionSeams.get(edge.from) : undefined;
+      if (startList) {
+        startList.push({
+          edgeId: edge.id,
+          angle: Math.atan2(fStart.tz, fStart.tx),
+          throat: throats.start,
+          halfW: roadHalfW,
+          isBridge: edge.isBridge,
+          isTunnel: edge.isTunnel,
+          biome: edgeBiome,
+          center: { x: pStart.x, z: pStart.z },
+          outDirX: fStart.tx,
+          outDirZ: fStart.tz,
+          L: { x: pStart.x - fStart.rx * roadHalfW, z: pStart.z - fStart.rz * roadHalfW },
+          R: { x: pStart.x + fStart.rx * roadHalfW, z: pStart.z + fStart.rz * roadHalfW },
+          Lsw: {
+            x: pStart.x - fStart.rx * (roadHalfW + SIDEWALK_WIDTH),
+            z: pStart.z - fStart.rz * (roadHalfW + SIDEWALK_WIDTH),
+          },
+          Rsw: {
+            x: pStart.x + fStart.rx * (roadHalfW + SIDEWALK_WIDTH),
+            z: pStart.z + fStart.rz * (roadHalfW + SIDEWALK_WIDTH),
+          },
+        });
+      }
+
+      const lastIdx = roadPts.length - 1;
+      const pEnd = roadPts[lastIdx];
+      const fEnd = frames[lastIdx];
+      const endOutX = -fEnd.tx;
+      const endOutZ = -fEnd.tz;
+      const endRx = -fEnd.rx;
+      const endRz = -fEnd.rz;
+      const endNode = NODE_BY_ID[edge.to];
+      const endList = endNode && !endNode.isEscapeBridge ? nodeJunctionSeams.get(edge.to) : undefined;
+      if (endList) {
+        endList.push({
+          edgeId: edge.id,
+          angle: Math.atan2(endOutZ, endOutX),
+          throat: throats.end,
+          halfW: roadHalfW,
+          isBridge: edge.isBridge,
+          isTunnel: edge.isTunnel,
+          biome: edgeBiome,
+          center: { x: pEnd.x, z: pEnd.z },
+          outDirX: endOutX,
+          outDirZ: endOutZ,
+          L: { x: pEnd.x - endRx * roadHalfW, z: pEnd.z - endRz * roadHalfW },
+          R: { x: pEnd.x + endRx * roadHalfW, z: pEnd.z + endRz * roadHalfW },
+          Lsw: {
+            x: pEnd.x - endRx * (roadHalfW + SIDEWALK_WIDTH),
+            z: pEnd.z - endRz * (roadHalfW + SIDEWALK_WIDTH),
+          },
+          Rsw: {
+            x: pEnd.x + endRx * (roadHalfW + SIDEWALK_WIDTH),
+            z: pEnd.z + endRz * (roadHalfW + SIDEWALK_WIDTH),
+          },
+        });
+      }
+    }
+
+    // Road deck asphalt ribbon (trimmed cleanly to junction throats -> ZERO overlap & ZERO Z-fighting!)
+    const ribbonGeo = createRoadRibbonGeometry(roadPts, roadHalfW, ROAD_Y, 0.042, elevFn);
     const ribbon = new THREE.Mesh(ribbonGeo, roadMat);
     ribbon.receiveShadow = true;
     root.add(ribbon);
 
-    // Wide paved boulevard sidewalks / bridge walkways outside road lanes
-    const shoulderGeo = createRoadRibbonGeometry(edge.points, roadHalfW + 4.4, -0.025, 0.06, elevFn);
-    const shoulder = new THREE.Mesh(shoulderGeo, concreteMat);
-    shoulder.receiveShadow = true;
-    root.add(shoulder);
+    // Separate Left & Right paved boulevard sidewalks outside road lanes (never running under asphalt or into junctions!)
+    const leftSwGeo = createOffsetStripGeometry(
+      roadPts,
+      -(roadHalfW + SIDEWALK_WIDTH),
+      -roadHalfW,
+      SIDEWALK_Y,
+      0.06,
+      elevFn,
+    );
+    const rightSwGeo = createOffsetStripGeometry(
+      roadPts,
+      roadHalfW,
+      roadHalfW + SIDEWALK_WIDTH,
+      SIDEWALK_Y,
+      0.06,
+      elevFn,
+    );
+    const leftSw = new THREE.Mesh(leftSwGeo, concreteMat);
+    const rightSw = new THREE.Mesh(rightSwGeo, concreteMat);
+    leftSw.receiveShadow = true;
+    rightSw.receiveShadow = true;
+    root.add(leftSw, rightSw);
 
     // Thick steel girder underside deck for elevated arch bridges so bridges look solid from every angle!
     if (edge.isBridge && !edge.isEscapeBridge) {
-      const underGeo = createRoadRibbonGeometry(edge.points, roadHalfW + 3.6, -1.15, 0.04, elevFn);
+      const underGeo = createRoadRibbonGeometry(roadPts, roadHalfW + 3.8, -1.15, 0.04, elevFn);
       root.add(new THREE.Mesh(underGeo, bridgeUndersideMat));
       for (const side of [-1, 1]) {
         const fasciaGeo = createGuardrailRibbonGeometry(
-          edge.points,
-          side * (roadHalfW + 4.1),
+          roadPts,
+          side * (roadHalfW + SIDEWALK_WIDTH - 0.15),
           -1.25,
           0.08,
           elevFn,
@@ -793,144 +1304,155 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       }
     }
 
-    if (edge.points.length >= 5) {
-      const railPts = edge.points.slice(1, edge.points.length - 1);
-
-      // Multi-Lane Highway Concrete Jersey Center Divider (leaves intersections completely open!)
-      if (edge.isHighway && !edge.isTunnel && !edge.isEscapeBridge && edge.points.length >= 7) {
-        const medPts = edge.points.slice(2, edge.points.length - 2);
-        for (const side of [-1, 1]) {
-          const jFace = createGuardrailRibbonGeometry(medPts, side * 0.34, 0.02, 0.84, elevFn);
-          root.add(new THREE.Mesh(jFace, jerseyConcreteMat));
+    if (roadPts.length >= 2) {
+      // Multi-Lane Highway Concrete Jersey Center Divider (trimmed well back from every junction!)
+      if (edge.isHighway && !edge.isTunnel && !edge.isEscapeBridge) {
+        const medPts = trimPolylineByDistance(edge.points, throats.start + 12, throats.end + 12);
+        if (medPts.length >= 2) {
+          for (const side of [-1, 1]) {
+            const jFace = createGuardrailRibbonGeometry(medPts, side * 0.34, 0.02, 0.84, elevFn);
+            root.add(new THREE.Mesh(jFace, jerseyConcreteMat));
+          }
+          const jTop = createRoadRibbonGeometry(medPts, 0.34, 0.85, 0.06, elevFn);
+          root.add(new THREE.Mesh(jTop, jerseyConcreteMat));
+          const jStrip = createRoadRibbonGeometry(medPts, 0.12, 0.89, 0.1, elevFn);
+          root.add(new THREE.Mesh(jStrip, jerseyReflectorMat));
         }
-        const jTop = createRoadRibbonGeometry(medPts, 0.34, 0.85, 0.06, elevFn);
-        root.add(new THREE.Mesh(jTop, jerseyConcreteMat));
-        const jStrip = createRoadRibbonGeometry(medPts, 0.12, 0.89, 0.1, elevFn);
-        root.add(new THREE.Mesh(jStrip, jerseyReflectorMat));
       }
 
       if (edge.isTunnel) {
-        // --- REAL-WORLD DRIVABLE ILLUMINATED 3D HIGHWAY TUNNEL! ---
-        const tunnelTubeGeo = createTunnelTubeGeometry(railPts, ROAD_HALF_WIDTH + 1.0);
-        root.add(new THREE.Mesh(tunnelTubeGeo, tunnelWallMat));
+        const tunnelPts = trimPolylineByDistance(
+          edge.points,
+          Math.max(throats.start + 16, 30),
+          Math.max(throats.end + 16, 30),
+        );
+        if (tunnelPts.length >= 2) {
+          // --- REAL-WORLD DRIVABLE ILLUMINATED 3D HIGHWAY TUNNEL! ---
+          const tunnelTubeGeo = createTunnelTubeGeometry(tunnelPts, ROAD_HALF_WIDTH + 1.0);
+          root.add(new THREE.Mesh(tunnelTubeGeo, tunnelWallMat));
 
-        // Glowing warm-orange & cyan sidewall hazard reflector strips inside tunnel!
-        for (const side of [-1, 1]) {
-          const stripGeo = createGuardrailRibbonGeometry(
-            railPts,
-            side * (ROAD_HALF_WIDTH + 0.55),
-            1.15,
-            1.5,
-          );
-          root.add(new THREE.Mesh(stripGeo, side < 0 ? tunnelSideGlowMat : tunnelSideCyanMat));
-        }
-
-        // Exterior Terrain Cover: Sculpted Mountain/Rock Ridges OR Concrete Urban Overpass Deck!
-        const isUrbanOverpass = edgeBiome === 'downtown' || edgeBiome === 'camden';
-        if (isUrbanOverpass) {
-          // Solid concrete urban overpass deck & side retaining walls above tunnel!
-          const deckGeo = createRoadRibbonGeometry(railPts, ROAD_HALF_WIDTH + 6.5, 12.6, 0.03);
-          root.add(new THREE.Mesh(deckGeo, tunnelOverpassMat));
+          // Glowing warm-orange & cyan sidewall hazard reflector strips inside tunnel!
           for (const side of [-1, 1]) {
-            const retWall = createGuardrailRibbonGeometry(
-              railPts,
-              side * (ROAD_HALF_WIDTH + 6.4),
-              -0.5,
-              13.8,
+            const stripGeo = createGuardrailRibbonGeometry(
+              tunnelPts,
+              side * (ROAD_HALF_WIDTH + 0.55),
+              1.15,
+              1.5,
             );
-            root.add(new THREE.Mesh(retWall, tunnelOverpassMat));
+            root.add(new THREE.Mesh(stripGeo, side < 0 ? tunnelSideGlowMat : tunnelSideCyanMat));
           }
-        } else {
-          // Natural rocky mountain ridge arching seamlessly over rural/canyon tunnels!
-          for (let i = 1; i < railPts.length - 1; i += 2) {
-            const pt = railPts[i];
-            const prev = railPts[i - 1];
-            const next = railPts[i + 1];
-            const mRot = Math.atan2(next.x - prev.x, next.z - prev.z);
-            const rScale = 1.0 + seededRand(i * 17 + pt.x * 0.01) * 0.35;
-            const mound = new THREE.Mesh(
-              new THREE.CylinderGeometry(ROAD_HALF_WIDTH + 8, ROAD_HALF_WIDTH + 28 * rScale, 26 * rScale, 7),
-              edgeBiome === 'graypoint' ? mesaMat : tunnelMountainMat,
+
+          // Exterior Terrain Cover: Sculpted Mountain/Rock Ridges OR Concrete Urban Overpass Deck!
+          const isUrbanOverpass = edgeBiome === 'downtown' || edgeBiome === 'camden';
+          if (isUrbanOverpass) {
+            // Solid concrete urban overpass deck & side retaining walls above tunnel!
+            const deckGeo = createRoadRibbonGeometry(tunnelPts, ROAD_HALF_WIDTH + 6.5, 12.6, 0.03);
+            root.add(new THREE.Mesh(deckGeo, tunnelOverpassMat));
+            for (const side of [-1, 1]) {
+              const retWall = createGuardrailRibbonGeometry(
+                tunnelPts,
+                side * (ROAD_HALF_WIDTH + 6.4),
+                -0.5,
+                13.8,
+              );
+              root.add(new THREE.Mesh(retWall, tunnelOverpassMat));
+            }
+          } else {
+            // Natural rocky mountain ridge arching seamlessly over rural/canyon tunnels!
+            let ridgeAcc = 0;
+            for (let i = 1; i < tunnelPts.length - 1; i++) {
+              const pt = tunnelPts[i];
+              const prev = tunnelPts[i - 1];
+              const next = tunnelPts[i + 1];
+              ridgeAcc += Math.hypot(pt.x - prev.x, pt.z - prev.z);
+              if (ridgeAcc < 64 && i > 1) continue;
+              ridgeAcc = 0;
+              const mRot = Math.atan2(next.x - prev.x, next.z - prev.z);
+              const rScale = 1.0 + seededRand(i * 17 + pt.x * 0.01) * 0.35;
+              const mound = new THREE.Mesh(
+                new THREE.CylinderGeometry(ROAD_HALF_WIDTH + 8, ROAD_HALF_WIDTH + 28 * rScale, 26 * rScale, 7),
+                edgeBiome === 'graypoint' ? mesaMat : tunnelMountainMat,
+              );
+              mound.position.set(pt.x, 12.2 + 7.5 * rScale, pt.z);
+              mound.rotation.y = mRot;
+              mound.scale.set(1.25, 0.65, 1.55);
+              root.add(mound);
+            }
+          }
+
+          // Solid architectural concrete portal entry/exit arches at both ends!
+          const portalIndices = [0, tunnelPts.length - 1];
+          for (const pi of portalIndices) {
+            const pt = tunnelPts[pi];
+            const pA = tunnelPts[Math.max(0, pi - 1)];
+            const pB = tunnelPts[Math.min(tunnelPts.length - 1, pi + 1)];
+            const pRot = Math.atan2(pB.x - pA.x, pB.z - pA.z);
+
+            const portal = new THREE.Group();
+            portal.position.set(pt.x, 0, pt.z);
+            portal.rotation.y = pRot;
+
+            for (const side of [-1, 1]) {
+              const pier = new THREE.Mesh(new THREE.BoxGeometry(4.2, 15.0, 4.8), tunnelPortalMat);
+              pier.position.set(side * (ROAD_HALF_WIDTH + 2.6), 7.5, 0);
+              portal.add(pier);
+            }
+            const lintel = new THREE.Mesh(new THREE.BoxGeometry(ROAD_WIDTH + 9.4, 4.8, 5.2), tunnelPortalMat);
+            lintel.position.set(0, 12.8, 0);
+            const neonBar = new THREE.Mesh(
+              new THREE.BoxGeometry(ROAD_WIDTH + 1.6, 0.75, 5.4),
+              new THREE.MeshBasicMaterial({ color: isUrbanOverpass ? 0x38bdf8 : 0xff9f43 }),
             );
-            mound.position.set(pt.x, 12.2 + 7.5 * rScale, pt.z);
-            mound.rotation.y = mRot;
-            mound.scale.set(1.25, 0.65, 1.55);
-            root.add(mound);
+            neonBar.position.set(0, 10.7, 0);
+            portal.add(lintel, neonBar);
+            root.add(portal);
           }
-        }
 
-        // Solid architectural concrete portal entry/exit arches at both ends!
-        const portalIndices = [0, railPts.length - 1];
-        for (const pi of portalIndices) {
-          const pt = railPts[pi];
-          const pA = railPts[Math.max(0, pi - 1)];
-          const pB = railPts[Math.min(railPts.length - 1, pi + 1)];
-          const pRot = Math.atan2(pB.x - pA.x, pB.z - pA.z);
-
-          const portal = new THREE.Group();
-          portal.position.set(pt.x, 0, pt.z);
-          portal.rotation.y = pRot;
-
-          for (const side of [-1, 1]) {
-            const pier = new THREE.Mesh(new THREE.BoxGeometry(4.2, 15.0, 4.8), tunnelPortalMat);
-            pier.position.set(side * (ROAD_HALF_WIDTH + 2.6), 7.5, 0);
-            portal.add(pier);
-          }
-          const lintel = new THREE.Mesh(new THREE.BoxGeometry(ROAD_WIDTH + 9.4, 4.8, 5.2), tunnelPortalMat);
-          lintel.position.set(0, 12.8, 0);
-          const neonBar = new THREE.Mesh(
-            new THREE.BoxGeometry(ROAD_WIDTH + 1.6, 0.75, 5.4),
-            new THREE.MeshBasicMaterial({ color: isUrbanOverpass ? 0x38bdf8 : 0xff9f43 }),
-          );
-          neonBar.position.set(0, 10.7, 0);
-          portal.add(lintel, neonBar);
-          root.add(portal);
-        }
-
-        // Overhead LED ceiling light strips alternating warm amber-orange & electric cyan!
-        let acc = 0;
-        let lightIdx = 0;
-        for (let i = 1; i < railPts.length - 1; i++) {
-          acc += Math.hypot(railPts[i].x - railPts[i - 1].x, railPts[i].z - railPts[i - 1].z);
-          if (acc >= 52) {
-            acc = 0;
-            const prev = railPts[i - 1];
-            const next = railPts[i + 1];
-            tunnelLightPositions.push({
-              x: railPts[i].x,
-              z: railPts[i].z,
-              yaw: Math.atan2(next.x - prev.x, next.z - prev.z),
-              warm: lightIdx % 2 === 0,
-            });
-            lightIdx++;
+          // Overhead LED ceiling light strips alternating warm amber-orange & electric cyan!
+          let acc = 0;
+          let lightIdx = 0;
+          for (let i = 1; i < tunnelPts.length - 1; i++) {
+            acc += Math.hypot(tunnelPts[i].x - tunnelPts[i - 1].x, tunnelPts[i].z - tunnelPts[i - 1].z);
+            if (acc >= 52) {
+              acc = 0;
+              const prev = tunnelPts[i - 1];
+              const next = tunnelPts[i + 1];
+              tunnelLightPositions.push({
+                x: tunnelPts[i].x,
+                z: tunnelPts[i].z,
+                yaw: Math.atan2(next.x - prev.x, next.z - prev.z),
+                warm: lightIdx % 2 === 0,
+              });
+              lightIdx++;
+            }
           }
         }
       } else {
-        // Continuous Striped Racing Curbs + Guardrails + Biome-Colored Reflector Strips!
+        // Continuous Striped Racing Curbs + Guardrails + Biome-Colored Reflector Strips aligned EXACTLY to roadPts!
         for (const side of [-1, 1]) {
           const curbGeo = createGuardrailRibbonGeometry(
-            railPts,
+            roadPts,
             side * (roadHalfW + 0.06),
             0.02,
-            0.42,
+            0.40,
             elevFn,
           );
           root.add(new THREE.Mesh(curbGeo, curbStripeMat));
 
           const railGeo = createGuardrailRibbonGeometry(
-            railPts,
+            roadPts,
             side * (roadHalfW + 0.44),
-            0.42,
-            1.15,
+            0.40,
+            1.12,
             elevFn,
           );
           root.add(new THREE.Mesh(railGeo, metalRailMat));
 
           const trimGeo = createGuardrailRibbonGeometry(
-            railPts,
+            roadPts,
             side * (roadHalfW + 0.18),
-            0.74,
-            0.92,
+            0.72,
+            0.90,
             elevFn,
           );
           root.add(new THREE.Mesh(trimGeo, biomeTrimMats[edgeBiome]));
@@ -1001,12 +1523,13 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           }
         }
 
-        // Place Boulevard Street Lamps spaced cleanly (~86m apart) seated at exact road/bridge elevation
+        // Place Boulevard Street Lamps spaced cleanly (~86m apart) along trimmed road section well clear of junctions
+        const lampPts = trimPolylineByDistance(edge.points, throats.start + 14, throats.end + 14);
         let lampAcc = 0;
-        for (let i = 2; i < edge.points.length - 2; i++) {
-          const p = edge.points[i];
-          const prev = edge.points[i - 1];
-          const next = edge.points[i + 1];
+        for (let i = 1; i < lampPts.length - 1; i++) {
+          const p = lampPts[i];
+          const prev = lampPts[i - 1];
+          const next = lampPts[i + 1];
           lampAcc += Math.hypot(p.x - prev.x, p.z - prev.z);
           if (lampAcc < 86) continue;
           lampAcc = 0;
@@ -1025,7 +1548,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
             getDistanceToRailway(lx, lz) > 11.5 &&
             !isPointInRockportWater(lx, lz)
           ) {
-            const ly = elevFn ? elevFn(lx, lz) : 0;
+            const ly = elevFn ? elevFn(p.x, p.z) : 0;
             streetLampPositions.push({
               x: lx,
               y: ly,
@@ -1111,16 +1634,16 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     root.add(tLightInst);
   }
 
-  // Smooth circular paved junction discs + LIVE 3D TRAFFIC SIGNAL GANTRIES!
+  // Seamless charcoal junction asphalt material (exact same roughness/metalness as roadMat -> invisible seam!)
+  const interTex = getIntersectionTexture(maxAniso).clone();
+  interTex.needsUpdate = true;
+  interTex.wrapS = THREE.RepeatWrapping;
+  interTex.wrapT = THREE.RepeatWrapping;
   const interMat = new THREE.MeshStandardMaterial({
-    map: getIntersectionTexture(maxAniso),
-    roughness: 0.44,
-    metalness: 0.16,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    map: interTex,
+    roughness: 0.28,
+    metalness: 0.28,
   });
-  const discGeo = new THREE.CircleGeometry(ROAD_HALF_WIDTH + 2.4, 24);
   const sigPedestalGeo = new THREE.CylinderGeometry(0.46, 0.58, 1.35, 8);
   const sigPoleGeo = new THREE.CylinderGeometry(0.22, 0.31, 9.5, 8);
   const sigCapGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.24, 8);
@@ -1232,44 +1755,292 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   for (const node of ROCKPORT_NODES) {
     if (node.isEscapeBridge) continue;
 
-    // Inspect real connected roads at this junction so intersection discs & signals align 1-to-1!
-    const approaches: Array<{ dirX: number; dirZ: number; halfW: number }> = [];
-    let maxRoadHalfW = ROAD_HALF_WIDTH;
-    for (const edge of EDGE_POLYLINES) {
-      if (edge.isEscapeBridge || edge.isTunnel || edge.points.length < 3) continue;
-      const isFrom = edge.from === node.id;
-      const isTo = edge.to === node.id;
-      if (!isFrom && !isTo) continue;
-      const hw = getRoadEdgeHalfWidth(edge.id);
-      if (hw > maxRoadHalfW) maxRoadHalfW = hw;
-      if (edge.isBridge) continue;
-      const p0 = isFrom ? edge.points[0] : edge.points[edge.points.length - 1];
-      const idxNext = isFrom
-        ? Math.min(2, edge.points.length - 1)
-        : Math.max(0, edge.points.length - 3);
-      const p1 = edge.points[idxNext];
-      const dx = p1.x - p0.x;
-      const dz = p1.z - p0.z;
-      const len = Math.hypot(dx, dz);
-      if (len < 1) continue;
-      const dirX = dx / len;
-      const dirZ = dz / len;
-      // Avoid duplicate near-collinear approach vectors
-      const duplicate = approaches.some((a) => a.dirX * dirX + a.dirZ * dirZ > 0.86);
-      if (!duplicate) {
-        approaches.push({ dirX, dirZ, halfW: hw });
+    const seams = nodeJunctionSeams.get(node.id) ?? [];
+    seams.sort((a, b) => a.angle - b.angle);
+
+    // --- 1. SEAMLESS FILLETED JUNCTION MESHES, CURVED SIDEWALK APRONS & CURVED CORNER CURBS ---
+    if (seams.length === 1) {
+      // Rounded semicircular cul-de-sac turnaround cap seamlessly stitched to the road throat
+      const arm = seams[0];
+      const capSteps = 12;
+      const capAsphaltRing: RoadPoint[] = [arm.L, arm.R];
+      const innerArc: RoadPoint[] = [];
+      const outerArc: RoadPoint[] = [];
+      const baseAng = Math.atan2(arm.R.z - arm.center.z, arm.R.x - arm.center.x);
+      // Sweep 180 deg behind the throat along -outDir
+      for (let s = 0; s <= capSteps; s++) {
+        const t = s / capSteps;
+        const ang = baseAng + t * Math.PI;
+        const ax = arm.center.x + Math.cos(ang) * arm.halfW;
+        const az = arm.center.z + Math.sin(ang) * arm.halfW;
+        const ox = arm.center.x + Math.cos(ang) * (arm.halfW + SIDEWALK_WIDTH);
+        const oz = arm.center.z + Math.sin(ang) * (arm.halfW + SIDEWALK_WIDTH);
+        innerArc.push({ x: ax, z: az });
+        outerArc.push({ x: ox, z: oz });
+        if (s > 0 && s < capSteps) capAsphaltRing.push({ x: ax, z: az });
+      }
+      const capGeo = createFlatPolygonGeometry(capAsphaltRing, ROAD_Y, 0.045);
+      if (capGeo) {
+        const capMesh = new THREE.Mesh(capGeo, interMat);
+        capMesh.receiveShadow = true;
+        root.add(capMesh);
+      }
+      const swCap = new THREE.Mesh(createCurveQuadStripGeometry(innerArc, outerArc, SIDEWALK_Y, 0.06), concreteMat);
+      swCap.receiveShadow = true;
+      root.add(swCap);
+      root.add(new THREE.Mesh(createCurveWallGeometry(innerArc, 0.02, 0.4), curbStripeMat));
+    } else if (seams.length === 2 && !node.hasTrafficSignal) {
+      // --- 2-WAY CONTINUOUS CURVED ROAD BEND (Unbroken lanes, sidewalks, curbs & guardrails!) ---
+      const a0 = seams[0];
+      const a1 = seams[1];
+      const dot = a0.outDirX * a1.outDirX + a0.outDirZ * a1.outDirZ;
+      const sameWidth = Math.abs(a0.halfW - a1.halfW) < 0.15;
+
+      if (sameWidth && dot < 0.65) {
+        // Exact C1 tangent-matched Cubic Bezier centerline from a0.center -> a1.center!
+        const bendSteps = 14;
+        const h0 = Math.max(2.5, a0.throat * 0.62);
+        const h1 = Math.max(2.5, a1.throat * 0.62);
+        const c0x = a0.center.x - a0.outDirX * h0;
+        const c0z = a0.center.z - a0.outDirZ * h0;
+        const c1x = a1.center.x - a1.outDirX * h1;
+        const c1z = a1.center.z - a1.outDirZ * h1;
+        const bendPts: RoadPoint[] = [];
+        for (let s = 0; s <= bendSteps; s++) {
+          const u = s / bendSteps;
+          const omt = 1 - u;
+          const omt2 = omt * omt;
+          const u2 = u * u;
+          bendPts.push({
+            x:
+              omt2 * omt * a0.center.x +
+              3 * omt2 * u * c0x +
+              3 * omt * u2 * c1x +
+              u2 * u * a1.center.x,
+            z:
+              omt2 * omt * a0.center.z +
+              3 * omt2 * u * c0z +
+              3 * omt * u2 * c1z +
+              u2 * u * a1.center.z,
+          });
+        }
+        const bendHalfW = a0.halfW;
+        const bendBiome = a0.biome;
+        const bendRoad = new THREE.Mesh(
+          createRoadRibbonGeometry(bendPts, bendHalfW, ROAD_Y, 0.042),
+          roadMat,
+        );
+        bendRoad.receiveShadow = true;
+        root.add(bendRoad);
+
+        const bendSwL = new THREE.Mesh(
+          createOffsetStripGeometry(bendPts, -(bendHalfW + SIDEWALK_WIDTH), -bendHalfW, SIDEWALK_Y, 0.06),
+          concreteMat,
+        );
+        const bendSwR = new THREE.Mesh(
+          createOffsetStripGeometry(bendPts, bendHalfW, bendHalfW + SIDEWALK_WIDTH, SIDEWALK_Y, 0.06),
+          concreteMat,
+        );
+        bendSwL.receiveShadow = true;
+        bendSwR.receiveShadow = true;
+        root.add(bendSwL, bendSwR);
+
+        if (!a0.isTunnel && !a1.isTunnel) {
+          for (const side of [-1, 1]) {
+            root.add(
+              new THREE.Mesh(
+                createGuardrailRibbonGeometry(bendPts, side * (bendHalfW + 0.06), 0.02, 0.4),
+                curbStripeMat,
+              ),
+            );
+            root.add(
+              new THREE.Mesh(
+                createGuardrailRibbonGeometry(bendPts, side * (bendHalfW + 0.44), 0.4, 1.12),
+                metalRailMat,
+              ),
+            );
+            root.add(
+              new THREE.Mesh(
+                createGuardrailRibbonGeometry(bendPts, side * (bendHalfW + 0.18), 0.72, 0.9),
+                biomeTrimMats[bendBiome],
+              ),
+            );
+          }
+        }
+      } else {
+        // Fallback to seamless Earcut filleted polygon if widths differ or hairpin bend
+        const FILLET_STEPS = 8;
+        const ring: RoadPoint[] = [];
+        const nodeBiome = getBiomeAt(node.x, node.z);
+        for (let k = 0; k < seams.length; k++) {
+          const cur = seams[k];
+          const nxt = seams[(k + 1) % seams.length];
+          ring.push(cur.L, cur.center, cur.R);
+
+          const p0 = cur.R;
+          const p2 = nxt.L;
+          const d0x = -cur.outDirX;
+          const d0z = -cur.outDirZ;
+          const d2x = -nxt.outDirX;
+          const d2z = -nxt.outDirZ;
+          const det = d0z * d2x - d0x * d2z;
+          let qx = (p0.x + p2.x) * 0.5;
+          let qz = (p0.z + p2.z) * 0.5;
+          if (Math.abs(det) > 0.14) {
+            const dx = p2.x - p0.x;
+            const dz = p2.z - p0.z;
+            const s = (dx * -d2z - dz * -d2x) / det;
+            const t = (d0x * dz - d0z * dx) / det;
+            if (s > 0.2 && t > 0.2) {
+              const sC = Math.min(s, cur.throat * 1.25);
+              const tC = Math.min(t, nxt.throat * 1.25);
+              qx = 0.5 * (p0.x + d0x * sC + p2.x + d2x * tC);
+              qz = 0.5 * (p0.z + d0z * sC + p2.z + d2z * tC);
+            }
+          }
+          const innerArc: RoadPoint[] = [];
+          const outerArc: RoadPoint[] = [];
+          for (let i = 0; i <= FILLET_STEPS; i++) {
+            const u = i / FILLET_STEPS;
+            const omt = 1 - u;
+            const ax = omt * omt * p0.x + 2 * omt * u * qx + u * u * p2.x;
+            const az = omt * omt * p0.z + 2 * omt * u * qz + u * u * p2.z;
+            innerArc.push({ x: ax, z: az });
+            if (i > 0 && i < FILLET_STEPS) ring.push({ x: ax, z: az });
+            if (i === 0) {
+              outerArc.push(cur.Rsw);
+            } else if (i === FILLET_STEPS) {
+              outerArc.push(nxt.Lsw);
+            } else {
+              // Exact outward normal to quadratic Bezier B'(u) = 2(1-u)(Q-P0) + 2u(P2-Q)
+              const btx = 2 * omt * (qx - p0.x) + 2 * u * (p2.x - qx);
+              const btz = 2 * omt * (qz - p0.z) + 2 * u * (p2.z - qz);
+              const btl = Math.hypot(btx, btz) || 1;
+              // (btz, -btx) points strictly OUTWARD away from the junction asphalt toward the outer sidewalk
+              const onx = btz / btl;
+              const onz = -btx / btl;
+              outerArc.push({ x: ax + onx * SIDEWALK_WIDTH, z: az + onz * SIDEWALK_WIDTH });
+            }
+          }
+          const swMesh = new THREE.Mesh(
+            createCurveQuadStripGeometry(innerArc, outerArc, SIDEWALK_Y, 0.06),
+            concreteMat,
+          );
+          swMesh.receiveShadow = true;
+          root.add(swMesh);
+          if (!cur.isTunnel && !nxt.isTunnel) {
+            root.add(new THREE.Mesh(createCurveWallGeometry(innerArc, 0.02, 0.38), curbStripeMat));
+            const railArc = innerArc.map((pt, idx) => {
+              const ot = outerArc[idx];
+              const vx = ot.x - pt.x;
+              const vz = ot.z - pt.z;
+              const vl = Math.hypot(vx, vz) || 1;
+              return { x: pt.x + (vx / vl) * 0.44, z: pt.z + (vz / vl) * 0.44 };
+            });
+            root.add(new THREE.Mesh(createCurveWallGeometry(railArc, 0.38, 1.08), metalRailMat));
+            root.add(new THREE.Mesh(createCurveWallGeometry(railArc, 0.72, 0.88), biomeTrimMats[nodeBiome]));
+          }
+        }
+        const jGeo = createFlatPolygonGeometry(ring, ROAD_Y, 0.045);
+        if (jGeo) {
+          const jMesh = new THREE.Mesh(jGeo, interMat);
+          jMesh.receiveShadow = true;
+          root.add(jMesh);
+        }
+      }
+    } else if (seams.length >= 2) {
+      // --- 3+/4+/5-WAY (OR SIGNALIZED) SEAMLESS FILLETED JUNCTION POLYGON + CURVED SIDEWALK CORNERS ---
+      const FILLET_STEPS = 8;
+      const ring: RoadPoint[] = [];
+      const nodeBiome = getBiomeAt(node.x, node.z);
+
+      for (let k = 0; k < seams.length; k++) {
+        const cur = seams[k];
+        const nxt = seams[(k + 1) % seams.length];
+        ring.push(cur.L, cur.center, cur.R);
+
+        const sweep = (nxt.angle - cur.angle + Math.PI * 2) % (Math.PI * 2);
+        const p0 = cur.R;
+        const p2 = nxt.L;
+        const d0x = -cur.outDirX;
+        const d0z = -cur.outDirZ;
+        const d2x = -nxt.outDirX;
+        const d2z = -nxt.outDirZ;
+        const det = d0z * d2x - d0x * d2z;
+
+        let qx = (p0.x + p2.x) * 0.5;
+        let qz = (p0.z + p2.z) * 0.5;
+        if (Math.abs(det) > 0.14 && (sweep < Math.PI * 0.92 || sweep > Math.PI * 1.08)) {
+          const dx = p2.x - p0.x;
+          const dz = p2.z - p0.z;
+          const s = (dx * -d2z - dz * -d2x) / det;
+          const t = (d0x * dz - d0z * dx) / det;
+          if (s > 0.2 && t > 0.2) {
+            const maxS = sweep > Math.PI ? cur.throat * 1.35 + cur.halfW : cur.throat * 0.96;
+            const maxT = sweep > Math.PI ? nxt.throat * 1.35 + nxt.halfW : nxt.throat * 0.96;
+            const sC = Math.min(s, maxS);
+            const tC = Math.min(t, maxT);
+            qx = 0.5 * (p0.x + d0x * sC + p2.x + d2x * tC);
+            qz = 0.5 * (p0.z + d0z * sC + p2.z + d2z * tC);
+          }
+        }
+
+        const innerArc: RoadPoint[] = [];
+        const outerArc: RoadPoint[] = [];
+        for (let i = 0; i <= FILLET_STEPS; i++) {
+          const u = i / FILLET_STEPS;
+          const omt = 1 - u;
+          const ax = omt * omt * p0.x + 2 * omt * u * qx + u * u * p2.x;
+          const az = omt * omt * p0.z + 2 * omt * u * qz + u * u * p2.z;
+          innerArc.push({ x: ax, z: az });
+          if (i > 0 && i < FILLET_STEPS) ring.push({ x: ax, z: az });
+
+          if (i === 0) {
+            outerArc.push(cur.Rsw);
+          } else if (i === FILLET_STEPS) {
+            outerArc.push(nxt.Lsw);
+          } else {
+            const btx = 2 * omt * (qx - p0.x) + 2 * u * (p2.x - qx);
+            const btz = 2 * omt * (qz - p0.z) + 2 * u * (p2.z - qz);
+            const btl = Math.hypot(btx, btz) || 1;
+            const onx = btz / btl;
+            const onz = -btx / btl;
+            outerArc.push({ x: ax + onx * SIDEWALK_WIDTH, z: az + onz * SIDEWALK_WIDTH });
+          }
+        }
+
+        // Seamless curved sidewalk apron connecting right sidewalk of arm k to left sidewalk of arm k+1
+        const swMesh = new THREE.Mesh(
+          createCurveQuadStripGeometry(innerArc, outerArc, SIDEWALK_Y, 0.06),
+          concreteMat,
+        );
+        swMesh.receiveShadow = true;
+        root.add(swMesh);
+
+        // Seamless curved corner curb & low corner guardrail accent around the junction fillet!
+        if (!cur.isTunnel && !nxt.isTunnel) {
+          root.add(new THREE.Mesh(createCurveWallGeometry(innerArc, 0.02, 0.38), curbStripeMat));
+          const railArc = innerArc.map((pt, idx) => {
+            const ot = outerArc[idx];
+            const vx = ot.x - pt.x;
+            const vz = ot.z - pt.z;
+            const vl = Math.hypot(vx, vz) || 1;
+            return { x: pt.x + (vx / vl) * 0.44, z: pt.z + (vz / vl) * 0.44 };
+          });
+          root.add(new THREE.Mesh(createCurveWallGeometry(railArc, 0.38, 1.08), metalRailMat));
+          root.add(new THREE.Mesh(createCurveWallGeometry(railArc, 0.72, 0.88), biomeTrimMats[nodeBiome]));
+        }
+      }
+
+      const jGeo = createFlatPolygonGeometry(ring, ROAD_Y, 0.045);
+      if (jGeo) {
+        const jMesh = new THREE.Mesh(jGeo, interMat);
+        jMesh.receiveShadow = true;
+        root.add(jMesh);
       }
     }
 
-    const disc = new THREE.Mesh(discGeo, interMat);
-    disc.rotation.x = -Math.PI / 2;
-    const discScale = (maxRoadHalfW + 2.2) / (ROAD_HALF_WIDTH + 2.4);
-    disc.scale.set(discScale, discScale, 1);
-    disc.position.set(node.x, 0.055, node.z);
-    disc.receiveShadow = true;
-    root.add(disc);
-
-    // Real-World Working 3D Traffic Signals aligned directly to each incoming street at signalized junctions!
+    // --- 2. REAL-WORLD WORKING 3D TRAFFIC SIGNALS & CROSSWALKS ALIGNED TO EXACT JUNCTION THROATS ---
     if (node.hasTrafficSignal) {
       const initPhase = sigIndex % 3;
       const initState: TrafficSignal['state'] =
@@ -1316,35 +2087,23 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       const sigGroup = new THREE.Group();
       sigGroup.position.set(node.x, 0, node.z);
 
-      // Select up to 4 real street approaches (or fallback to 2 opposing axes)
-      const activeApproaches =
-        approaches.length > 0
-          ? approaches.slice(0, 4)
-          : [
-              { dirX: 1, dirZ: 0, halfW: ROAD_HALF_WIDTH },
-              { dirX: -1, dirZ: 0, halfW: ROAD_HALF_WIDTH },
-            ];
-
-      for (const app of activeApproaches) {
-        // Right-hand curb relative to drivers exiting along (dirX, dirZ) -> sits on right curb for incoming drivers!
-        const rightX = -app.dirZ;
-        const rightZ = app.dirX;
-        let setback = maxRoadHalfW + 3.4;
-        let poleX = node.x + app.dirX * setback + rightX * (app.halfW + 2.2);
-        let poleZ = node.z + app.dirZ * setback + rightZ * (app.halfW + 2.2);
+      const activeArms = seams.filter((s) => !s.isBridge && !s.isTunnel).slice(0, 4);
+      for (const app of activeArms) {
+        const rightX = -app.outDirZ;
+        const rightZ = app.outDirX;
+        let poleX = app.center.x + app.outDirX * 2.4 + rightX * (app.halfW + 2.3);
+        let poleZ = app.center.z + app.outDirZ * 2.4 + rightZ * (app.halfW + 2.3);
 
         // Ensure pole base clears any acute intersecting road asphalt cleanly
         const poleCheck = projectOntoRoadNetwork(poleX, poleZ, true);
         if (poleCheck.dist < getRoadEdgeHalfWidth(poleCheck.edgeId) + 0.9) {
-          setback += 4.5;
-          poleX = node.x + app.dirX * setback + rightX * (app.halfW + 2.6);
-          poleZ = node.z + app.dirZ * setback + rightZ * (app.halfW + 2.6);
+          poleX += app.outDirX * 4.2 + rightX * 0.6;
+          poleZ += app.outDirZ * 4.2 + rightZ * 0.6;
         }
 
         const cornerG = new THREE.Group();
         cornerG.position.set(poleX - node.x, 0, poleZ - node.z);
-        // Local +Z faces ALONG app.dir (facing oncoming traffic), local +X extends INWARD over the road lanes!
-        cornerG.rotation.y = Math.atan2(app.dirX, app.dirZ);
+        cornerG.rotation.y = Math.atan2(app.outDirX, app.outDirZ);
 
         const armLen = app.halfW + 3.8;
         const pedestal = new THREE.Mesh(sigPedestalGeo, sigPedestalMat);
@@ -1362,7 +2121,6 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         brace.position.set(1.25, 8.2, 0);
         brace.rotation.z = 0.58;
 
-        // Primary Overhead Dual-Lane Signal Heads over the oncoming lanes
         const outerHead = buildSignalHead(
           redMat,
           yellowMat,
@@ -1383,7 +2141,6 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         );
         innerHead.position.set(armLen - 0.85, 7.65, 0);
 
-        // Low Curbside Auxiliary Signal Head at driver eye-level
         const sideHead = new THREE.Group();
         sideHead.position.set(0.62, 4.65, 0);
         const sideBox = new THREE.Mesh(sigSideHousingGeo, sigHousingMat);
@@ -1401,10 +2158,14 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         cornerG.add(pedestal, pole, cap, arm, brace, outerHead, innerHead, sideHead);
         sigGroup.add(cornerG);
 
-        // Crisp painted white asphalt stop-bar & crosswalk blocks across this approach road
+        // Crisp painted white asphalt stop-bar & zebra crosswalk aligned directly to the exact road throat!
         const stopGroup = new THREE.Group();
-        stopGroup.position.set(app.dirX * (maxRoadHalfW + 1.8), 0.068, app.dirZ * (maxRoadHalfW + 1.8));
-        stopGroup.rotation.y = Math.atan2(app.dirX, app.dirZ);
+        stopGroup.position.set(
+          app.center.x - node.x + app.outDirX * 1.4,
+          0.048,
+          app.center.z - node.z + app.outDirZ * 1.4,
+        );
+        stopGroup.rotation.y = Math.atan2(app.outDirX, app.outDirZ);
         const stopLine = new THREE.Mesh(new THREE.PlaneGeometry(app.halfW * 1.82, 0.9), stopBarMat);
         stopLine.rotation.x = -Math.PI / 2;
         stopLine.position.set(0, 0, 2.8);
