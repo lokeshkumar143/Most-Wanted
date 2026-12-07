@@ -352,13 +352,17 @@ export function GameHud({
           const w = e.isShortcut ? roadPxWidth * 0.84 : e.isHighway ? roadPxWidth * 1.16 : roadPxWidth;
           strokeWorldPolyline(
             e.points,
-            e.isShortcut
-              ? 'rgba(245, 158, 11, 0.78)'
-              : e.isEscapeBridge
-                ? 'rgba(255, 0, 127, 0.55)'
-                : e.isBridge
-                  ? 'rgba(56, 189, 248, 0.55)'
-                  : '#3b4a62',
+            e.zoneType === 'basement'
+              ? 'rgba(52, 211, 153, 0.76)'
+              : e.isShortcut
+                ? 'rgba(245, 158, 11, 0.78)'
+                : e.zoneType === 'industrial'
+                  ? 'rgba(251, 146, 60, 0.65)'
+                  : e.isEscapeBridge
+                    ? 'rgba(255, 0, 127, 0.55)'
+                    : e.isBridge
+                      ? 'rgba(56, 189, 248, 0.55)'
+                      : '#3b4a62',
             w + 2.6,
           );
         }
@@ -366,12 +370,22 @@ export function GameHud({
           const w = e.isShortcut ? roadPxWidth * 0.84 : e.isHighway ? roadPxWidth * 1.16 : roadPxWidth;
           strokeWorldPolyline(
             e.points,
-            e.isShortcut ? '#291c09' : e.isTunnel ? '#101b30' : e.isHighway ? '#233046' : '#1b2435',
+            e.zoneType === 'basement'
+              ? '#0b1e24'
+              : e.isShortcut
+                ? '#291c09'
+                : e.isTunnel
+                  ? '#101b30'
+                  : e.isHighway
+                    ? '#233046'
+                    : '#1b2435',
             w,
           );
         }
         for (const e of visibleEdges) {
-          if (e.isShortcut) {
+          if (e.zoneType === 'basement') {
+            strokeWorldPolyline(e.points, 'rgba(52, 211, 153, 0.92)', 1.9, [5, 4]);
+          } else if (e.isShortcut) {
             strokeWorldPolyline(e.points, 'rgba(253, 224, 71, 0.92)', 1.8, [5, 5]);
           } else if (e.isTunnel) {
             strokeWorldPolyline(e.points, 'rgba(56, 189, 248, 0.72)', 1.8, [6, 5]);

@@ -1070,15 +1070,17 @@ export function WorldMapModal({
           ctx.restore();
         };
 
-        // Road shoulders / borders
-        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut, '#3b4a62', 4.6, 56);
-        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut, '#586c8c', 6.8, 82);
+        // Road shoulders / borders (warm rust-orange trim for heavy industrial zones)
+        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement' && e.zoneType !== 'industrial', '#3b4a62', 4.6, 56);
+        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement' && e.zoneType !== 'industrial', '#586c8c', 6.8, 82);
+        strokeEdges((e) => e.zoneType === 'industrial' && !e.isHighway && !e.isTunnel && !e.isShortcut, 'rgba(251, 146, 60, 0.62)', 5.2, 62);
+        strokeEdges((e) => e.zoneType === 'industrial' && e.isHighway && !e.isTunnel && !e.isShortcut, 'rgba(251, 146, 60, 0.72)', 7.2, 86);
         // Asphalt decks
-        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut, '#1e2839', 3.2, 40);
-        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut, '#2a374d', 5.0, 60);
+        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement', '#1e2839', 3.2, 40);
+        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement', '#2a374d', 5.0, 60);
         // Crisp dashed lane centerlines
-        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut, 'rgba(148, 163, 184, 0.25)', 0.9, 6, [5, 7]);
-        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut, 'rgba(226, 232, 240, 0.36)', 1.2, 8, [7, 6]);
+        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement', 'rgba(148, 163, 184, 0.25)', 0.9, 6, [5, 7]);
+        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement', 'rgba(226, 232, 240, 0.36)', 1.2, 8, [7, 6]);
         // Map Shortcuts (amber-gold dashed cut-throughs)
         strokeEdges((e) => !!e.isShortcut, '#161006', 5.2, 56);
         strokeEdges((e) => !!e.isShortcut, 'rgba(245, 158, 11, 0.82)', 3.4, 36, [7, 5]);
@@ -1097,6 +1099,21 @@ export function WorldMapModal({
             ctx.fillStyle = '#070b14';
             ctx.fill();
             ctx.strokeStyle = '#22d3ee';
+            ctx.lineWidth = Math.max(12, 1.5 / pxPerMeter);
+            ctx.stroke();
+          }
+        }
+        // Underground Building Basements (emerald vault tunnels + B1 portal rings)
+        strokeEdges((e) => e.zoneType === 'basement' && !e.isShortcut, '#07131a', 6.6, 72);
+        strokeEdges((e) => e.zoneType === 'basement', 'rgba(52, 211, 153, 0.88)', 2.5, 24, [6, 5]);
+        for (const edge of EDGE_POLYLINES) {
+          if (edge.zoneType !== 'basement' || edge.points.length < 4) continue;
+          for (const pt of [edge.points[1], edge.points[edge.points.length - 2]]) {
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.z, Math.max(34, 3.8 / pxPerMeter), 0, Math.PI * 2);
+            ctx.fillStyle = '#051118';
+            ctx.fill();
+            ctx.strokeStyle = '#34d399';
             ctx.lineWidth = Math.max(12, 1.5 / pxPerMeter);
             ctx.stroke();
           }

@@ -46,6 +46,14 @@ export interface RockportNode {
   hasTrafficSignal?: boolean;
 }
 
+export type RoadZoneType =
+  | 'standard'
+  | 'basement'
+  | 'industrial'
+  | 'urban_skybridge'
+  | 'historic_campus'
+  | 'canyon_arch';
+
 export interface RockportEdgeDef {
   id: string;
   from: string;
@@ -57,6 +65,7 @@ export interface RockportEdgeDef {
   isTunnel?: boolean;
   isEscapeBridge?: boolean;
   isShortcut?: boolean;
+  zoneType?: RoadZoneType;
 }
 
 export interface RoadPoint {
@@ -74,6 +83,7 @@ export interface RoadEdgePolyline {
   isTunnel: boolean;
   isEscapeBridge: boolean;
   isShortcut: boolean;
+  zoneType: RoadZoneType;
   points: RoadPoint[];
   cumDist: number[];
   length: number;
@@ -452,6 +462,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     to: 'rw_college_s',
     streetName: 'Rosewood College Ave',
     viaUv: [[0.372, 0.245]],
+    zoneType: 'historic_campus',
   },
   {
     id: 'e_rw_18',
@@ -459,6 +470,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     to: 'rw_safehouse',
     streetName: 'Clocktower West St',
     viaUv: [[0.292, 0.268]],
+    zoneType: 'historic_campus',
   },
   {
     id: 'e_rw_19',
@@ -510,6 +522,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     streetName: 'Gray Point Cove Hwy',
     viaUv: [[0.735, 0.258]],
     isHighway: true,
+    zoneType: 'canyon_arch',
   },
   {
     id: 'e_gp_5',
@@ -539,6 +552,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     to: 'gp_central',
     streetName: 'Red Rock Pass',
     viaUv: [[0.688, 0.365]],
+    zoneType: 'canyon_arch',
   },
 
   // Gray Point <-> Point Camden & Point Camden Streets/Bridges
@@ -593,8 +607,9 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_pc_7',
     from: 'pc_coast_e',
     to: 'pc_docks_mid',
-    streetName: 'Port Access Rd',
+    streetName: 'Port Refinery Access',
     viaUv: [[0.785, 0.618]],
+    zoneType: 'industrial',
   },
   {
     id: 'e_pc_8',
@@ -607,8 +622,9 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_pc_9',
     from: 'pc_docks_mid',
     to: 'pc_south_e',
-    streetName: 'Camden Cargo Ave',
+    streetName: 'Camden Foundry Cargo Ave',
     viaUv: [[0.795, 0.722]],
+    zoneType: 'industrial',
   },
   {
     id: 'e_pc_10',
@@ -622,8 +638,9 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_pc_11',
     from: 'pc_north_jct',
     to: 'pc_harbor_w',
-    streetName: 'Harbor West Blvd',
+    streetName: 'Harbor Steelworks Blvd',
     viaUv: [[0.655, 0.668]],
+    zoneType: 'industrial',
   },
   {
     id: 'e_pc_12',
@@ -654,6 +671,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     to: 'pc_harbor_w',
     streetName: 'Industrial Causeway',
     viaUv: [[0.618, 0.695]],
+    zoneType: 'industrial',
   },
 
   // Rosewood / Point Camden <-> Downtown Rockport & Downtown Grid
@@ -681,15 +699,17 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     streetName: 'Downtown North Loop',
     viaUv: [[0.355, 0.648]],
     isHighway: true,
+    zoneType: 'urban_skybridge',
   },
   {
     id: 'e_dt_4',
     from: 'dt_nw_loop',
     to: 'dt_west_hwy',
-    streetName: 'Metro Financial Tunnel',
+    streetName: 'Metro Financial Sub-Basement',
     viaUv: [[0.268, 0.705]],
     isHighway: true,
     isTunnel: true,
+    zoneType: 'basement',
   },
   {
     id: 'e_dt_5',
@@ -711,9 +731,10 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_dt_7',
     from: 'dt_south_stadium',
     to: 'dt_se_corner',
-    streetName: 'Downtown South Turnpike',
+    streetName: 'Arena Sub-Level Concourse',
     viaUv: [[0.422, 0.875]],
     isHighway: true,
+    zoneType: 'basement',
   },
   {
     id: 'e_dt_8',
@@ -744,6 +765,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     to: 'dt_center',
     streetName: 'Financial Center Blvd',
     viaUv: [[0.415, 0.688]],
+    zoneType: 'urban_skybridge',
   },
   {
     id: 'e_dt_12',
@@ -751,6 +773,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     to: 'dt_center',
     streetName: 'Skyscraper Row',
     viaUv: [[0.332, 0.748]],
+    zoneType: 'urban_skybridge',
   },
   {
     id: 'e_dt_13',
@@ -758,6 +781,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     to: 'dt_east_hwy',
     streetName: 'Rockport Plaza Ave',
     viaUv: [[0.468, 0.742]],
+    zoneType: 'urban_skybridge',
   },
   {
     id: 'e_dt_14',
@@ -839,6 +863,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     streetName: 'Red Rock Canyon Hwy',
     viaUv: [[0.678, 0.162]],
     isHighway: true,
+    zoneType: 'canyon_arch',
   },
   {
     id: 'e_ext_gp_3',
@@ -917,14 +942,16 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     streetName: 'Container Terminal Rd',
     viaUv: [[0.892, 0.788]],
     isHighway: true,
+    zoneType: 'industrial',
   },
   {
     id: 'e_ext_pc_5',
     from: 'pc_port_se',
     to: 'pc_south_bay',
-    streetName: 'South Port Expressway',
+    streetName: 'South Port Foundry Hwy',
     viaUv: [[0.822, 0.848]],
     isHighway: true,
+    zoneType: 'industrial',
   },
   {
     id: 'e_ext_pc_6',
@@ -990,10 +1017,11 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_ext_dt_8',
     from: 'dt_outer_sw',
     to: 'dt_marina_s',
-    streetName: 'Marina Underpass Tunnel',
+    streetName: 'Marina Underground Vault',
     viaUv: [[0.155, 0.922]],
     isHighway: true,
     isTunnel: true,
+    zoneType: 'basement',
   },
   {
     id: 'e_ext_dt_4',
@@ -1036,14 +1064,15 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     isBridge: true,
   },
 
-  // --- HIGH-SPEED MAP SHORTCUTS (Clean non-overlapping bypasses & alleys across all 4 districts!) ---
+  // --- HIGH-SPEED MAP SHORTCUTS & ADVENTUROUS ZONE CUT-THROUGHS (Clean non-overlapping!) ---
   {
     id: 'e_sc_rosewood_campus',
     from: 'rw_safehouse',
     to: 'rw_college_s',
-    streetName: 'Campus Cut-Through',
+    streetName: 'Campus Arch Cut-Through',
     viaUv: [[0.304, 0.312]],
     isShortcut: true,
+    zoneType: 'historic_campus',
   },
   {
     id: 'e_sc_rosewood_heritage',
@@ -1054,12 +1083,22 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     isShortcut: true,
   },
   {
+    id: 'e_sc_timber_mill',
+    from: 'rw_college_n',
+    to: 'rw_east_hwy',
+    streetName: 'Rosewood Sawmill Yard',
+    viaUv: [[0.452, 0.242]],
+    isShortcut: true,
+    zoneType: 'industrial',
+  },
+  {
     id: 'e_sc_downtown_financial',
     from: 'dt_nw_loop',
     to: 'dt_center',
-    streetName: 'Financial Alley Shortcut',
+    streetName: 'Financial Tower Basement',
     viaUv: [[0.338, 0.694]],
     isShortcut: true,
+    zoneType: 'basement',
   },
   {
     id: 'e_sc_downtown_arena',
@@ -1070,12 +1109,22 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     isShortcut: true,
   },
   {
+    id: 'e_sc_westbay_depot',
+    from: 'dt_sw_ramp',
+    to: 'dt_outer_sw',
+    streetName: 'Westbay Steel Foundry Cut',
+    viaUv: [[0.152, 0.852]],
+    isShortcut: true,
+    zoneType: 'industrial',
+  },
+  {
     id: 'e_sc_canyon_valley',
     from: 'gp_north_pass',
     to: 'gp_pier',
     streetName: 'Red Rock Valley Cut',
     viaUv: [[0.735, 0.328]],
     isShortcut: true,
+    zoneType: 'canyon_arch',
   },
   {
     id: 'e_sc_camden_mesa',
@@ -1161,6 +1210,7 @@ for (const def of ROCKPORT_EDGES) {
     isTunnel: !!def.isTunnel,
     isEscapeBridge: !!def.isEscapeBridge,
     isShortcut: !!def.isShortcut,
+    zoneType: def.zoneType ?? 'standard',
     points,
     cumDist,
     length: totalLen,

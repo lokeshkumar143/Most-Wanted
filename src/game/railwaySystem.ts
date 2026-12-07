@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   EDGE_POLYLINES,
-  ROAD_HALF_WIDTH,
+  getRoadEdgeHalfWidth,
   uvToWorld,
   type RoadPoint,
 } from './rockportGraph';
@@ -708,6 +708,7 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
     sleeperInst.setMatrixAt(i, dummy.matrix);
   }
   sleeperInst.instanceMatrix.needsUpdate = true;
+  sleeperInst.frustumCulled = false;
   sleeperInst.computeBoundingSphere();
   group.add(sleeperInst);
 
@@ -734,13 +735,22 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
     roughness: 0.35,
   });
   const whiteStripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
-  const plankMat = new THREE.MeshStandardMaterial({ color: 0x2c323c, roughness: 0.82 });
+  const plankMat = new THREE.MeshStandardMaterial({
+    color: 0x2c323c,
+    roughness: 0.82,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
 
   for (let ri = 0; ri < RAILWAY_TRACK_POINTS.length - 1; ri++) {
     const ra = RAILWAY_TRACK_POINTS[ri];
     const rb = RAILWAY_TRACK_POINTS[ri + 1];
     for (const edge of EDGE_POLYLINES) {
-      if (edge.isBridge || edge.isEscapeBridge || edge.isTunnel) continue;
+      if (edge.isBridge || edge.isEscapeBridge || edge.isTunnel || edge.zoneType === 'basement') {
+        continue;
+      }
+      const edgeHalfW = getRoadEdgeHalfWidth(edge.id);
       for (let ei = 0; ei < edge.points.length - 1; ei++) {
         const ea = edge.points[ei];
         const eb = edge.points[ei + 1];
@@ -757,21 +767,21 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
         crossGroup.position.set(hit.x, 0, hit.z);
         crossGroup.rotation.y = roadAngle;
 
-        // Flush crossing deck pads across the asphalt roadway
+        // Flush crossing deck pads across the exact road width without Z-fighting asphalt
         const deckPad = new THREE.Mesh(
-          new THREE.BoxGeometry(ROAD_HALF_WIDTH * 2 + 2.5, 0.14, 5.2),
+          new THREE.BoxGeometry(edgeHalfW * 2 + 2.8, 0.06, 5.0),
           plankMat,
         );
-        deckPad.position.y = 0.04;
+        deckPad.position.y = 0.055;
         crossGroup.add(deckPad);
 
         const lampLeftMat = new THREE.MeshBasicMaterial({ color: 0x3b1010 });
         const lampRightMat = new THREE.MeshBasicMaterial({ color: 0x3b1010 });
         const gatePivots: THREE.Group[] = [];
 
-        // Twin Railroad Crossing Signal Posts + Animated Boom Gates on opposite road approaches!
+        // Twin Railroad Crossing Signal Posts + Animated Boom Gates placed strictly outside the road curb!
         for (const approach of [-1, 1]) {
-          const sideX = approach * (ROAD_HALF_WIDTH + 1.8);
+          const sideX = approach * (edgeHalfW + 2.6);
           const sideZ = approach * 5.6;
 
           const postG = new THREE.Group();
@@ -803,7 +813,7 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
           const gatePivot = new THREE.Group();
           gatePivot.position.set(0, 1.35, 0.15);
           // Raised upright at rest (rotation.z = 0 -> vertical up; lowered -> +Math.PI*0.48 across lane)
-          const armLen = ROAD_HALF_WIDTH * 0.92;
+          const armLen = edgeHalfW * 0.92;
           const segs = 6;
           const segLen = armLen / segs;
           for (let s = 0; s < segs; s++) {

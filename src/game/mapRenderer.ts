@@ -225,20 +225,22 @@ export function getCustomRockportMapUrl(): string {
   };
 
   // Pass A: Crisp dark road curb / shadow bed
-  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, '#04060a', 24);
-  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, '#030508', 32);
+  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut && e.zoneType !== 'basement', '#04060a', 24);
+  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut && e.zoneType !== 'basement', '#030508', 32);
 
-  // Pass B: Precision shoulder edge highlights
-  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, '#334155', 19.5);
-  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, '#475569', 26.5);
+  // Pass B: Precision shoulder edge highlights (warm rust-orange trim for heavy industrial corridors)
+  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut && e.zoneType !== 'basement' && e.zoneType !== 'industrial', '#334155', 19.5);
+  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut && e.zoneType !== 'basement' && e.zoneType !== 'industrial', '#475569', 26.5);
+  drawRoadPass((e) => e.zoneType === 'industrial' && !e.isHighway && !e.isShortcut && !e.isTunnel, 'rgba(251, 146, 60, 0.58)', 21);
+  drawRoadPass((e) => e.zoneType === 'industrial' && e.isHighway && !e.isShortcut && !e.isTunnel, 'rgba(251, 146, 60, 0.68)', 28);
 
   // Pass C: Clean dark-asphalt drivable road deck
-  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, '#1e2736', 16);
-  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, '#273347', 22);
+  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut && e.zoneType !== 'basement', '#1e2736', 16);
+  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut && e.zoneType !== 'basement', '#273347', 22);
 
   // Pass D: Subtle high-precision lane centerlines
-  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, 'rgba(148, 163, 184, 0.34)', 1.8, [12, 14]);
-  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, 'rgba(203, 213, 225, 0.45)', 2.4, [18, 12]);
+  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut && e.zoneType !== 'basement', 'rgba(148, 163, 184, 0.34)', 1.8, [12, 14]);
+  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut && e.zoneType !== 'basement', 'rgba(203, 213, 225, 0.45)', 2.4, [18, 12]);
 
   // Pass D2: Map Shortcuts (distinct amber-gold dashed cut-through alleys)
   drawRoadPass((e) => !!e.isShortcut, '#0b0804', 22);
@@ -264,6 +266,25 @@ export function getCustomRockportMapUrl(): string {
       ctx.fillStyle = '#070b14';
       ctx.fill();
       ctx.strokeStyle = 'rgba(34, 211, 238, 0.85)';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+    }
+  }
+
+  // Pass F2: Underground Building Basements (subterranean vault corridors with emerald B1 portal markers)
+  drawRoadPass((e) => e.zoneType === 'basement' && !e.isShortcut, '#060c14', 28);
+  drawRoadPass((e) => e.zoneType === 'basement' && !e.isShortcut, '#11222a', 18);
+  drawRoadPass((e) => e.zoneType === 'basement', 'rgba(52, 211, 153, 0.84)', 3.6, [10, 8]);
+
+  for (const edge of EDGE_POLYLINES) {
+    if (edge.zoneType !== 'basement' || edge.points.length < 4) continue;
+    for (const pt of [edge.points[1], edge.points[edge.points.length - 2]]) {
+      const [bx, by] = toPx(pt.x, pt.z);
+      ctx.beginPath();
+      ctx.arc(bx, by, 9.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#051118';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.92)';
       ctx.lineWidth = 2.6;
       ctx.stroke();
     }
@@ -383,15 +404,19 @@ export function getCustomRockportMapUrl(): string {
     ctx.lineWidth = 4.5;
     ctx.strokeStyle = 'rgba(8, 11, 17, 0.94)';
     ctx.strokeText(label, 0, 0);
-    ctx.fillStyle = edge.isShortcut
-      ? 'rgba(251, 191, 36, 0.94)'
-      : edge.isTunnel
-        ? 'rgba(103, 232, 249, 0.9)'
-        : edge.isBridge
-          ? 'rgba(186, 230, 253, 0.86)'
-          : edge.isHighway
-            ? 'rgba(226, 232, 240, 0.88)'
-            : 'rgba(148, 163, 184, 0.82)';
+    ctx.fillStyle = edge.zoneType === 'basement'
+      ? 'rgba(110, 231, 183, 0.94)'
+      : edge.isShortcut
+        ? 'rgba(251, 191, 36, 0.94)'
+        : edge.zoneType === 'industrial'
+          ? 'rgba(253, 186, 116, 0.92)'
+          : edge.isTunnel
+            ? 'rgba(103, 232, 249, 0.9)'
+            : edge.isBridge
+              ? 'rgba(186, 230, 253, 0.86)'
+              : edge.isHighway
+                ? 'rgba(226, 232, 240, 0.88)'
+                : 'rgba(148, 163, 184, 0.82)';
     ctx.fillText(label, 0, 0);
     ctx.restore();
   }

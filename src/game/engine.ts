@@ -437,6 +437,8 @@ export class MostWantedEngine {
   private rainIntensity = 0; // smoothly damped 0..1
   private weatherElapsed = 0;
   private activeShortcutId: string | null = null;
+  private inBasement = false;
+  private activeZoneEdgeId: string | null = null;
   private rainLines!: THREE.LineSegments;
   private rainPositions!: Float32Array;
   private rainVelocities!: Float32Array;
@@ -495,11 +497,11 @@ export class MostWantedEngine {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    // Camera (far plane 4800m so towering landmarks, bridges & mountains across 10 km stay visible!)
+    // Camera (near 0.55 for sharp depth precision across roads/curbs; far 4800m for distant landmarks)
     this.camera = new THREE.PerspectiveCamera(
       64,
       (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight),
-      0.3,
+      0.55,
       4800,
     );
 
@@ -2072,8 +2074,9 @@ export class MostWantedEngine {
     const baseHemiIntensity = THREE.MathUtils.lerp(0.62, 1.32, dayWeight) * (1 - this.rainIntensity * 0.22);
     this.hemiLight.intensity = THREE.MathUtils.lerp(baseHemiIntensity, 0.52, this.tunnelFactor);
 
-    this.tunnelFillLight.intensity = this.tunnelFactor * 26;
-    this.tunnelFillLight.position.set(this.px, this.py + 7.2, this.pz);
+    this.tunnelFillLight.color.setHex(this.inBasement ? 0xdff6ff : 0xffb86c);
+    this.tunnelFillLight.intensity = this.tunnelFactor * (this.inBasement ? 34 : 26);
+    this.tunnelFillLight.position.set(this.px, this.py + (this.inBasement ? 5.6 : 7.2), this.pz);
 
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
       THREE.MathUtils.lerp(0.96, 1.14, dayWeight),
@@ -2098,6 +2101,8 @@ export class MostWantedEngine {
 
     if (this.customTrack) {
       _fogCol.setHex(0x0b1020);
+    } else if (this.inBasement) {
+      _fogCol.setHex(0x0c141d);
     } else if (this.inTunnel) {
       _fogCol.setHex(0x09071a);
     } else {
@@ -4899,7 +4904,14 @@ export class MostWantedEngine {
     const desiredCamX = this.px - camBackX * backDist;
     const desiredCamZ = this.pz - camBackZ * backDist;
     const groundY = this.customTrack ? 0 : getRockportGroundHeight(desiredCamX, desiredCamZ);
-    const desiredCamY = isHood ? this.py + height : Math.max(this.py + height, groundY + 1.05);
+    const maxInteriorCamY = this.inBasement
+      ? this.py + 6.7
+      : this.inTunnel
+        ? this.py + 9.4
+        : Infinity;
+    const desiredCamY = isHood
+      ? this.py + height
+      : Math.min(maxInteriorCamY, Math.max(this.py + height, groundY + 1.05));
 
     _v3A.set(desiredCamX, desiredCamY, desiredCamZ);
     _v3B.set(
@@ -4923,7 +4935,7 @@ export class MostWantedEngine {
       this.camVel.y += ay * safeDt;
       this.camVel.z += az * safeDt;
       this.camPos.x += this.camVel.x * safeDt;
-      this.camPos.y += this.camVel.y * safeDt;
+      this.camPos.y = Math.min(maxInteriorCamY, this.camPos.y + this.camVel.y * safeDt);
       this.camPos.z += this.camVel.z * safeDt;
 
       // Guard against extreme teleport gaps
@@ -4993,14 +5005,17 @@ export class MostWantedEngine {
       const orbitX = this.px + Math.sin(this.freeLookYaw) * horizR;
       const orbitZ = this.pz + Math.cos(this.freeLookYaw) * horizR;
       const orbitGroundY = this.customTrack ? 0 : getRockportGroundHeight(orbitX, orbitZ);
-      const orbitY = Math.max(
-        this.py + 1.05 + Math.sin(this.freeLookPitch) * this.freeLookDist,
-        orbitGroundY + 0.85,
+      const orbitY = Math.min(
+        maxInteriorCamY,
+        Math.max(
+          this.py + 1.05 + Math.sin(this.freeLookPitch) * this.freeLookDist,
+          orbitGroundY + 0.85,
+        ),
       );
 
       this.camera.position.set(
         THREE.MathUtils.lerp(this.camera.position.x, orbitX, smoothB),
-        THREE.MathUtils.lerp(this.camera.position.y, orbitY, smoothB),
+        Math.min(maxInteriorCamY, THREE.MathUtils.lerp(this.camera.position.y, orbitY, smoothB)),
         THREE.MathUtils.lerp(this.camera.position.z, orbitZ, smoothB),
       );
 
@@ -5337,9 +5352,15 @@ export class MostWantedEngine {
       b.mesh.rotation.y += rawDt * 0.65;
     }
 
-    // Detect if player is driving inside an illuminated highway tunnel or taking a map shortcut!
+    // Detect if player is driving inside an underground building basement, tunnel, industrial zone, or shortcut
     const roadProj = projectOntoRoadNetwork(this.px, this.pz, this.world.isBridgeOpen());
-    this.inTunnel = !this.customTrack && this.world.tunnelEdgeIds.has(roadProj.edgeId);
+    this.inBasement =
+      !this.customTrack &&
+      this.world.basementEdgeIds.has(roadProj.edgeId) &&
+      roadProj.dist < roadProj.edgeHalfWidth + 6;
+    this.inTunnel =
+      !this.customTrack &&
+      (this.world.tunnelEdgeIds.has(roadProj.edgeId) || this.inBasement);
 
     const onShortcut =
       !this.customTrack &&
@@ -5353,6 +5374,26 @@ export class MostWantedEngine {
       }
     } else if (this.activeShortcutId !== null) {
       this.activeShortcutId = null;
+    }
+
+    const onIndustrial =
+      !this.customTrack &&
+      this.viewMode === 'playing' &&
+      this.world.industrialEdgeIds.has(roadProj.edgeId) &&
+      roadProj.dist < roadProj.edgeHalfWidth + 5;
+    const onSpecialZone = (this.inBasement && this.viewMode === 'playing') || onIndustrial;
+    if (onSpecialZone && !onShortcut) {
+      if (this.activeZoneEdgeId !== roadProj.edgeId && this.bannerTimer <= 0.15) {
+        this.activeZoneEdgeId = roadProj.edgeId;
+        const zonePrefix = this.inBasement ? 'UNDERGROUND BASEMENT' : 'INDUSTRIAL ZONE';
+        this.showBanner(
+          `${zonePrefix} · ${getStreetNameForEdge(roadProj.edgeId).toUpperCase()}`,
+          this.inBasement ? 'cyan' : 'amber',
+          2.0,
+        );
+      }
+    } else if (!onSpecialZone && this.activeZoneEdgeId !== null) {
+      this.activeZoneEdgeId = null;
     }
 
     // Dynamic Day / Night / Rain Weather Cycle, Sky Uniforms, Lighting, Wet Roads & 3D Rain Streaks
