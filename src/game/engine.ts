@@ -20,6 +20,7 @@ import {
 import type {
   ActivePursuitHud,
   ActiveRaceHud,
+  ActiveWeatherPhase,
   CameraMode,
   CarSpec,
   CarUpgrades,
@@ -34,6 +35,8 @@ import type {
   PursuitStage,
   RaceEvent,
   RaceFinishResult,
+  WeatherHudState,
+  WeatherMode,
 } from './types';
 import {
   ADJACENCY,
@@ -74,6 +77,44 @@ const _v3C = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
 const _colorTmp = new THREE.Color();
 const ROUTE_CHEVRON_COUNT = 52;
+
+// Pre-allocated atmosphere color palette (zero GC per frame)
+const _skyZenith = new THREE.Color();
+const _skyHorizon = new THREE.Color();
+const _sunCol = new THREE.Color();
+const _hemiSky = new THREE.Color();
+const _hemiGnd = new THREE.Color();
+const _fogCol = new THREE.Color();
+const _waterCol = new THREE.Color();
+
+const _dayZenith = new THREE.Color(0x1e64c8);
+const _dayHorizon = new THREE.Color(0x9bd3f7);
+const _sunsetZenith = new THREE.Color(0x281954);
+const _sunsetHorizon = new THREE.Color(0xf47a4c);
+const _nightZenith = new THREE.Color(0x040817);
+const _nightHorizon = new THREE.Color(0x111e3d);
+const _rainZenith = new THREE.Color(0x182230);
+const _rainHorizon = new THREE.Color(0x3a4a5e);
+const _rainNightZenith = new THREE.Color(0x050912);
+const _rainNightHorizon = new THREE.Color(0x121d2d);
+
+const _sunDayCol = new THREE.Color(0xfff6e5);
+const _sunSunsetCol = new THREE.Color(0xff9458);
+const _moonCol = new THREE.Color(0x88b4f8);
+const _rainLightCol = new THREE.Color(0x9fb5ce);
+
+const _hemiDaySky = new THREE.Color(0x9ad1ff);
+const _hemiSunsetSky = new THREE.Color(0xd291d8);
+const _hemiNightSky = new THREE.Color(0x2a4578);
+const _hemiRainSky = new THREE.Color(0x5d728a);
+const _hemiDayGnd = new THREE.Color(0x3b4452);
+const _hemiSunsetGnd = new THREE.Color(0x241936);
+const _hemiNightGnd = new THREE.Color(0x0a101d);
+
+const _waterDayCol = new THREE.Color(0x1f7db5);
+const _waterSunsetCol = new THREE.Color(0x2c4a73);
+const _waterNightCol = new THREE.Color(0x081629);
+const _waterRainCol = new THREE.Color(0x1b3042);
 
 interface InputState {
   forward: boolean;
@@ -389,6 +430,19 @@ export class MostWantedEngine {
   private tunnelFillLight: THREE.PointLight;
   private tunnelFactor = 0;
 
+  // Dynamic Day / Night / Rain Weather Cycle & Shortcut Tracking
+  private weatherMode: WeatherMode = 'auto';
+  private timeOfDay = 15.2; // 0..24h (starts sunny late afternoon)
+  private autoRainClock = 0;
+  private rainIntensity = 0; // smoothly damped 0..1
+  private weatherElapsed = 0;
+  private activeShortcutId: string | null = null;
+  private rainLines!: THREE.LineSegments;
+  private rainPositions!: Float32Array;
+  private rainVelocities!: Float32Array;
+  private rainMat!: THREE.LineBasicMaterial;
+  private readonly rainCount = 640;
+
   constructor(container: HTMLDivElement, initialCar: OwnedCar, callbacks: EngineCallbacks) {
     this.container = container;
     this.activeCar = initialCar;
@@ -476,9 +530,10 @@ export class MostWantedEngine {
     this.tunnelFillLight = new THREE.PointLight(0xffb86c, 0, 52, 1.35);
     this.scene.add(this.tunnelFillLight);
 
-    // Build Open-World Rockport City
+    // Build Open-World Rockport City + Pooled 3D Weather Rain Streaks
     this.world = buildRockportWorld(this.maxAniso);
     this.scene.add(this.world.root);
+    this.initRainSystem();
 
     // Build Street-Racing Scrolling Neon-Amber Chevron Texture
     this.chevronTexture = this.createChevronTexture();
@@ -1849,6 +1904,286 @@ export class MostWantedEngine {
     this.bannerTimer = duration;
   }
 
+  public setWeatherMode(mode: WeatherMode) {
+    this.weatherMode = mode;
+    if (mode === 'day') {
+      this.timeOfDay = 13.5;
+    } else if (mode === 'night') {
+      this.timeOfDay = 23.0;
+    } else if (mode === 'rain') {
+      this.timeOfDay = 18.2;
+    }
+    const labels: Record<WeatherMode, { text: string; tone: HudSnapshot['bannerTone'] }> = {
+      auto: { text: 'WEATHER · DYNAMIC CYCLE', tone: 'cyan' },
+      day: { text: 'WEATHER · CLEAR DAYLIGHT', tone: 'amber' },
+      night: { text: 'WEATHER · MIDNIGHT DRIVE', tone: 'cyan' },
+      rain: { text: 'WEATHER · RAIN STORM', tone: 'cyan' },
+    };
+    this.showBanner(labels[mode].text, labels[mode].tone, 1.8);
+    this.emitHudSnapshot();
+  }
+
+  public cycleWeatherMode(): WeatherMode {
+    const order: WeatherMode[] = ['auto', 'day', 'night', 'rain'];
+    const next = order[(order.indexOf(this.weatherMode) + 1) % order.length];
+    this.setWeatherMode(next);
+    return next;
+  }
+
+  private getActiveWeatherPhase(): ActiveWeatherPhase {
+    const h = ((this.timeOfDay % 24) + 24) % 24;
+    if (h >= 7.5 && h < 17.0) return 'day';
+    if ((h >= 5.4 && h < 7.5) || (h >= 17.0 && h < 19.6)) return 'sunset';
+    return 'night';
+  }
+
+  private getWeatherHudState(): WeatherHudState {
+    const hNorm = ((this.timeOfDay % 24) + 24) % 24;
+    const hrs = Math.floor(hNorm);
+    const mins = Math.floor((hNorm - hrs) * 60);
+    return {
+      mode: this.weatherMode,
+      phase: this.getActiveWeatherPhase(),
+      isRaining: this.rainIntensity > 0.2,
+      rainIntensity: this.rainIntensity,
+      timeOfDay: hNorm,
+      clockText: `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`,
+    };
+  }
+
+  private initRainSystem() {
+    const count = this.rainCount;
+    this.rainPositions = new Float32Array(count * 6);
+    this.rainVelocities = new Float32Array(count);
+
+    for (let i = 0; i < count; i++) {
+      const rx = (Math.random() - 0.5) * 110;
+      const ry = Math.random() * 42;
+      const rz = (Math.random() - 0.5) * 110;
+      this.rainVelocities[i] = 34 + Math.random() * 18;
+      const idx = i * 6;
+      this.rainPositions[idx] = rx;
+      this.rainPositions[idx + 1] = ry;
+      this.rainPositions[idx + 2] = rz;
+      this.rainPositions[idx + 3] = rx;
+      this.rainPositions[idx + 4] = ry - 2.1;
+      this.rainPositions[idx + 5] = rz;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
+    this.rainMat = new THREE.LineBasicMaterial({
+      color: 0xcbe8ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.rainLines = new THREE.LineSegments(geo, this.rainMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+  }
+
+  private updateWeatherAndAtmosphere(rawDt: number) {
+    this.weatherElapsed += rawDt;
+
+    // 1. Advance time-of-day & rain state
+    let targetRain = 0;
+    if (this.weatherMode === 'auto') {
+      // Full 24-hour cycle every 180 seconds (~7.5s per game hour)
+      this.timeOfDay = (this.timeOfDay + (24 / 180) * rawDt) % 24;
+      this.autoRainClock = (this.autoRainClock + rawDt) % 58;
+      // Periodic passing rainstorms: dry 36s -> rain 22s
+      targetRain = this.autoRainClock >= 36 ? 0.92 : 0;
+    } else if (this.weatherMode === 'day') {
+      targetRain = 0;
+    } else if (this.weatherMode === 'night') {
+      targetRain = 0;
+    } else if (this.weatherMode === 'rain') {
+      targetRain = 1.0;
+    }
+
+    this.rainIntensity = THREE.MathUtils.damp(this.rainIntensity, targetRain, 1.35, rawDt);
+
+    // 2. Compute smooth solar elevation & Day / Sunset / Night blending weights
+    const sunAngle = ((this.timeOfDay - 6) / 24) * Math.PI * 2;
+    const sunElev = Math.sin(sunAngle); // +1 noon, 0 sunrise/sunset, -1 midnight
+    const sunHoriz = Math.cos(sunAngle);
+
+    const dayWeight = THREE.MathUtils.smoothstep(sunElev, -0.05, 0.38);
+    const nightWeight = THREE.MathUtils.smoothstep(-sunElev, -0.02, 0.34);
+    const sunsetWeight = Math.max(0, 1 - Math.abs(sunElev - 0.05) / 0.32) * (1 - nightWeight * 0.75);
+    const rainMix = this.rainIntensity * 0.78;
+
+    // 3. Procedural Sky Dome colors & uniforms
+    _skyZenith.copy(_nightZenith).lerp(_dayZenith, dayWeight).lerp(_sunsetZenith, sunsetWeight * 0.65);
+    _skyHorizon.copy(_nightHorizon).lerp(_dayHorizon, dayWeight).lerp(_sunsetHorizon, sunsetWeight * 0.88);
+    if (rainMix > 0.01) {
+      _colorTmp.copy(_rainNightZenith).lerp(_rainZenith, dayWeight);
+      _skyZenith.lerp(_colorTmp, rainMix);
+      _colorTmp.copy(_rainNightHorizon).lerp(_rainHorizon, dayWeight);
+      _skyHorizon.lerp(_colorTmp, rainMix);
+    }
+
+    // Active celestial direction (sun by day, moon opposite at night)
+    const isNightSky = sunElev < -0.08;
+    const bodyElev = isNightSky ? Math.max(0.18, -sunElev) : Math.max(0.06, sunElev);
+    const bodyHoriz = isNightSky ? -sunHoriz : sunHoriz;
+    _v3A.set(bodyHoriz * 0.85, bodyElev, 0.42).normalize();
+
+    const uniforms = this.world.skyUniforms;
+    uniforms.uZenithColor.value.copy(_skyZenith);
+    uniforms.uHorizonColor.value.copy(_skyHorizon);
+    uniforms.uSunDir.value.copy(_v3A);
+    uniforms.uSunColor.value
+      .copy(isNightSky ? _moonCol : _sunDayCol)
+      .lerp(_sunSunsetCol, isNightSky ? 0 : sunsetWeight * 0.85);
+    uniforms.uSunIntensity.value = (isNightSky ? 0.75 : 1.0) * (1 - this.rainIntensity * 0.78);
+    uniforms.uStarIntensity.value = nightWeight * (1 - this.rainIntensity * 0.85);
+    uniforms.uOvercast.value = this.rainIntensity;
+    uniforms.uTime.value = this.weatherElapsed;
+
+    // 4. Directional Sun/Moon Key Light, Hemisphere Fill, Exposure & Tunnel Override
+    this.tunnelFactor = THREE.MathUtils.damp(this.tunnelFactor, this.inTunnel ? 1 : 0, 4.5, rawDt);
+
+    _sunCol.copy(_moonCol).lerp(_sunDayCol, dayWeight).lerp(_sunSunsetCol, sunsetWeight * 0.78);
+    _sunCol.lerp(_rainLightCol, this.rainIntensity * 0.55);
+    this.sunLight.color.copy(_sunCol);
+
+    const baseSunIntensity =
+      THREE.MathUtils.lerp(0.62, 2.75, dayWeight) *
+      (1 - this.rainIntensity * 0.44);
+    this.sunLight.intensity = THREE.MathUtils.lerp(baseSunIntensity, 0.42, this.tunnelFactor);
+
+    // Keep shadow frustum anchored on player while sun/moon arcs overhead
+    this.sunLight.position.set(
+      this.px + _v3A.x * 135,
+      this.py + Math.max(38, _v3A.y * 145),
+      this.pz + _v3A.z * 135,
+    );
+    this.sunLight.target.position.set(this.px, this.py, this.pz);
+
+    _hemiSky.copy(_hemiNightSky).lerp(_hemiDaySky, dayWeight).lerp(_hemiSunsetSky, sunsetWeight * 0.6);
+    _hemiSky.lerp(_hemiRainSky, this.rainIntensity * 0.5);
+    _hemiGnd.copy(_hemiNightGnd).lerp(_hemiDayGnd, dayWeight).lerp(_hemiSunsetGnd, sunsetWeight * 0.5);
+    this.hemiLight.color.copy(_hemiSky);
+    this.hemiLight.groundColor.copy(_hemiGnd);
+
+    const baseHemiIntensity = THREE.MathUtils.lerp(0.62, 1.32, dayWeight) * (1 - this.rainIntensity * 0.22);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(baseHemiIntensity, 0.52, this.tunnelFactor);
+
+    this.tunnelFillLight.intensity = this.tunnelFactor * 26;
+    this.tunnelFillLight.position.set(this.px, this.py + 7.2, this.pz);
+
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
+      THREE.MathUtils.lerp(0.96, 1.14, dayWeight),
+      0.98,
+      this.rainIntensity * 0.65,
+    );
+
+    // 5. Dynamic Fog & Background Horizon Continuity
+    const liveBiome = getBiomeAt(this.px, this.pz);
+    if (!this.customTrack && liveBiome !== this.currentBiome) {
+      this.currentBiome = liveBiome;
+      if (this.viewMode === 'playing' && !this.currentRace && this.bannerTimer <= 0.2) {
+        const tone: HudSnapshot['bannerTone'] =
+          liveBiome === 'downtown'
+            ? 'cyan'
+            : liveBiome === 'camden'
+              ? 'emerald'
+              : 'amber';
+        this.showBanner(`ENTERING ${getBiomeDisplayName(liveBiome).toUpperCase()}`, tone, 2.4);
+      }
+    }
+
+    if (this.customTrack) {
+      _fogCol.setHex(0x0b1020);
+    } else if (this.inTunnel) {
+      _fogCol.setHex(0x09071a);
+    } else {
+      _fogCol.copy(_skyHorizon);
+    }
+    this.biomeColorCurrent.lerp(_fogCol, Math.min(1, rawDt * (this.inTunnel ? 4.5 : 2.2)));
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(this.biomeColorCurrent);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(this.biomeColorCurrent);
+      const weatherFog = THREE.MathUtils.lerp(
+        THREE.MathUtils.lerp(0.00028, 0.00017, dayWeight),
+        0.00046,
+        this.rainIntensity,
+      );
+      this.scene.fog.density = THREE.MathUtils.lerp(weatherFog, 0.00072, this.tunnelFactor);
+    }
+
+    // 6. Wet Asphalt Sheen & Water Color Response
+    this.world.roadMat.roughness = THREE.MathUtils.lerp(0.28, 0.09, this.rainIntensity);
+    this.world.roadMat.metalness = THREE.MathUtils.lerp(0.28, 0.56, this.rainIntensity);
+    this.world.interMat.roughness = THREE.MathUtils.lerp(0.29, 0.1, this.rainIntensity);
+    this.world.interMat.metalness = THREE.MathUtils.lerp(0.26, 0.54, this.rainIntensity);
+
+    _waterCol.copy(_waterNightCol).lerp(_waterDayCol, dayWeight).lerp(_waterSunsetCol, sunsetWeight * 0.55);
+    _waterCol.lerp(_waterRainCol, this.rainIntensity * 0.55);
+    this.world.waterMat.color.copy(_waterCol);
+
+    // 7. Adaptive Headlight Road Throw (brighter at night, sunset, rain & inside tunnels)
+    const headlightBoost = Math.max(nightWeight, sunsetWeight * 0.65, this.rainIntensity * 0.72, this.tunnelFactor);
+    const hlMat = this.headlightGlowMesh.material as THREE.MeshBasicMaterial;
+    hlMat.opacity = THREE.MathUtils.lerp(0.18, 1.0, headlightBoost);
+    if (this.viewMode === 'playing') {
+      const beamScale = THREE.MathUtils.lerp(0.42, 1.18, headlightBoost);
+      this.playerRig.headlightBeams.scale.set(beamScale, beamScale, THREE.MathUtils.lerp(0.45, 1.25, headlightBoost));
+    }
+
+    // 8. 3D Falling Rain Streaks (single draw call, wraps cleanly around player, pauses inside tunnels/garage)
+    const effectiveRain =
+      this.viewMode === 'garage' ? 0 : this.rainIntensity * (1 - this.tunnelFactor);
+    if (effectiveRain > 0.025) {
+      this.rainLines.visible = true;
+      this.rainMat.opacity = Math.min(0.62, effectiveRain * 0.56);
+
+      const cx = this.px;
+      const cy = this.py;
+      const cz = this.pz;
+      const halfBox = 55;
+      const heightBox = 40;
+      const windX = -4.5 - Math.sin(this.pHeading) * Math.min(18, Math.abs(this.pSpeed) * 0.22);
+      const windZ = -2.2 - Math.cos(this.pHeading) * Math.min(18, Math.abs(this.pSpeed) * 0.22);
+      const streakLen = 1.6 + effectiveRain * 1.4;
+      const pos = this.rainPositions;
+      const vels = this.rainVelocities;
+
+      for (let i = 0; i < this.rainCount; i++) {
+        const idx = i * 6;
+        const vy = vels[i];
+        let x = pos[idx] + windX * rawDt;
+        let y = pos[idx + 1] - vy * rawDt;
+        let z = pos[idx + 2] + windZ * rawDt;
+
+        if (y < cy - 2) {
+          y = cy + heightBox * (0.65 + Math.random() * 0.35);
+          x = cx + (Math.random() - 0.5) * halfBox * 2;
+          z = cz + (Math.random() - 0.5) * halfBox * 2;
+        }
+        if (x < cx - halfBox) x += halfBox * 2;
+        else if (x > cx + halfBox) x -= halfBox * 2;
+        if (z < cz - halfBox) z += halfBox * 2;
+        else if (z > cz + halfBox) z -= halfBox * 2;
+
+        pos[idx] = x;
+        pos[idx + 1] = y;
+        pos[idx + 2] = z;
+        pos[idx + 3] = x + windX * 0.045;
+        pos[idx + 4] = y - streakLen;
+        pos[idx + 5] = z + windZ * 0.045;
+      }
+      (this.rainLines.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    } else {
+      this.rainLines.visible = false;
+    }
+  }
+
   public startRaceEvent(event: RaceEvent, activeCar: OwnedCar) {
     this.clearActiveRace();
     this.endPursuitSilently();
@@ -2206,6 +2541,9 @@ export class MostWantedEngine {
 
     if (code === 'KeyC') {
       this.cycleCameraMode();
+    }
+    if (code === 'KeyT') {
+      this.cycleWeatherMode();
     }
     if (code === 'KeyR') {
       // Quick unstuck reset onto nearest real Rockport road intersection
@@ -2619,13 +2957,19 @@ export class MostWantedEngine {
     }
 
     if (driftActive) {
-      this.pSpeed *= Math.max(0.95, 1 - 0.52 * simDt);
-      this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, steerInput * 0.32, 8, simDt);
+      const wetSlipBoost = 1 + this.rainIntensity * 0.22;
+      this.pSpeed *= Math.max(0.95, 1 - (0.52 - this.rainIntensity * 0.08) * simDt);
+      this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, steerInput * 0.32 * wetSlipBoost, 8, simDt);
       if (Math.random() < 0.55) {
-        this.emitParticles(this.px, this.py + 0.2, this.pz, 1, 0xc8c3ba, 2.2, 0.52);
+        const sprayHex = this.rainIntensity > 0.35 ? 0x9ec5de : 0xc8c3ba;
+        this.emitParticles(this.px, this.py + 0.2, this.pz, 1, sprayHex, 2.2, 0.52);
       }
     } else {
-      this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, 0, 10, simDt);
+      const wetCornerSlip =
+        this.rainIntensity > 0.25 && Math.abs(this.pSpeed) > 22
+          ? steerInput * 0.085 * this.rainIntensity
+          : 0;
+      this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, wetCornerSlip, 10, simDt);
     }
 
     // Move along velocity vector
@@ -4904,6 +5248,7 @@ export class MostWantedEngine {
       activeRoutePoints: this.cachedRoutePoints,
       bannerText: this.bannerTimer > 0 ? this.bannerText : null,
       bannerTone: this.bannerTone,
+      weather: this.getWeatherHudState(),
     });
   }
 
@@ -4992,51 +5337,26 @@ export class MostWantedEngine {
       b.mesh.rotation.y += rawDt * 0.65;
     }
 
-    // Detect if player is driving inside an illuminated highway tunnel!
+    // Detect if player is driving inside an illuminated highway tunnel or taking a map shortcut!
     const roadProj = projectOntoRoadNetwork(this.px, this.pz, this.world.isBridgeOpen());
     this.inTunnel = !this.customTrack && this.world.tunnelEdgeIds.has(roadProj.edgeId);
 
-    // Smooth atmospheric lighting transition inside highway tunnels (dim outdoor sun + warm interior pool)
-    this.tunnelFactor = THREE.MathUtils.damp(this.tunnelFactor, this.inTunnel ? 1 : 0, 4.5, rawDt);
-    this.sunLight.intensity = THREE.MathUtils.lerp(2.45, 0.45, this.tunnelFactor);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(1.18, 0.55, this.tunnelFactor);
-    this.tunnelFillLight.intensity = this.tunnelFactor * 26;
-    this.tunnelFillLight.position.set(this.px, this.py + 7.2, this.pz);
-
-    // Dynamic biome horizon & fog tint + live district crossing banner!
-    const liveBiome = getBiomeAt(this.px, this.pz);
-    if (!this.customTrack && liveBiome !== this.currentBiome) {
-      this.currentBiome = liveBiome;
-      if (this.viewMode === 'playing' && !this.currentRace && this.bannerTimer <= 0.2) {
-        const tone: HudSnapshot['bannerTone'] =
-          liveBiome === 'downtown'
-            ? 'cyan'
-            : liveBiome === 'camden'
-              ? 'emerald'
-              : 'amber';
-        this.showBanner(`ENTERING ${getBiomeDisplayName(liveBiome).toUpperCase()}`, tone, 2.4);
+    const onShortcut =
+      !this.customTrack &&
+      this.viewMode === 'playing' &&
+      this.world.shortcutEdgeIds.has(roadProj.edgeId) &&
+      roadProj.dist < roadProj.edgeHalfWidth + 4;
+    if (onShortcut) {
+      if (this.activeShortcutId !== roadProj.edgeId) {
+        this.activeShortcutId = roadProj.edgeId;
+        this.showBanner(`SHORTCUT · ${getStreetNameForEdge(roadProj.edgeId).toUpperCase()}`, 'amber', 2.0);
       }
+    } else if (this.activeShortcutId !== null) {
+      this.activeShortcutId = null;
     }
-    const targetHex = this.customTrack
-      ? 0x0b1020
-      : this.inTunnel
-        ? 0x09071a
-        : liveBiome === 'downtown'
-          ? 0x16193d
-          : liveBiome === 'graypoint'
-            ? 0x5c223b
-            : liveBiome === 'camden'
-              ? 0x1c284d
-              : 0x3b1b47;
-    this.biomeColorTarget.setHex(targetHex);
-    this.biomeColorCurrent.lerp(this.biomeColorTarget, Math.min(1, rawDt * (this.inTunnel ? 4.2 : 1.4)));
-    if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.copy(this.biomeColorCurrent);
-    }
-    if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.copy(this.biomeColorCurrent);
-      this.scene.fog.density = THREE.MathUtils.lerp(0.00024, 0.00072, this.tunnelFactor);
-    }
+
+    // Dynamic Day / Night / Rain Weather Cycle, Sky Uniforms, Lighting, Wet Roads & 3D Rain Streaks
+    this.updateWeatherAndAtmosphere(rawDt);
 
     this.updateRouteGuideVisuals();
     this.updateCamera(rawDt);
@@ -5073,6 +5393,8 @@ export class MostWantedEngine {
     canvasEl.removeEventListener('wheel', this.handleCanvasWheel);
     this.airflowMesh.geometry.dispose();
     this.airflowMat.dispose();
+    this.rainLines.geometry.dispose();
+    this.rainMat.dispose();
     this.sound.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

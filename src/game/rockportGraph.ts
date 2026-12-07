@@ -56,6 +56,7 @@ export interface RockportEdgeDef {
   isBridge?: boolean;
   isTunnel?: boolean;
   isEscapeBridge?: boolean;
+  isShortcut?: boolean;
 }
 
 export interface RoadPoint {
@@ -72,6 +73,7 @@ export interface RoadEdgePolyline {
   isBridge: boolean;
   isTunnel: boolean;
   isEscapeBridge: boolean;
+  isShortcut: boolean;
   points: RoadPoint[];
   cumDist: number[];
   length: number;
@@ -1033,6 +1035,56 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     isHighway: true,
     isBridge: true,
   },
+
+  // --- HIGH-SPEED MAP SHORTCUTS (Clean non-overlapping bypasses & alleys across all 4 districts!) ---
+  {
+    id: 'e_sc_rosewood_campus',
+    from: 'rw_safehouse',
+    to: 'rw_college_s',
+    streetName: 'Campus Cut-Through',
+    viaUv: [[0.304, 0.312]],
+    isShortcut: true,
+  },
+  {
+    id: 'e_sc_rosewood_heritage',
+    from: 'rw_south_west',
+    to: 'rw_safehouse',
+    streetName: 'Heritage Alley Shortcut',
+    viaUv: [[0.222, 0.398]],
+    isShortcut: true,
+  },
+  {
+    id: 'e_sc_downtown_financial',
+    from: 'dt_nw_loop',
+    to: 'dt_center',
+    streetName: 'Financial Alley Shortcut',
+    viaUv: [[0.338, 0.694]],
+    isShortcut: true,
+  },
+  {
+    id: 'e_sc_downtown_arena',
+    from: 'dt_west_hwy',
+    to: 'dt_south_stadium',
+    streetName: 'Arena Service Cut',
+    viaUv: [[0.296, 0.828]],
+    isShortcut: true,
+  },
+  {
+    id: 'e_sc_canyon_valley',
+    from: 'gp_north_pass',
+    to: 'gp_pier',
+    streetName: 'Red Rock Valley Cut',
+    viaUv: [[0.735, 0.328]],
+    isShortcut: true,
+  },
+  {
+    id: 'e_sc_camden_mesa',
+    from: 'gp_central',
+    to: 'pc_coast_e',
+    streetName: 'Palm Ridge Bypass',
+    viaUv: [[0.738, 0.532]],
+    isShortcut: true,
+  },
 ];
 
 // Build smooth sampled 3D Catmull-Rom polylines for every Rockport edge
@@ -1108,6 +1160,7 @@ for (const def of ROCKPORT_EDGES) {
     isBridge: !!def.isBridge,
     isTunnel: !!def.isTunnel,
     isEscapeBridge: !!def.isEscapeBridge,
+    isShortcut: !!def.isShortcut,
     points,
     cumDist,
     length: totalLen,
@@ -1330,6 +1383,9 @@ export interface RoadProjection {
 // Shared identically by 3D road ribbons, raised curbs, guardrails, and collision boundaries.
 export function getRoadEdgeHalfWidth(edgeId: string): number {
   const edge = EDGE_BY_ID[edgeId];
+  if (edge && edge.isShortcut) {
+    return ROAD_HALF_WIDTH - 2.6;
+  }
   if (edge && edge.isHighway && !edge.isTunnel && !edge.isEscapeBridge) {
     return ROAD_HALF_WIDTH + 1.6;
   }

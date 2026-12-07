@@ -1071,14 +1071,18 @@ export function WorldMapModal({
         };
 
         // Road shoulders / borders
-        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#3b4a62', 4.6, 56);
-        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#586c8c', 6.8, 82);
+        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut, '#3b4a62', 4.6, 56);
+        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut, '#586c8c', 6.8, 82);
         // Asphalt decks
-        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#1e2839', 3.2, 40);
-        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge, '#2a374d', 5.0, 60);
+        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut, '#1e2839', 3.2, 40);
+        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut, '#2a374d', 5.0, 60);
         // Crisp dashed lane centerlines
-        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge, 'rgba(148, 163, 184, 0.25)', 0.9, 6, [5, 7]);
-        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge, 'rgba(226, 232, 240, 0.36)', 1.2, 8, [7, 6]);
+        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut, 'rgba(148, 163, 184, 0.25)', 0.9, 6, [5, 7]);
+        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut, 'rgba(226, 232, 240, 0.36)', 1.2, 8, [7, 6]);
+        // Map Shortcuts (amber-gold dashed cut-throughs)
+        strokeEdges((e) => !!e.isShortcut, '#161006', 5.2, 56);
+        strokeEdges((e) => !!e.isShortcut, 'rgba(245, 158, 11, 0.82)', 3.4, 36, [7, 5]);
+        strokeEdges((e) => !!e.isShortcut, '#fef08a', 1.1, 10, [5, 7]);
         // Bridges
         strokeEdges((e) => e.isBridge && !e.isEscapeBridge, 'rgba(56, 189, 248, 0.7)', 7.0, 80, [6, 5]);
         strokeEdges((e) => e.isBridge && !e.isEscapeBridge, '#24344c', 4.4, 52);

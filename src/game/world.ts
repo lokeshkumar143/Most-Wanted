@@ -42,7 +42,6 @@ import {
   getRetroGroundTexture,
   getRetroStorefrontSignTexture,
   getSidewalkTexture,
-  getSkyDomeTexture,
   getWaterShimmerTexture,
 } from './textures';
 import type { DistrictId } from './types';
@@ -112,6 +111,17 @@ export interface WorldBeacon {
   mesh: THREE.Group;
 }
 
+export interface DynamicSkyUniforms {
+  uZenithColor: { value: THREE.Color };
+  uHorizonColor: { value: THREE.Color };
+  uSunDir: { value: THREE.Vector3 };
+  uSunColor: { value: THREE.Color };
+  uSunIntensity: { value: number };
+  uStarIntensity: { value: number };
+  uOvercast: { value: number };
+  uTime: { value: number };
+}
+
 export interface RockportWorld {
   root: THREE.Group;
   pursuitBreakers: PursuitBreaker[];
@@ -120,10 +130,15 @@ export interface RockportWorld {
   chaosProps: ChaosProp[];
   trafficSignals: TrafficSignal[];
   tunnelEdgeIds: Set<string>;
+  shortcutEdgeIds: Set<string>;
   lighthouseBeam: THREE.Group;
   bridgeBarricade: THREE.Group;
   railway: RailwaySystem;
   waterTexture: THREE.CanvasTexture;
+  skyUniforms: DynamicSkyUniforms;
+  roadMat: THREE.MeshStandardMaterial;
+  interMat: THREE.MeshStandardMaterial;
+  waterMat: THREE.MeshStandardMaterial;
   isBridgeOpen: () => boolean;
   setBridgeOpen: (open: boolean) => void;
   getGroundHeight: (x: number, z: number) => number;
@@ -688,16 +703,86 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   const chaosProps: ChaosProp[] = [];
   const trafficSignals: TrafficSignal[] = [];
   const tunnelEdgeIds = new Set<string>();
+  const shortcutEdgeIds = new Set<string>();
   const lighthouseBeam = new THREE.Group();
   let bridgeOpen = false;
 
-  // 0. Vast Golden-Hour Sky Dome wrapping the entire 10 x 10 km world!
+  // 0. Dynamic Atmospheric Sky Dome (Smooth Day / Sunset / Night / Rain Storm + Sun/Moon & Stars!)
+  const skyUniforms: DynamicSkyUniforms = {
+    uZenithColor: { value: new THREE.Color(0x1f5ea8) },
+    uHorizonColor: { value: new THREE.Color(0x9bc9e8) },
+    uSunDir: { value: new THREE.Vector3(0.45, 0.72, 0.52).normalize() },
+    uSunColor: { value: new THREE.Color(0xfff1cc) },
+    uSunIntensity: { value: 1.0 },
+    uStarIntensity: { value: 0.0 },
+    uOvercast: { value: 0.0 },
+    uTime: { value: 0.0 },
+  };
   const skyGeo = new THREE.SphereGeometry(9500, 32, 20);
-  const skyMat = new THREE.MeshBasicMaterial({
-    map: getSkyDomeTexture(),
+  const skyMat = new THREE.ShaderMaterial({
+    uniforms: skyUniforms as unknown as Record<string, THREE.IUniform>,
     side: THREE.BackSide,
     fog: false,
     depthWrite: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldDir;
+      void main() {
+        vWorldDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uZenithColor;
+      uniform vec3 uHorizonColor;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uSunIntensity;
+      uniform float uStarIntensity;
+      uniform float uOvercast;
+      uniform float uTime;
+      varying vec3 vWorldDir;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      void main() {
+        vec3 dir = normalize(vWorldDir);
+        float elev = clamp(dir.y, 0.0, 1.0);
+        float grad = pow(elev, 0.55);
+        vec3 col = mix(uHorizonColor, uZenithColor, grad);
+
+        // Soft volumetric cloud / storm haze band
+        float cloudWave = sin(dir.x * 7.5 + uTime * 0.04) * cos(dir.z * 6.2 - uTime * 0.03) * 0.5 + 0.5;
+        float cloudBand = smoothstep(0.02, 0.45, elev) * (1.0 - smoothstep(0.45, 0.92, elev));
+        vec3 stormSlate = mix(vec3(0.10, 0.14, 0.21), vec3(0.22, 0.28, 0.36), cloudWave);
+        col = mix(col, stormSlate, uOvercast * (0.55 + 0.35 * cloudBand));
+
+        // Sun / Moon disc & warm atmospheric scatter halo
+        float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+        float halo = pow(sunDot, 10.0) * 0.38 * uSunIntensity * (1.0 - uOvercast * 0.8);
+        float disc = smoothstep(0.9965, 0.9992, sunDot) * 1.45 * uSunIntensity * (1.0 - uOvercast * 0.85);
+        col += uSunColor * (halo + disc);
+
+        // Crisp procedural twinkling starfield at night (fades out near horizon & under storm clouds)
+        if (uStarIntensity > 0.01 && elev > 0.06) {
+          vec2 starUv = dir.xz / (elev + 0.25) * 42.0;
+          vec2 cell = floor(starUv);
+          vec2 f = fract(starUv) - 0.5;
+          float rnd = hash21(cell);
+          if (rnd > 0.945) {
+            float d = length(f);
+            float twinkle = 0.72 + 0.28 * sin(uTime * 2.4 + rnd * 90.0);
+            float star = smoothstep(0.14, 0.01, d) * twinkle;
+            col += vec3(0.84, 0.91, 1.0) * star * uStarIntensity * (1.0 - uOvercast * 0.92) * smoothstep(0.06, 0.24, elev);
+          }
+        }
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
   });
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
   skyDome.position.y = -140;
@@ -1173,8 +1258,18 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     nodeJunctionSeams.set(n.id, []);
   }
 
+  const shortcutPostMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.45,
+    metalness: 0.7,
+  });
+  const shortcutAmberGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xfbbf24,
+  });
+
   for (const edge of EDGE_POLYLINES) {
     if (edge.isTunnel) tunnelEdgeIds.add(edge.id);
+    if (edge.isShortcut) shortcutEdgeIds.add(edge.id);
 
     const elevFn = edge.isEscapeBridge
       ? (x: number, z: number) => Math.max(0, getRockportGroundHeight(x, z))
@@ -1184,8 +1279,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
     const midPt = edge.points[Math.floor(edge.points.length / 2)];
     const edgeBiome = getBiomeAt(midPt.x, midPt.z);
-    const roadHalfW =
-      edge.isHighway && !edge.isTunnel && !edge.isEscapeBridge ? ROAD_HALF_WIDTH + 1.6 : ROAD_HALF_WIDTH;
+    const roadHalfW = getRoadEdgeHalfWidth(edge.id);
 
     const throats = edgeThroats.get(edge.id) ?? { start: 0, end: 0 };
     const roadPts = trimPolylineByDistance(edge.points, throats.start, throats.end);
@@ -1264,6 +1358,33 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     const ribbon = new THREE.Mesh(ribbonGeo, roadMat);
     ribbon.receiveShadow = true;
     root.add(ribbon);
+
+    // Distinct glowing amber chevron entry bollards flanking both mouths of every Map Shortcut!
+    if (edge.isShortcut && roadPts.length >= 2) {
+      const scFrames = computeMiterFrames(roadPts);
+      for (const endIdx of [0, roadPts.length - 1]) {
+        const pt = roadPts[endIdx];
+        const fr = scFrames[endIdx];
+        const rotY = Math.atan2(fr.tx, fr.tz);
+        for (const side of [-1, 1]) {
+          const postG = new THREE.Group();
+          postG.position.set(
+            pt.x + fr.rx * side * (roadHalfW + 1.45),
+            0,
+            pt.z + fr.rz * side * (roadHalfW + 1.45),
+          );
+          postG.rotation.y = rotY;
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.8, 0.45), shortcutPostMat);
+          post.position.y = 1.4;
+          const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.95, 0.62), shortcutAmberGlowMat);
+          beacon.position.y = 2.45;
+          const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.28, 0.54), shortcutAmberGlowMat);
+          stripe.position.y = 1.15;
+          postG.add(post, beacon, stripe);
+          root.add(postG);
+        }
+      }
+    }
 
     // Separate Left & Right paved boulevard sidewalks outside road lanes (never running under asphalt or into junctions!)
     const leftSwGeo = createOffsetStripGeometry(
@@ -3766,10 +3887,15 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     chaosProps,
     trafficSignals,
     tunnelEdgeIds,
+    shortcutEdgeIds,
     lighthouseBeam,
     bridgeBarricade,
     railway,
     waterTexture,
+    skyUniforms,
+    roadMat,
+    interMat,
+    waterMat,
     isBridgeOpen: () => bridgeOpen,
     setBridgeOpen: (open: boolean) => {
       bridgeOpen = open;

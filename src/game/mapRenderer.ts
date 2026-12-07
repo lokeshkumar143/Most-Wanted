@@ -225,20 +225,25 @@ export function getCustomRockportMapUrl(): string {
   };
 
   // Pass A: Crisp dark road curb / shadow bed
-  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel, '#04060a', 24);
-  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel, '#030508', 32);
+  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, '#04060a', 24);
+  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, '#030508', 32);
 
   // Pass B: Precision shoulder edge highlights
-  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel, '#334155', 19.5);
-  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel, '#475569', 26.5);
+  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, '#334155', 19.5);
+  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, '#475569', 26.5);
 
   // Pass C: Clean dark-asphalt drivable road deck
-  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel, '#1e2736', 16);
-  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel, '#273347', 22);
+  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, '#1e2736', 16);
+  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, '#273347', 22);
 
   // Pass D: Subtle high-precision lane centerlines
-  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel, 'rgba(148, 163, 184, 0.34)', 1.8, [12, 14]);
-  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel, 'rgba(203, 213, 225, 0.45)', 2.4, [18, 12]);
+  drawRoadPass((e) => !e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, 'rgba(148, 163, 184, 0.34)', 1.8, [12, 14]);
+  drawRoadPass((e) => e.isHighway && !e.isEscapeBridge && !e.isTunnel && !e.isShortcut, 'rgba(203, 213, 225, 0.45)', 2.4, [18, 12]);
+
+  // Pass D2: Map Shortcuts (distinct amber-gold dashed cut-through alleys)
+  drawRoadPass((e) => !!e.isShortcut, '#0b0804', 22);
+  drawRoadPass((e) => !!e.isShortcut, 'rgba(245, 158, 11, 0.72)', 14, [14, 10]);
+  drawRoadPass((e) => !!e.isShortcut, '#fef08a', 2.8, [10, 14]);
 
   // Pass E: Bridges (crisp architectural steel-cyan deck rails spanning water)
   drawRoadPass((e) => e.isBridge && !e.isEscapeBridge, 'rgba(56, 189, 248, 0.65)', 31, [8, 12]);
@@ -378,13 +383,15 @@ export function getCustomRockportMapUrl(): string {
     ctx.lineWidth = 4.5;
     ctx.strokeStyle = 'rgba(8, 11, 17, 0.94)';
     ctx.strokeText(label, 0, 0);
-    ctx.fillStyle = edge.isTunnel
-      ? 'rgba(103, 232, 249, 0.9)'
-      : edge.isBridge
-        ? 'rgba(186, 230, 253, 0.86)'
-        : edge.isHighway
-          ? 'rgba(226, 232, 240, 0.88)'
-          : 'rgba(148, 163, 184, 0.82)';
+    ctx.fillStyle = edge.isShortcut
+      ? 'rgba(251, 191, 36, 0.94)'
+      : edge.isTunnel
+        ? 'rgba(103, 232, 249, 0.9)'
+        : edge.isBridge
+          ? 'rgba(186, 230, 253, 0.86)'
+          : edge.isHighway
+            ? 'rgba(226, 232, 240, 0.88)'
+            : 'rgba(148, 163, 184, 0.82)';
     ctx.fillText(label, 0, 0);
     ctx.restore();
   }

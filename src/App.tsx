@@ -793,6 +793,7 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onCycleCamera={() => engineRef.current?.cycleCameraMode()}
           onToggleFreeLook={() => engineRef.current?.toggleFreeLookLock()}
+          onSetWeatherMode={(mode) => engineRef.current?.setWeatherMode(mode)}
           onOpenMap={() => setMapModalOpen(true)}
           onUploadMap={handleUploadMap}
           onOpenSafehouse={(tab) => setOverlay({ kind: 'safehouse', tab })}

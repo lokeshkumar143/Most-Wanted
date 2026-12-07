@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef } from 'react';
 import {
   Camera,
+  CloudRain,
   Flag,
   Map as MapIcon,
+  Moon,
   Orbit,
   ShieldAlert,
+  Sun,
+  Sunset,
   Trophy,
   Upload,
   Volume2,
@@ -33,7 +37,7 @@ import {
 } from '../game/routeAnalysis';
 import { getActiveCar } from '../game/career';
 import { getCarSpec } from '../game/data';
-import type { CameraMode, CareerState, HudSnapshot } from '../game/types';
+import type { CameraMode, CareerState, HudSnapshot, WeatherMode } from '../game/types';
 import { BrandLogo } from './BrandLogo';
 import { TurnDirectionIcon } from './TurnDirectionIcon';
 
@@ -45,6 +49,7 @@ interface GameHudProps {
   onToggleMute: () => void;
   onCycleCamera?: () => void;
   onToggleFreeLook?: () => void;
+  onSetWeatherMode?: (mode: WeatherMode) => void;
   onOpenMap: () => void;
   onUploadMap?: (file: File) => void;
   onOpenSafehouse: (
@@ -95,6 +100,7 @@ export function GameHud({
   onToggleMute,
   onCycleCamera,
   onToggleFreeLook,
+  onSetWeatherMode,
   onOpenMap,
   onUploadMap,
   onOpenSafehouse,
@@ -343,27 +349,31 @@ export function GameHud({
         });
 
         for (const e of visibleEdges) {
-          const w = e.isHighway ? roadPxWidth * 1.16 : roadPxWidth;
+          const w = e.isShortcut ? roadPxWidth * 0.84 : e.isHighway ? roadPxWidth * 1.16 : roadPxWidth;
           strokeWorldPolyline(
             e.points,
-            e.isEscapeBridge
-              ? 'rgba(255, 0, 127, 0.55)'
-              : e.isBridge
-                ? 'rgba(56, 189, 248, 0.55)'
-                : '#3b4a62',
+            e.isShortcut
+              ? 'rgba(245, 158, 11, 0.78)'
+              : e.isEscapeBridge
+                ? 'rgba(255, 0, 127, 0.55)'
+                : e.isBridge
+                  ? 'rgba(56, 189, 248, 0.55)'
+                  : '#3b4a62',
             w + 2.6,
           );
         }
         for (const e of visibleEdges) {
-          const w = e.isHighway ? roadPxWidth * 1.16 : roadPxWidth;
+          const w = e.isShortcut ? roadPxWidth * 0.84 : e.isHighway ? roadPxWidth * 1.16 : roadPxWidth;
           strokeWorldPolyline(
             e.points,
-            e.isTunnel ? '#101b30' : e.isHighway ? '#233046' : '#1b2435',
+            e.isShortcut ? '#291c09' : e.isTunnel ? '#101b30' : e.isHighway ? '#233046' : '#1b2435',
             w,
           );
         }
         for (const e of visibleEdges) {
-          if (e.isTunnel) {
+          if (e.isShortcut) {
+            strokeWorldPolyline(e.points, 'rgba(253, 224, 71, 0.92)', 1.8, [5, 5]);
+          } else if (e.isTunnel) {
             strokeWorldPolyline(e.points, 'rgba(56, 189, 248, 0.72)', 1.8, [6, 5]);
           } else {
             strokeWorldPolyline(e.points, 'rgba(148, 163, 184, 0.28)', 1, [6, 7]);
@@ -920,44 +930,111 @@ export function GameHud({
           </button>
         </div>
 
-        {/* TOP-CENTER: Sleek Linear Police Radar Scanner + Dynamic Race/Pursuit/Alert Banner */}
-        <div className="flex flex-col items-center gap-2 max-w-[520px] flex-1">
-          {/* Linear Motorsport Police Proximity Scanner */}
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-[#0a0d14]/88 border border-white/12 rounded-lg">
-            <span className="text-[10px] font-mono-num font-bold tracking-wider text-[#94a3b8]">
-              {compassLabel}
-            </span>
-            <div className="flex items-center gap-[3px]">
-              {Array.from({ length: radarSegments }).map((_, i) => {
-                const distFromCenter =
-                  i < radarSegments / 2 ? radarSegments / 2 - 1 - i : i - radarSegments / 2;
-                const lit = distFromCenter < litRadar;
-                return (
-                  <span
-                    key={`rad_${i}`}
-                    className="w-[5px] h-[6px] rounded-[1px]"
-                    style={{
-                      backgroundColor: lit
-                        ? distFromCenter >= 5
-                          ? '#ff2e4c'
-                          : '#38bdf8'
-                        : 'rgba(148, 163, 184, 0.22)',
-                    }}
-                  />
-                );
-              })}
+        {/* TOP-CENTER: Sleek Linear Police Radar + Dynamic Weather Controls + Race/Pursuit Banner */}
+        <div className="flex flex-col items-center gap-2 max-w-[600px] flex-1">
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {/* Linear Motorsport Police Proximity Scanner */}
+            <div className="flex items-center gap-2 px-3 py-1.5 bg-[#0a0d14]/88 border border-white/12 rounded-lg">
+              <span className="text-[10px] font-mono-num font-bold tracking-wider text-[#94a3b8]">
+                {compassLabel}
+              </span>
+              <div className="flex items-center gap-[3px]">
+                {Array.from({ length: radarSegments }).map((_, i) => {
+                  const distFromCenter =
+                    i < radarSegments / 2 ? radarSegments / 2 - 1 - i : i - radarSegments / 2;
+                  const lit = distFromCenter < litRadar;
+                  return (
+                    <span
+                      key={`rad_${i}`}
+                      className="w-[5px] h-[6px] rounded-[1px]"
+                      style={{
+                        backgroundColor: lit
+                          ? distFromCenter >= 5
+                            ? '#ff2e4c'
+                            : '#38bdf8'
+                          : 'rgba(148, 163, 184, 0.22)',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+              <span
+                className={`text-[10px] font-mono-num font-bold ${
+                  hud.radarProximity > 0.5
+                    ? 'text-[#ff2e4c]'
+                    : hud.radarProximity > 0.08
+                      ? 'text-sky-400'
+                      : 'text-[#64748b]'
+                }`}
+              >
+                {hud.radarProximity > 0.08 ? 'PD' : 'CLR'}
+              </span>
             </div>
-            <span
-              className={`text-[10px] font-mono-num font-bold ${
-                hud.radarProximity > 0.5
-                  ? 'text-[#ff2e4c]'
-                  : hud.radarProximity > 0.08
-                    ? 'text-sky-400'
-                    : 'text-[#64748b]'
-              }`}
-            >
-              {hud.radarProximity > 0.08 ? 'PD' : 'CLR'}
-            </span>
+
+            {/* Dynamic Day / Night / Rain Weather Indicator & Mode Controls (Hotkey: T) */}
+            {hud.weather && (
+              <div
+                className="pointer-events-auto flex items-center bg-[#0a0d14]/88 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/10"
+                title="Dynamic Weather & Time Cycle (Press T to cycle)"
+              >
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5 whitespace-nowrap">
+                  {hud.weather.isRaining ? (
+                    <CloudRain className="w-3.5 h-3.5 text-sky-400" />
+                  ) : hud.weather.phase === 'day' ? (
+                    <Sun className="w-3.5 h-3.5 text-amber-300" />
+                  ) : hud.weather.phase === 'sunset' ? (
+                    <Sunset className="w-3.5 h-3.5 text-orange-400" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5 text-indigo-300" />
+                  )}
+                  <span className="text-[11px] font-mono-num font-semibold text-[#f8fafc]">
+                    {hud.weather.clockText}
+                  </span>
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8]">
+                    {hud.weather.isRaining
+                      ? 'Rain'
+                      : hud.weather.phase === 'day'
+                        ? 'Day'
+                        : hud.weather.phase === 'sunset'
+                          ? 'Dusk'
+                          : 'Night'}
+                  </span>
+                </div>
+                {onSetWeatherMode && (
+                  <div className="flex items-center">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'day', label: 'Day' },
+                        { id: 'night', label: 'Night' },
+                        { id: 'rain', label: 'Rain' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = hud.weather.mode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          onClick={() => onSetWeatherMode(opt.id)}
+                          className={`px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap ${
+                            active
+                              ? opt.id === 'day'
+                                ? 'bg-amber-400/20 text-amber-200'
+                                : opt.id === 'night'
+                                  ? 'bg-indigo-400/25 text-indigo-200'
+                                  : opt.id === 'rain'
+                                    ? 'bg-sky-400/25 text-sky-200'
+                                    : 'bg-[#00f0ff]/20 text-[#67f6ff]'
+                              : 'text-[#94a3b8] hover:text-white hover:bg-white/8'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {hud.freeLookActive && (

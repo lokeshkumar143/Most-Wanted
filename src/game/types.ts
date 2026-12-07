@@ -304,6 +304,18 @@ export interface MinimapEntity {
 
 export type CameraMode = 'chase' | 'far' | 'hood' | 'drift';
 
+export type WeatherMode = 'auto' | 'day' | 'night' | 'rain';
+export type ActiveWeatherPhase = 'day' | 'sunset' | 'night';
+
+export interface WeatherHudState {
+  mode: WeatherMode;
+  phase: ActiveWeatherPhase;
+  isRaining: boolean;
+  rainIntensity: number; // 0..1
+  timeOfDay: number; // 0..24 hours
+  clockText: string; // e.g. '15:20'
+}
+
 export interface HudSnapshot {
   speedMph: number;
   speedKmh: number;
@@ -334,6 +346,7 @@ export interface HudSnapshot {
   cameraMode: CameraMode;
   freeLookActive: boolean;
   freeLookLocked: boolean;
+  weather: WeatherHudState;
   nearbyPrompt: {
     type: 'event' | 'safehouse' | 'shop' | 'bridge';
     id: string;
