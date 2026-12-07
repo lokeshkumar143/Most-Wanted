@@ -8,6 +8,7 @@ import {
   StoryBeatModal,
 } from './components/CareerOverlays';
 import { GameHud } from './components/GameHud';
+import { LoadingScreen } from './components/LoadingScreen';
 import { SafehouseModal, type SafehouseTab } from './components/SafehouseModal';
 import { TitleScreen } from './components/TitleScreen';
 import { WorldMapModal } from './components/WorldMapModal';
@@ -50,9 +51,11 @@ import type {
   RewardMarkerOption,
   StoryChapterId,
   UpgradeCategory,
+  WeatherMode,
 } from './game/types';
 
 type OverlayState =
+  | { kind: 'loading' }
   | { kind: 'title' }
   | { kind: 'playing' }
   | { kind: 'pause' }
@@ -72,10 +75,11 @@ export default function App() {
   const careerRef = useRef<CareerState>(career);
   careerRef.current = career;
 
-  const [overlay, setOverlay] = useState<OverlayState>({ kind: 'title' });
+  const [overlay, setOverlay] = useState<OverlayState>({ kind: 'loading' });
   const overlayRef = useRef<OverlayState>(overlay);
   overlayRef.current = overlay;
 
+  const [weatherMode, setWeatherMode] = useState<WeatherMode>('auto');
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const mapModalOpenRef = useRef(false);
   mapModalOpenRef.current = mapModalOpen;
@@ -147,10 +151,10 @@ export default function App() {
     const eng = engineRef.current;
     if (!eng) return;
     if (mapModalOpen) {
-      eng.setViewMode(overlay.kind === 'title' ? 'title' : 'paused');
+      eng.setViewMode(overlay.kind === 'title' || overlay.kind === 'loading' ? 'title' : 'paused');
       return;
     }
-    if (overlay.kind === 'title') eng.setViewMode('title');
+    if (overlay.kind === 'title' || overlay.kind === 'loading') eng.setViewMode('title');
     else if (overlay.kind === 'playing') eng.setViewMode('playing');
     else if (overlay.kind === 'safehouse') eng.setViewMode('garage');
     else eng.setViewMode('paused');
@@ -762,25 +766,57 @@ export default function App() {
     setOverlay({ kind: 'title' });
   }, []);
 
+  const handleSetWeatherMode = useCallback((mode: WeatherMode) => {
+    setWeatherMode(mode);
+    engineRef.current?.setWeatherMode(mode);
+  }, []);
+
+  const handleQuickCustomize = useCallback(
+    (patch: Partial<CarVisuals>, cue: GarageFeedbackCue) => {
+      const active = getActiveCar(careerRef.current);
+      const spec = getCarSpec(active.specId);
+      const nextVisuals = normalizeCarVisuals({ ...active.visuals, ...patch }, active.specId);
+      handleUpdateVisuals(active.instanceId, patch);
+      engineRef.current?.previewVehicle(spec, nextVisuals, active.upgrades, cue);
+    },
+    [handleUpdateVisuals],
+  );
+
+  const activeSpec = getCarSpec(activeCar.specId);
+  const liveWeatherMode = hud?.weather?.mode ?? weatherMode;
+
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#07090e]">
       {/* Isolated WebGL Canvas Mount — React state updates never re-create the canvas */}
       <div ref={canvasMountRef} className="fixed inset-0 w-full h-full" />
 
+      {overlay.kind === 'loading' && (
+        <LoadingScreen onComplete={() => setOverlay({ kind: 'title' })} />
+      )}
+
       {overlay.kind === 'title' && (
         <TitleScreen
           career={career}
-          muted={muted}
-          modalOpen={mapModalOpen}
-          onToggleMute={handleToggleMute}
-          onStartCareer={handleStartCareer}
-          onEnterFreeRoam={handleEnterFreeRoam}
+          activeCar={activeCar}
+          activeSpec={activeSpec}
+          weatherMode={liveWeatherMode}
+          onSetWeatherMode={handleSetWeatherMode}
+          onQuickCustomize={handleQuickCustomize}
+          onContinueCareer={handleStartCareer}
+          onNewCareer={() => {
+            handleResetCareer();
+            handleStartCareer();
+          }}
+          onFreeRoam={handleEnterFreeRoam}
+          onOpenGarage={() => {
+            engineRef.current?.sound.unlock();
+            setOverlay({ kind: 'safehouse', tab: 'garage' });
+          }}
           onOpenChallenges={() => {
             engineRef.current?.sound.unlock();
             setOverlay({ kind: 'safehouse', tab: 'challenges' });
           }}
           onOpenMap={() => setMapModalOpen(true)}
-          onUploadMap={handleUploadMap}
         />
       )}
 
@@ -792,8 +828,10 @@ export default function App() {
           customTrack={customTrack}
           onToggleMute={handleToggleMute}
           onCycleCamera={() => engineRef.current?.cycleCameraMode()}
+          onSetCameraMode={(mode) => engineRef.current?.setCameraMode(mode)}
           onToggleFreeLook={() => engineRef.current?.toggleFreeLookLock()}
-          onSetWeatherMode={(mode) => engineRef.current?.setWeatherMode(mode)}
+          onSetWeatherMode={handleSetWeatherMode}
+          onOpenPause={() => setOverlay({ kind: 'pause' })}
           onOpenMap={() => setMapModalOpen(true)}
           onUploadMap={handleUploadMap}
           onOpenSafehouse={(tab) => setOverlay({ kind: 'safehouse', tab })}

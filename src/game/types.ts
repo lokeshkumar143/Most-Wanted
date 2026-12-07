@@ -302,7 +302,7 @@ export interface MinimapEntity {
   label?: string;
 }
 
-export type CameraMode = 'chase' | 'far' | 'hood' | 'drift';
+export type CameraMode = 'chase' | 'hood' | 'cinematic' | 'far' | 'drift';
 
 export type WeatherMode = 'auto' | 'day' | 'night' | 'rain';
 export type ActiveWeatherPhase = 'day' | 'sunset' | 'night';
@@ -339,6 +339,7 @@ export interface HudSnapshot {
   onShoulder: boolean;
   district: DistrictId;
   districtName: string;
+  currentZoneLabel: string;
   areaName: string;
   streetName?: string;
   inTunnel: boolean;

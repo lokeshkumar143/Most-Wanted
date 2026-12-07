@@ -51,6 +51,7 @@ import {
   NODE_BY_ID,
   projectOntoRoadNetwork,
   ROAD_HALF_WIDTH,
+  ROCKPORT_NODES,
   type BiomeId,
   type RoadEdgePolyline,
 } from './rockportGraph';
@@ -258,6 +259,7 @@ export class MostWantedEngine {
   private camVibClock = 0;
   private titleOrbitAngle = 0.6;
   private garageOrbitAngle = 0.85;
+  private cinematicAngle = 0;
 
   // 360° Free-Look Orbit Camera state (mouse drag / right-drag / scroll zoom / Q·E / HUD toggle)
   private freeLookLocked = false;
@@ -300,6 +302,13 @@ export class MostWantedEngine {
   private pMaxSpeedMs = 68;
   private pAccelMs2 = 16;
   private pHandlingFactor = 1.0;
+  private pDriftScore = 0;
+  private pDriftMultiplier = 1.0;
+  private pDriftComboTimer = 0;
+  private pTotalStuntScore = 0;
+  private pStuntCallout: string | null = null;
+  private pStuntCalloutPoints = 0;
+  private pStuntCalloutTimer = 0;
 
   // Game feel
   private hitstopSec = 0;
@@ -439,6 +448,10 @@ export class MostWantedEngine {
   private activeShortcutId: string | null = null;
   private inBasement = false;
   private activeZoneEdgeId: string | null = null;
+  private airTimeSec = 0;
+  private airStartX = 0;
+  private airStartZ = 0;
+  private onRampPitch = 0;
   private rainLines!: THREE.LineSegments;
   private rainPositions!: Float32Array;
   private rainVelocities!: Float32Array;
@@ -811,6 +824,22 @@ export class MostWantedEngine {
 
   private createGarageTurntable(): THREE.Group {
     const g = new THREE.Group();
+
+    // Wide dark reflective underground concrete garage bay floor (18m radius)
+    const floorMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0b0f17,
+      roughness: 0.28,
+      metalness: 0.35,
+      clearcoat: 0.72,
+      clearcoatRoughness: 0.16,
+      envMapIntensity: 1.25,
+    });
+    const garageFloor = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 13.5, 0.08, 48), floorMat);
+    garageFloor.position.y = -0.082;
+    garageFloor.receiveShadow = true;
+    g.add(garageFloor);
+
+    // Center raised brushed-steel & obsidian car turntable
     const deckMat = new THREE.MeshPhysicalMaterial({
       color: 0x090d16,
       roughness: 0.18,
@@ -820,7 +849,6 @@ export class MostWantedEngine {
       envMapIntensity: 1.65,
     });
     const baseDeck = new THREE.Mesh(new THREE.CylinderGeometry(3.45, 3.78, 0.08, 56), deckMat);
-    // Top surface sits at y = -0.004 so tires at y = 0 rest cleanly on top without Z-fighting
     baseDeck.position.y = -0.044;
     baseDeck.receiveShadow = true;
     g.add(baseDeck);
@@ -838,7 +866,7 @@ export class MostWantedEngine {
 
     this.garageRingMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
     const outerGlowRing = new THREE.Mesh(
-      new THREE.TorusGeometry(3.52, 0.036, 12, 64),
+      new THREE.TorusGeometry(3.52, 0.038, 12, 64),
       this.garageRingMat,
     );
     outerGlowRing.rotation.x = Math.PI / 2;
@@ -857,33 +885,102 @@ export class MostWantedEngine {
     innerTrimRing.position.y = -0.001;
     g.add(innerTrimRing);
 
-    // Overhead Showroom Softbox Light Bar (visual studio canopy reflection + framing)
+    // Moody underground concrete bay perimeter columns & ceiling beams (radius 9.2m — well clear of orbiting camera)
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: 0x161c26,
+      roughness: 0.86,
+      metalness: 0.12,
+    });
+    const hazardMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0x78350f,
+      emissiveIntensity: 0.35,
+      roughness: 0.45,
+    });
+    const columnGeo = new THREE.BoxGeometry(0.95, 5.4, 0.95);
+    const stripeGeo = new THREE.BoxGeometry(1.0, 0.26, 1.0);
+    const pillarAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
+    for (const ang of pillarAngles) {
+      const cx = Math.cos(ang) * 9.2;
+      const cz = Math.sin(ang) * 9.2;
+      const col = new THREE.Mesh(columnGeo, concreteMat);
+      col.position.set(cx, 2.66, cz);
+      g.add(col);
+      const band = new THREE.Mesh(stripeGeo, hazardMat);
+      band.position.set(cx, 0.72, cz);
+      g.add(band);
+    }
+
+    // Dark ribbed underground concrete walls & ceiling enclosure for gritty spotlight contrast
+    const wallRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(13.2, 13.2, 5.6, 24, 1, true),
+      new THREE.MeshStandardMaterial({
+        color: 0x0d121b,
+        roughness: 0.9,
+        metalness: 0.08,
+        side: THREE.BackSide,
+      }),
+    );
+    wallRing.position.y = 2.75;
+    g.add(wallRing);
+
+    const ceilingCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(13.2, 13.2, 0.16, 24),
+      concreteMat,
+    );
+    ceilingCap.position.y = 5.45;
+    g.add(ceilingCap);
+
+    // Steel ceiling cross-beams with glowing industrial LED tube arrays
+    const beamMat = new THREE.MeshStandardMaterial({ color: 0x1e2533, roughness: 0.52, metalness: 0.75 });
+    const tubeMat = new THREE.MeshBasicMaterial({ color: 0xdff6ff });
+    for (const offset of [-5.2, 0, 5.2]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.26, 0.34), beamMat);
+      beam.position.set(0, 5.18, offset);
+      g.add(beam);
+      if (offset !== 0) {
+        const tube = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.06, 0.1), tubeMat);
+        tube.position.set(0, 5.02, offset);
+        g.add(tube);
+      }
+    }
+
+    // Subtle recessed floor accent strips leading onto turntable
+    const accentStripMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    for (const side of [-1, 1]) {
+      const floorStrip = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 5.4), accentStripMat);
+      floorStrip.rotation.x = -Math.PI / 2;
+      floorStrip.position.set(side * 4.5, -0.035, 0);
+      g.add(floorStrip);
+    }
+
+    // Overhead Showroom Softbox Light Bar (dramatic top spotlight reflection)
     const softboxHousing = new THREE.Mesh(
-      new THREE.BoxGeometry(2.4, 0.07, 4.6),
+      new THREE.BoxGeometry(2.5, 0.09, 4.8),
       new THREE.MeshStandardMaterial({ color: 0x11151f, roughness: 0.4, metalness: 0.8 }),
     );
-    softboxHousing.position.set(0, 3.85, 0);
+    softboxHousing.position.set(0, 4.25, 0);
     g.add(softboxHousing);
 
     const softboxStrip = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.15, 4.35),
+      new THREE.PlaneGeometry(2.2, 4.45),
       new THREE.MeshBasicMaterial({ color: 0xf4f9ff }),
     );
     softboxStrip.rotation.x = Math.PI / 2;
-    softboxStrip.position.set(0, 3.805, 0);
+    softboxStrip.position.set(0, 4.19, 0);
     g.add(softboxStrip);
 
-    // Balanced 3-Point Studio Lighting Rig (zero extra shadow maps -> fast on all GPUs)
-    this.garageKeyLight = new THREE.PointLight(0xfff5e8, 22, 16, 1.6);
-    this.garageKeyLight.position.set(2.8, 3.4, 3.2);
+    // Moody 3-Point Underground Spotlight Rig
+    this.garageKeyLight = new THREE.PointLight(0xfff1dc, 28, 18, 1.5);
+    this.garageKeyLight.position.set(2.4, 3.85, 2.8);
     g.add(this.garageKeyLight);
 
-    const studioRimLight = new THREE.PointLight(0x38bdf8, 15, 15, 1.7);
-    studioRimLight.position.set(-3.4, 2.3, -3.4);
+    const studioRimLight = new THREE.PointLight(0x00e5ff, 18, 16, 1.6);
+    studioRimLight.position.set(-3.6, 2.25, -3.5);
     g.add(studioRimLight);
 
-    const studioWheelFill = new THREE.PointLight(0xe2f1ff, 12, 13, 1.8);
-    studioWheelFill.position.set(3.6, 1.15, -0.4);
+    const studioWheelFill = new THREE.PointLight(0xf59e0b, 12, 14, 1.75);
+    studioWheelFill.position.set(3.8, 1.2, -1.6);
     g.add(studioWheelFill);
 
     return g;
@@ -1377,7 +1474,7 @@ export class MostWantedEngine {
 
   public setViewMode(mode: EngineViewMode) {
     this.viewMode = mode;
-    this.garageTurntable.visible = mode === 'garage';
+    this.garageTurntable.visible = mode === 'garage' || mode === 'title';
     if (mode !== 'playing') {
       this.clearKeys();
     }
@@ -1877,27 +1974,35 @@ export class MostWantedEngine {
     return this.freeLookLocked;
   }
 
+  public setCameraMode(mode: CameraMode): CameraMode {
+    this.freeLookLocked = false;
+    this.freeLookHoldTimer = 0;
+    this.freeLookBlend = 0;
+    this.cameraMode = mode;
+    const labels: Record<CameraMode, string> = {
+      chase: 'CAMERA · CHASE',
+      hood: 'CAMERA · HOOD',
+      cinematic: 'CAMERA · CINEMATIC',
+      far: 'CAMERA · FAR CHASE',
+      drift: 'CAMERA · DRIFT',
+    };
+    this.showBanner(labels[mode], 'cyan', 1.35);
+    this.emitHudSnapshot();
+    return this.cameraMode;
+  }
+
   public cycleCameraMode(): CameraMode {
     if (this.freeLookLocked || this.freeLookBlend > 0.15) {
       this.freeLookLocked = false;
       this.freeLookHoldTimer = 0;
       this.freeLookBlend = 0;
-      this.showBanner('CAMERA: CHASE CAM RESTORED', 'cyan', 1.4);
+      this.showBanner('CAMERA · CHASE RESTORED', 'cyan', 1.4);
       this.emitHudSnapshot();
       return this.cameraMode;
     }
-    const order: CameraMode[] = ['chase', 'far', 'hood', 'drift'];
+    const order: CameraMode[] = ['chase', 'hood', 'cinematic', 'far', 'drift'];
     const idx = order.indexOf(this.cameraMode);
-    this.cameraMode = order[(idx + 1) % order.length];
-    const labels: Record<CameraMode, string> = {
-      chase: 'CAMERA: CLOSE CHASE',
-      far: 'CAMERA: FAR CHASE',
-      hood: 'CAMERA: HOOD / BUMPER',
-      drift: 'CAMERA: ACTION DRIFT',
-    };
-    this.showBanner(labels[this.cameraMode], 'cyan', 1.45);
-    this.emitHudSnapshot();
-    return this.cameraMode;
+    return this.setCameraMode(order[(idx + 1) % order.length]);
   }
 
   public showBanner(text: string, tone: HudSnapshot['bannerTone'] = 'amber', duration = 2.6) {
@@ -2122,11 +2227,19 @@ export class MostWantedEngine {
       this.scene.fog.density = THREE.MathUtils.lerp(weatherFog, 0.00072, this.tunnelFactor);
     }
 
-    // 6. Wet Asphalt Sheen & Water Color Response
-    this.world.roadMat.roughness = THREE.MathUtils.lerp(0.28, 0.09, this.rainIntensity);
-    this.world.roadMat.metalness = THREE.MathUtils.lerp(0.28, 0.56, this.rainIntensity);
-    this.world.interMat.roughness = THREE.MathUtils.lerp(0.29, 0.1, this.rainIntensity);
-    this.world.interMat.metalness = THREE.MathUtils.lerp(0.26, 0.54, this.rainIntensity);
+    // 6. Wet & Night Reflective Asphalt Clearcoat Sheen + Water Color Response
+    const asphaltReflect = Math.min(1, Math.max(this.rainIntensity, nightWeight * 0.48));
+    this.world.roadMat.roughness = THREE.MathUtils.lerp(0.46, 0.06, asphaltReflect);
+    this.world.roadMat.metalness = THREE.MathUtils.lerp(0.18, 0.64, asphaltReflect);
+    this.world.roadMat.clearcoat = THREE.MathUtils.lerp(0.08, 1.0, asphaltReflect);
+    this.world.roadMat.clearcoatRoughness = THREE.MathUtils.lerp(0.54, 0.06, asphaltReflect);
+    this.world.roadMat.envMapIntensity = THREE.MathUtils.lerp(0.9, 2.25, asphaltReflect);
+
+    this.world.interMat.roughness = THREE.MathUtils.lerp(0.46, 0.07, asphaltReflect);
+    this.world.interMat.metalness = THREE.MathUtils.lerp(0.18, 0.62, asphaltReflect);
+    this.world.interMat.clearcoat = THREE.MathUtils.lerp(0.08, 1.0, asphaltReflect);
+    this.world.interMat.clearcoatRoughness = THREE.MathUtils.lerp(0.54, 0.07, asphaltReflect);
+    this.world.interMat.envMapIntensity = THREE.MathUtils.lerp(0.9, 2.2, asphaltReflect);
 
     _waterCol.copy(_waterNightCol).lerp(_waterDayCol, dayWeight).lerp(_waterSunsetCol, sunsetWeight * 0.55);
     _waterCol.lerp(_waterRainCol, this.rainIntensity * 0.55);
@@ -2760,9 +2873,23 @@ export class MostWantedEngine {
     }
 
     const proj = projectOntoRoadNetwork(x, z, allowBridgeJump);
-    const maxOffset = ROAD_HALF_WIDTH - 1.85;
+    const maxOffset = proj.edgeHalfWidth - 1.45;
     if (proj.dist <= maxOffset) {
       return { x, z, hit: false, dirX: proj.dirX, dirZ: proj.dirZ };
+    }
+
+    // Allow smooth wide sweeping turns inside rounded intersection throat discs so corners never snag!
+    if (proj.nearIntersection) {
+      const junctionRad = proj.edgeHalfWidth + 4.8;
+      const junctionRadSq = junctionRad * junctionRad;
+      for (let i = 0; i < ROCKPORT_NODES.length; i++) {
+        const n = ROCKPORT_NODES[i];
+        const dx = x - n.x;
+        const dz = z - n.z;
+        if (dx * dx + dz * dz <= junctionRadSq) {
+          return { x, z, hit: false, dirX: proj.dirX, dirZ: proj.dirZ };
+        }
+      }
     }
 
     const scale = maxOffset / Math.max(0.001, proj.dist);
@@ -3009,6 +3136,10 @@ export class MostWantedEngine {
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.42 * impactStr);
         this.sound.playImpact(impactStr * 0.8);
         this.emitParticles(this.px, this.py + 0.65, this.pz, 5, 0xfbbf24, 8.5, 0.28);
+        if (impactStr > 0.52 && this.pDriftScore > 0) {
+          this.pDriftScore = Math.round(this.pDriftScore * 0.5);
+          this.pDriftComboTimer = Math.min(this.pDriftComboTimer, 0.35);
+        }
         if (this.pursuitStage !== 'none') {
           this.pursuitCost += Math.round(250 + impactStr * 650);
           this.pursuitBounty += Math.round(100 + impactStr * 220);
@@ -3016,16 +3147,120 @@ export class MostWantedEngine {
       }
     }
 
-    // Vertical physics for West Rosewood Old Rockport Broken Bridge launch & jump!
-    const groundY = getRockportGroundHeight(this.px, this.pz);
+    // Live Drift & High-Speed Score Multiplier Engine
+    const activelyDrifting = driftActive || (Math.abs(this.pDriftSlip) > 0.13 && speedKmhNow > 52);
+    const highSpeedStreak = speedKmhNow >= 165 && !col.hit;
+    if (activelyDrifting) {
+      const slipBoost = 1 + Math.min(1.6, Math.abs(this.pDriftSlip) * 3.8);
+      this.pDriftScore += (120 + speedKmhNow * 1.45) * slipBoost * simDt;
+      this.pDriftComboTimer = 2.45;
+      this.pDriftMultiplier = Math.min(5.0, 1.0 + Math.floor(this.pDriftScore / 650) * 0.5);
+    } else if (highSpeedStreak) {
+      this.pDriftScore += (speedKmhNow - 135) * 0.95 * simDt;
+      this.pDriftComboTimer = Math.max(this.pDriftComboTimer, 1.9);
+      this.pDriftMultiplier = Math.min(5.0, 1.0 + Math.floor(this.pDriftScore / 650) * 0.5);
+    } else if (this.pDriftComboTimer > 0) {
+      this.pDriftComboTimer = Math.max(0, this.pDriftComboTimer - simDt);
+      if (this.pDriftComboTimer === 0 && this.pDriftScore >= 25) {
+        this.pTotalStuntScore += Math.round(this.pDriftScore * this.pDriftMultiplier);
+        this.pDriftScore = 0;
+        this.pDriftMultiplier = 1.0;
+      } else if (this.pDriftComboTimer === 0) {
+        this.pDriftScore = 0;
+        this.pDriftMultiplier = 1.0;
+      }
+    }
+    if (this.pStuntCalloutTimer > 0) {
+      this.pStuntCalloutTimer = Math.max(0, this.pStuntCalloutTimer - simDt);
+      if (this.pStuntCalloutTimer === 0) {
+        this.pStuntCallout = null;
+        this.pStuntCalloutPoints = 0;
+      }
+    }
+
+    // Wet-road high-speed tire rain spray mist when driving fast in the rain
+    if (this.rainIntensity > 0.3 && !this.inTunnel && Math.abs(this.pSpeed) > 18 && this.py < 0.35) {
+      if (Math.random() < 0.48) {
+        const sprayBackX = this.px - Math.sin(this.pHeading) * 2.1 + (Math.random() - 0.5) * 1.4;
+        const sprayBackZ = this.pz - Math.cos(this.pHeading) * 2.1 + (Math.random() - 0.5) * 1.4;
+        this.emitParticles(sprayBackX, this.py + 0.25, sprayBackZ, 1, 0x94b8d0, 2.8, 0.38);
+      }
+    }
+
+    // Vertical physics: West Rosewood Broken Bridge + Jumpable Construction Ramps + Air-Time Stunts!
+    const baseGroundY = getRockportGroundHeight(this.px, this.pz);
     const bridgeState = getEscapeBridgeProgress(this.px, this.pz);
 
-    if (this.py > groundY + 0.08 || this.pVy > 0.1) {
+    let rampSurfaceY = -Infinity;
+    let rampSlopePitch = 0;
+    let rampLaunchSpeed = 0;
+    if (!this.customTrack) {
+      for (let i = 0; i < this.world.stuntRamps.length; i++) {
+        const r = this.world.stuntRamps[i];
+        const dx = this.px - r.x;
+        const dz = this.pz - r.z;
+        if (dx * dx + dz * dz > 26 * 26) continue;
+        const localZ = dx * r.dirX + dz * r.dirZ;
+        const localX = dx * -r.dirZ + dz * r.dirX;
+        if (Math.abs(localX) <= r.width * 0.5 + 0.85 && localZ >= -r.length * 0.5 - 1.2 && localZ <= r.length * 0.5 + 0.8) {
+          const t = THREE.MathUtils.clamp((localZ + r.length * 0.5) / r.length, 0, 1);
+          const ry = r.baseY + t * r.height;
+          if (ry > rampSurfaceY) {
+            rampSurfaceY = ry;
+            rampSlopePitch = -Math.atan2(r.height, r.length) * 0.92;
+            const alongSpeed = vx * r.dirX + vz * r.dirZ;
+            if (t >= 0.78 && alongSpeed > 14 && this.py <= ry + 0.45) {
+              rampLaunchSpeed = Math.min(18.5, alongSpeed * 0.27 + 4.4);
+            }
+          }
+        }
+      }
+    }
+    this.onRampPitch = rampSlopePitch;
+    const surfaceY = Math.max(baseGroundY, rampSurfaceY);
+
+    if (rampLaunchSpeed > 0 && this.pVy < rampLaunchSpeed) {
+      this.pVy = rampLaunchSpeed;
+      this.py = Math.max(this.py, surfaceY) + this.pVy * simDt;
+      if (this.airTimeSec <= 0.01) {
+        this.airStartX = this.px;
+        this.airStartZ = this.pz;
+      }
+      this.sound.playChime('checkpoint');
+      this.emitParticles(this.px, this.py + 0.2, this.pz, 6, 0xf59e0b, 6.5, 0.35);
+    } else if (this.py > surfaceY + 0.08 || this.pVy > 0.1) {
+      if (this.airTimeSec <= 0.01) {
+        this.airStartX = this.px;
+        this.airStartZ = this.pz;
+      }
+      this.airTimeSec += simDt;
       this.pVy -= 22 * simDt;
       this.py += this.pVy * simDt;
-      if (this.py <= groundY && groundY > -5) {
-        this.py = groundY;
+      if (this.py <= surfaceY && surfaceY > -5) {
+        this.py = surfaceY;
+        const impactVy = Math.abs(this.pVy);
         this.pVy = 0;
+        if (this.airTimeSec > 0.42 && !bridgeState.onBridge) {
+          const jumpDist = Math.round(Math.hypot(this.px - this.airStartX, this.pz - this.airStartZ));
+          if (jumpDist >= 14) {
+            this.pNitrous = Math.min(1, this.pNitrous + 0.28);
+            this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.45, impactVy * 0.032));
+            this.sound.playImpact(Math.min(0.6, impactVy * 0.04));
+            this.emitParticles(this.px, this.py + 0.25, this.pz, 9, 0xfbbf24, 8.0, 0.36);
+            if (this.pursuitStage !== 'none') {
+              this.pursuitBounty += jumpDist * 35;
+            }
+            const jumpPts = jumpDist * 25;
+            this.pDriftScore += jumpPts;
+            this.pDriftComboTimer = 2.8;
+            this.pDriftMultiplier = Math.min(5.0, 1.0 + Math.floor(this.pDriftScore / 650) * 0.5);
+            this.pStuntCallout = `AIR JUMP · ${jumpDist}M`;
+            this.pStuntCalloutPoints = jumpPts;
+            this.pStuntCalloutTimer = 2.3;
+            this.showBanner(`CONSTRUCTION JUMP · ${jumpDist}M AIR · +NITRO`, 'amber', 2.2);
+          }
+        }
+        this.airTimeSec = 0;
       }
     } else {
       // Launch upward when flying off West Rosewood bridge ramp lip (progress ~ 0.92..0.99)
@@ -3033,8 +3268,9 @@ export class MostWantedEngine {
         this.pVy = Math.max(13.0, this.pSpeed * 0.3);
         this.py += this.pVy * simDt;
       } else {
-        this.py = Math.max(0, groundY);
+        this.py = Math.max(0, surfaceY);
         this.pVy = 0;
+        this.airTimeSec = 0;
       }
     }
 
@@ -3072,7 +3308,7 @@ export class MostWantedEngine {
       return;
     }
 
-    // Update 3D player rig visual transforms (suspension acceleration squat, brake dive & shift kick)
+    // Update 3D player rig visual transforms (suspension acceleration squat, brake dive, ramp climb & shift kick)
     this.playerRig.group.position.set(this.px, this.py, this.pz);
     this.playerRig.group.rotation.y = this.pHeading + this.pDriftSlip * 0.25;
     const chassisWeightPitch =
@@ -3082,11 +3318,13 @@ export class MostWantedEngine {
           ? 0.036
           : 0;
     const targetPitch =
-      this.py > 0.4
-        ? THREE.MathUtils.clamp(-this.pVy * 0.025, -0.34, 0.22)
-        : bridgeState.onBridge && bridgeState.progress > 0.42 && bridgeState.progress < 0.96
-          ? -0.22
-          : chassisWeightPitch + this.pShiftPitchKick;
+      this.onRampPitch < -0.02
+        ? this.onRampPitch
+        : this.py > baseGroundY + 0.45
+          ? THREE.MathUtils.clamp(-this.pVy * 0.025, -0.34, 0.22)
+          : bridgeState.onBridge && bridgeState.progress > 0.42 && bridgeState.progress < 0.96
+            ? -0.22
+            : chassisWeightPitch + this.pShiftPitchKick;
     this.playerRig.group.rotation.x = THREE.MathUtils.damp(
       this.playerRig.group.rotation.x,
       targetPitch,
@@ -3225,6 +3463,85 @@ export class MostWantedEngine {
           'amber',
           2.6,
         );
+      }
+    }
+  }
+
+  private updateBreakableBarriers(dt: number) {
+    if (this.customTrack) return;
+    const pFwdX = Math.sin(this.pHeading);
+    const pFwdZ = Math.cos(this.pHeading);
+
+    for (let i = 0; i < this.world.breakableBarriers.length; i++) {
+      const b = this.world.breakableBarriers[i];
+      if (b.smashed) {
+        b.respawnTimer -= dt;
+        for (let k = 0; k < b.pieces.length; k++) {
+          const pc = b.pieces[k];
+          if (pc.mesh.position.y > 0.24 || Math.abs(pc.vy) > 0.25 || Math.hypot(pc.vx, pc.vz) > 0.35) {
+            pc.vy -= 24 * dt;
+            pc.mesh.position.x += pc.vx * dt;
+            pc.mesh.position.y += pc.vy * dt;
+            pc.mesh.position.z += pc.vz * dt;
+            pc.mesh.rotation.x += pc.rvx * dt;
+            pc.mesh.rotation.y += pc.rvy * dt;
+            pc.mesh.rotation.z += pc.rvz * dt;
+            if (pc.mesh.position.y < 0.24) {
+              pc.mesh.position.y = 0.24;
+              pc.vy = Math.abs(pc.vy) * 0.28;
+              pc.vx *= 0.68;
+              pc.vz *= 0.68;
+              pc.rvx *= 0.6;
+              pc.rvy *= 0.6;
+              pc.rvz *= 0.6;
+            }
+          }
+        }
+        if (b.respawnTimer <= 0 && Math.hypot(this.px - b.x, this.pz - b.z) > 65) {
+          b.smashed = false;
+          for (let k = 0; k < b.pieces.length; k++) {
+            const pc = b.pieces[k];
+            pc.mesh.position.copy(pc.homePos);
+            pc.mesh.rotation.copy(pc.homeRot);
+            pc.vx = 0;
+            pc.vy = 0;
+            pc.vz = 0;
+          }
+        }
+        continue;
+      }
+
+      const dx = this.px - b.x;
+      const dz = this.pz - b.z;
+      if (dx * dx + dz * dz > 24 * 24) continue;
+      const localZ = dx * b.dirX + dz * b.dirZ;
+      const localX = dx * -b.dirZ + dz * b.dirX;
+      if (Math.abs(localZ) < 2.5 && Math.abs(localX) < b.halfWidth + 1.1 && Math.abs(this.pSpeed) > 4.5) {
+        b.smashed = true;
+        b.respawnTimer = 24;
+        const speedAbs = Math.max(18, Math.abs(this.pSpeed));
+        const forwardSign = pFwdX * b.dirX + pFwdZ * b.dirZ >= 0 ? 1 : -1;
+
+        for (let k = 0; k < b.pieces.length; k++) {
+          const pc = b.pieces[k];
+          pc.vx = (Math.random() - 0.5) * 18 + (k % 2 === 0 ? -4 : 4);
+          pc.vy = 6.5 + Math.random() * 8.5;
+          pc.vz = forwardSign * (speedAbs * 0.52 + 8 + Math.random() * 10);
+          pc.rvx = (Math.random() - 0.5) * 12;
+          pc.rvy = (Math.random() - 0.5) * 10;
+          pc.rvz = (Math.random() - 0.5) * 12;
+        }
+
+        this.pSpeed *= 0.95;
+        this.pNitrous = Math.min(1, this.pNitrous + 0.16);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.36);
+        this.sound.playImpact(0.68);
+        this.emitParticles(b.x, this.py + 1.1, b.z, 14, 0xfbbf24, 12, 0.48);
+        if (this.pursuitStage !== 'none') {
+          this.pursuitCost += 1200;
+          this.pursuitBounty += 1200;
+        }
+        this.showBanner(`SHORTCUT BARRIER SMASHED · ${b.label.toUpperCase()}`, 'amber', 1.9);
       }
     }
   }
@@ -4594,21 +4911,62 @@ export class MostWantedEngine {
 
   private updateCamera(dt: number) {
     if (this.viewMode === 'title') {
-      this.titleOrbitAngle += dt * 0.24;
-      const dist = 7.8;
+      const clampedDt = Math.min(0.05, dt);
+      this.titleOrbitAngle += clampedDt * 0.21;
+
+      // Support live Quick Customize pulses right on the Main Menu underground turntable
+      if (this.garageBodyPulse > 0) this.garageBodyPulse = Math.max(0, this.garageBodyPulse - clampedDt * 1.35);
+      if (this.garageWheelShowcase > 0) this.garageWheelShowcase = Math.max(0, this.garageWheelShowcase - clampedDt * 0.82);
+      if (this.garageUnderglowPulse > 0) this.garageUnderglowPulse = Math.max(0, this.garageUnderglowPulse - clampedDt * 1.15);
+
+      this.garageTurntable.visible = true;
+      this.garageTurntable.position.set(this.px, this.py, this.pz);
+      this.garageTurntable.rotation.y = this.pHeading;
+
+      const pulsePeak = Math.max(this.garageBodyPulse, this.garageUnderglowPulse);
+      if (pulsePeak > 0.01) {
+        const wave = Math.sin(pulsePeak * Math.PI);
+        _colorTmp.copy(this.garageBaseRingColor).lerp(this.garageRingAccentColor, wave);
+        this.garageRingMat.color.copy(_colorTmp);
+        this.garageKeyLight.intensity = 28 + wave * 16;
+      } else {
+        this.garageRingMat.color.copy(this.garageBaseRingColor);
+        this.garageKeyLight.intensity = 28;
+      }
+
+      if (this.garageWheelShowcase > 0.005) {
+        this.garageWheelAngle += clampedDt * (3.2 + this.garageWheelShowcase * 11.5);
+        for (const wObj of this.playerRig.wheels) {
+          wObj.rotation.x = this.garageWheelAngle;
+        }
+      }
+      if (this.playerRig.underglowMat) {
+        const ugWave = this.garageUnderglowPulse > 0 ? Math.sin(this.garageUnderglowPulse * Math.PI) : 0;
+        this.playerRig.underglowMat.opacity = 0.78 + ugWave * 0.22;
+      }
+
+      const dist = window.innerWidth < 768 ? 6.6 : 5.75;
       const tx = this.px + Math.cos(this.titleOrbitAngle) * dist;
       const tz = this.pz + Math.sin(this.titleOrbitAngle) * dist;
+      const camBobY = 1.56 + Math.sin(this.titleOrbitAngle * 1.5) * 0.14;
+
       this.playerRig.group.position.set(this.px, this.py, this.pz);
       this.playerRig.group.rotation.set(0, this.pHeading, 0);
-      this.playerRig.frontLeftWheel.rotation.y = 0.22;
-      this.playerRig.frontRightWheel.rotation.y = 0.22;
-      this.playerRig.brakeLights.emissiveIntensity = 1.45;
+      this.playerRig.frontLeftWheel.rotation.y = 0.26;
+      this.playerRig.frontRightWheel.rotation.y = 0.26;
+      this.playerRig.brakeLights.emissiveIntensity = 1.65;
       this.playerRig.reverseLights.emissiveIntensity = 0.06;
       this.playerRig.headlightBeams.visible = true;
-      this.playerRig.headlightBeams.scale.set(0.85, 0.85, 0.72);
-      this.headlightGlowMesh.visible = true;
-      this.camera.position.set(tx, this.py + 2.0, tz);
-      this.camera.lookAt(this.px, this.py + 0.72, this.pz);
+      this.playerRig.headlightBeams.scale.set(0.75, 0.75, 0.56);
+      this.headlightGlowMesh.visible = false;
+
+      const targetTitleFov = 44;
+      if (Math.abs(this.camera.fov - targetTitleFov) > 0.2) {
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetTitleFov, 6, clampedDt);
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.position.set(tx, this.py + camBobY, tz);
+      this.camera.lookAt(this.px, this.py + 0.52, this.pz);
       return;
     }
 
@@ -4800,16 +5158,20 @@ export class MostWantedEngine {
     this.camVibClock += safeDt;
 
     const isHood = this.cameraMode === 'hood';
+    const isCinematic = this.cameraMode === 'cinematic';
     const isFar = this.cameraMode === 'far';
     const isDrift = this.cameraMode === 'drift';
+    if (isCinematic) {
+      this.cinematicAngle += safeDt * 0.36;
+    }
 
     // 1. Dynamic Speed & Nitrous FOV (62° at rest -> up to 82° at top speed + N2O)
     const speedRatio = Math.min(1, Math.abs(this.pSpeed) / Math.max(58, this.pMaxSpeedMs));
     const nitrousActive = this.keys.nitrous && this.pNitrous > 0.04;
     const nitrousFovBoost = nitrousActive ? 6.5 : 0;
     const shiftFovKick = this.pShiftCamKick * 2.2;
-    const baseFov = isHood ? 68 : isFar ? 64 : isDrift ? 64 : 62;
-    const maxFov = isHood ? 86 : isDrift ? 84 : 82;
+    const baseFov = isHood ? 68 : isCinematic ? 54 : isFar ? 64 : isDrift ? 64 : 62;
+    const maxFov = isHood ? 86 : isCinematic ? 72 : isDrift ? 84 : 82;
     const targetFov = Math.min(maxFov, baseFov + speedRatio * 14 + nitrousFovBoost + shiftFovKick);
     this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 6.8, safeDt);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.04) {
@@ -4821,7 +5183,7 @@ export class MostWantedEngine {
     let headingDiff = this.pHeading - this.camTrailHeading;
     while (headingDiff > Math.PI) headingDiff -= Math.PI * 2;
     while (headingDiff < -Math.PI) headingDiff += Math.PI * 2;
-    const trailRate = isHood ? 28 : isDrift ? 4.4 : isFar ? 7.8 : 6.6;
+    const trailRate = isHood ? 28 : isCinematic ? 3.8 : isDrift ? 4.4 : isFar ? 7.8 : 6.6;
     this.camTrailHeading += headingDiff * (1 - Math.exp(-trailRate * safeDt));
 
     // 3. Cornering Anticipation: blend steering, live drift slip, and upcoming 40–85m road curve
@@ -4868,47 +5230,75 @@ export class MostWantedEngine {
       Math.min(1, steerBias * 0.5 + driftBias * 0.45 + routeTurnBias * 0.55),
     );
 
-    const swingScale = isHood ? 0 : isDrift ? 1.72 : isFar ? 0.92 : 1.15;
+    const swingScale = isHood ? 0 : isCinematic ? 1.35 : isDrift ? 1.72 : isFar ? 0.92 : 1.15;
     const targetCornerYaw = combinedTurnBias * 0.165 * swingScale;
     const targetLateralLead = combinedTurnBias * 5.8 * swingScale;
     this.camCornerYaw = THREE.MathUtils.damp(this.camCornerYaw, targetCornerYaw, 5.2, safeDt);
     this.camLateralLead = THREE.MathUtils.damp(this.camLateralLead, targetLateralLead, 5.4, safeDt);
 
     // 4. Subtle Horizon Roll / Bank (2°–4°) scaling with cornering force & speed
-    const maxRollDeg = isDrift ? 4.0 : isHood ? 2.1 : isFar ? 2.6 : 3.2;
+    const maxRollDeg = isDrift ? 4.0 : isCinematic ? 3.5 : isHood ? 2.1 : isFar ? 2.6 : 3.2;
     const speedRollGate = 0.25 + speedRatio * 0.75;
     const targetRollRad =
       -combinedTurnBias * THREE.MathUtils.degToRad(maxRollDeg) * speedRollGate;
     this.camRollRad = THREE.MathUtils.damp(this.camRollRad, targetRollRad, 6.0, safeDt);
 
-    // 5. Mode-specific Need for Speed Anchor Offsets (Close Chase = 5.5m back, 2.1m up looking down road!)
-    const baseBackDist = isHood ? -0.45 : isFar ? 8.2 : isDrift ? 5.8 : 5.5;
+    // 5. Mode-specific Need for Speed Anchor Offsets
+    const baseBackDist = isHood ? -0.45 : isCinematic ? 6.1 : isFar ? 8.2 : isDrift ? 5.8 : 5.5;
     const speedStretch = isHood
       ? 0
       : speedRatio * 0.55 + (nitrousActive ? 0.85 : 0) + this.pShiftCamKick * 0.35;
     const backDist = baseBackDist + speedStretch;
-    const height = isHood ? 1.34 : isFar ? 2.95 : isDrift ? 1.88 : 2.1;
-    const lookDist = isHood ? 62 : isFar ? 56 : isDrift ? 46 : 48;
-    const lookHeight = isHood ? 1.18 : isFar ? 1.75 : isDrift ? 1.48 : 1.56;
+    const height = isHood
+      ? 1.34
+      : isCinematic
+        ? 1.38 + Math.sin(this.cinematicAngle * 0.7) * 0.24
+        : isFar
+          ? 2.95
+          : isDrift
+            ? 1.88
+            : 2.1;
+    const lookDist = isHood ? 62 : isCinematic ? 18 : isFar ? 56 : isDrift ? 46 : 48;
+    const lookHeight = isHood ? 1.18 : isCinematic ? 1.05 : isFar ? 1.75 : isDrift ? 1.48 : 1.56;
 
     const fwdX = Math.sin(this.pHeading);
     const fwdZ = Math.cos(this.pHeading);
     const leftX = Math.cos(this.pHeading);
     const leftZ = -Math.sin(this.pHeading);
 
-    // Blend car heading with spring-lagged trail heading + outside-corner swing yaw
-    const orbitHeading = this.camTrailHeading + this.camCornerYaw;
+    // Blend car heading with spring-lagged trail heading + outside-corner swing yaw (+ gentle hero sweep in Cinematic)
+    const cinematicSweep = isCinematic ? Math.sin(this.cinematicAngle) * 0.58 : 0;
+    const orbitHeading = this.camTrailHeading + this.camCornerYaw + cinematicSweep;
     const camBackX = Math.sin(orbitHeading);
     const camBackZ = Math.cos(orbitHeading);
 
-    const desiredCamX = this.px - camBackX * backDist;
-    const desiredCamZ = this.pz - camBackZ * backDist;
+    let desiredCamX = this.px - camBackX * backDist;
+    let desiredCamZ = this.pz - camBackZ * backDist;
     const groundY = this.customTrack ? 0 : getRockportGroundHeight(desiredCamX, desiredCamZ);
     const maxInteriorCamY = this.inBasement
-      ? this.py + 6.7
+      ? this.py + 8.6
       : this.inTunnel
         ? this.py + 9.4
         : Infinity;
+
+    // Prevent chase camera from clipping outside interior walls of tunnels, multi-level basements & narrow alleys
+    const clampCameraInsideCorridor = (cx: number, cz: number): [number, number] => {
+      if (this.customTrack) return [cx, cz];
+      const confined = this.inTunnel || this.inBasement || this.activeShortcutId !== null;
+      if (!confined) return [cx, cz];
+      const cProj = projectOntoRoadNetwork(cx, cz, true);
+      const maxWall = cProj.edgeHalfWidth + (this.inBasement ? 1.15 : 0.45);
+      if (cProj.dist > maxWall) {
+        const s = maxWall / Math.max(0.001, cProj.dist);
+        return [
+          cProj.closestX + (cx - cProj.closestX) * s,
+          cProj.closestZ + (cz - cProj.closestZ) * s,
+        ];
+      }
+      return [cx, cz];
+    };
+
+    [desiredCamX, desiredCamZ] = clampCameraInsideCorridor(desiredCamX, desiredCamZ);
     const desiredCamY = isHood
       ? this.py + height
       : Math.min(maxInteriorCamY, Math.max(this.py + height, groundY + 1.05));
@@ -4937,6 +5327,9 @@ export class MostWantedEngine {
       this.camPos.x += this.camVel.x * safeDt;
       this.camPos.y = Math.min(maxInteriorCamY, this.camPos.y + this.camVel.y * safeDt);
       this.camPos.z += this.camVel.z * safeDt;
+      const [clx, clz] = clampCameraInsideCorridor(this.camPos.x, this.camPos.z);
+      this.camPos.x = clx;
+      this.camPos.z = clz;
 
       // Guard against extreme teleport gaps
       if (this.camPos.distanceToSquared(_v3A) > 45 * 45) {
@@ -5002,8 +5395,10 @@ export class MostWantedEngine {
       const b = this.freeLookBlend;
       const smoothB = b * b * (3 - 2 * b);
       const horizR = Math.cos(this.freeLookPitch) * this.freeLookDist;
-      const orbitX = this.px + Math.sin(this.freeLookYaw) * horizR;
-      const orbitZ = this.pz + Math.cos(this.freeLookYaw) * horizR;
+      const [orbitX, orbitZ] = clampCameraInsideCorridor(
+        this.px + Math.sin(this.freeLookYaw) * horizR,
+        this.pz + Math.cos(this.freeLookYaw) * horizR,
+      );
       const orbitGroundY = this.customTrack ? 0 : getRockportGroundHeight(orbitX, orbitZ);
       const orbitY = Math.min(
         maxInteriorCamY,
@@ -5216,9 +5611,29 @@ export class MostWantedEngine {
         : 0;
 
     const liveBiome = getBiomeAt(this.px, this.pz);
+    const liveDistrict = getDistrictAt(this.px, this.pz);
     const nearestNode = getNearestRoadNode(this.px, this.pz, this.world.isBridgeOpen());
     const roadProjNow = projectOntoRoadNetwork(this.px, this.pz, this.world.isBridgeOpen());
     const liveStreetName = getStreetNameForEdge(roadProjNow.edgeId);
+
+    let currentZoneLabel = this.customTrack ? this.customTrack.name : getBiomeDisplayName(liveBiome);
+    if (!this.customTrack) {
+      if (this.inBasement) {
+        currentZoneLabel = 'Underground Basement';
+      } else if (this.activeShortcutId !== null) {
+        currentZoneLabel = 'Alleyway Shortcut';
+      } else if (this.inTunnel) {
+        currentZoneLabel = 'Underground Tunnel';
+      } else if (this.world.industrialEdgeIds.has(roadProjNow.edgeId) && roadProjNow.dist < roadProjNow.edgeHalfWidth + 14) {
+        currentZoneLabel = 'Industrial Docks';
+      } else if (liveDistrict === 'downtown') {
+        currentZoneLabel = this.py > 2.2 ? 'Downtown Overpasses' : 'Downtown City Center';
+      } else if (liveDistrict === 'camden') {
+        currentZoneLabel = 'Camden Industrial Docks';
+      } else {
+        currentZoneLabel = getBiomeDisplayName(liveBiome);
+      }
+    }
 
     this.callbacks.onHudUpdate({
       speedMph: Math.round(Math.abs(this.pSpeed) * 2.237),
@@ -5233,16 +5648,17 @@ export class MostWantedEngine {
       nitrous: this.pNitrous,
       speedbreaker: this.pSpeedbreaker,
       speedbreakerActive: this.keys.speedbreaker && this.pSpeedbreaker > 0.04 && Math.abs(this.pSpeed) > 6,
-      drifting: this.keys.handbrake && Math.abs(this.pSpeed) > 12,
-      driftScore: 0,
-      driftMultiplier: 1,
-      airTimeSec: 0,
-      stuntCallout: null,
-      stuntCalloutPoints: 0,
-      totalStuntScore: 0,
+      drifting: (this.keys.handbrake && Math.abs(this.pSpeed) > 12) || (Math.abs(this.pDriftSlip) > 0.14 && Math.abs(this.pSpeed) > 14),
+      driftScore: Math.round(this.pDriftScore),
+      driftMultiplier: Math.round(this.pDriftMultiplier * 10) / 10,
+      airTimeSec: Math.round(this.airTimeSec * 10) / 10,
+      stuntCallout: this.pStuntCallout,
+      stuntCalloutPoints: this.pStuntCalloutPoints,
+      totalStuntScore: this.pTotalStuntScore,
       onShoulder: !this.customTrack && roadProjNow.dist > roadProjNow.edgeHalfWidth + 0.3,
-      district: getDistrictAt(this.px, this.pz),
+      district: liveDistrict,
       districtName: this.customTrack ? 'Custom Track' : getBiomeDisplayName(liveBiome),
+      currentZoneLabel,
       areaName: this.customTrack ? this.customTrack.sourceSummary : nearestNode.areaName,
       streetName: this.customTrack ? this.customTrack.name : liveStreetName,
       inTunnel: this.customTrack ? false : this.inTunnel,
@@ -5306,6 +5722,7 @@ export class MostWantedEngine {
         if (!this.customTrack) {
           this.updateTrafficSignals(simDt);
           this.updateAccidents(simDt);
+          this.updateBreakableBarriers(simDt);
           this.updateChaosProps(simDt);
           this.updateTraffic(simDt);
           this.updatePatrolCops(simDt);
