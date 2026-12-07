@@ -55,20 +55,21 @@ export function createOwnedCar(
 
 export function createInitialCareer(): CareerState {
   const m3 = createOwnedCar('bmw_m3_gtr', undefined, true);
-  const r8 = createOwnedCar('audi_r8', undefined, false);
-  const supra = createOwnedCar('toyota_supra', undefined, false);
   return {
     started: false,
     prologueDone: false,
     storyIntroSeen: false,
+    driverCallsign: 'PHANTOM',
+    homeSafehouseId: 'rosewood_garage',
+    openingMissionDone: false,
     storyChapter: 'ch1_arrival',
-    cash: 65000,
+    cash: 25000,
     rep: 0,
     bounty: 0,
     currentTargetRank: 15,
     finalEscapeActive: false,
     finalEscapeDone: false,
-    ownedCars: [m3, r8, supra],
+    ownedCars: [m3],
     activeCarId: m3.instanceId,
     completedEventIds: [],
     completedMilestoneIds: [],
@@ -106,6 +107,15 @@ export function loadCareer(): CareerState {
     }
     return {
       ...parsed,
+      driverCallsign:
+        typeof parsed.driverCallsign === 'string' && parsed.driverCallsign.trim().length > 0
+          ? parsed.driverCallsign.trim().slice(0, 16).toUpperCase()
+          : 'PHANTOM',
+      homeSafehouseId:
+        parsed.homeSafehouseId === 'downtown_vault' || parsed.homeSafehouseId === 'camden_docks'
+          ? parsed.homeSafehouseId
+          : 'rosewood_garage',
+      openingMissionDone: Boolean(parsed.openingMissionDone),
       rep: typeof parsed.rep === 'number' ? parsed.rep : Math.round((parsed.bounty ?? 0) * 0.5),
       storyIntroSeen: Boolean(parsed.storyIntroSeen ?? parsed.started),
       discoveredShortcuts: Array.isArray(parsed.discoveredShortcuts) ? parsed.discoveredShortcuts : [],

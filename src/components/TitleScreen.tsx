@@ -90,6 +90,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
           <div className="-skew-x-6 border-l-4 border-cyan-400 bg-zinc-950/90 border-y border-r border-zinc-800 px-3.5 py-1.5 shadow-lg">
             <div className="skew-x-6 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
+              <span className="font-mono-num font-black uppercase tracking-widest text-amber-300">
+                {career.driverCallsign}
+              </span>
+              <span className="text-zinc-600">|</span>
               <span className="font-black uppercase tracking-wider text-white">
                 {activeSpec.brand} {activeSpec.name}
               </span>
@@ -157,7 +161,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             >
               <span className="skew-x-6 flex items-center gap-1.5">
                 <Film className="h-3.5 w-3.5 text-[#ff2e4c]" />
-                Story Intro
+                Driver Prologue
               </span>
             </button>
             <button

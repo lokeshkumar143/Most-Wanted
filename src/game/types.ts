@@ -210,10 +210,25 @@ export interface RapSheetStats {
   topSpeedMph: number;
 }
 
+export type SafehouseId = 'rosewood_garage' | 'downtown_vault' | 'camden_docks';
+
+export interface OpeningMissionProgress {
+  active: boolean;
+  speedRunDone: boolean;
+  stuntDone: boolean;
+  waypointDone: boolean;
+  waypointLabel: string;
+  waypointX: number;
+  waypointZ: number;
+}
+
 export interface CareerState {
   started: boolean;
   prologueDone: boolean;
   storyIntroSeen?: boolean;
+  driverCallsign: string;
+  homeSafehouseId: SafehouseId;
+  openingMissionDone: boolean;
   storyChapter: StoryChapterId;
   cash: number;
   rep: number;
@@ -276,6 +291,9 @@ export interface ActiveRaceHud {
   eliminatedCount: number;
   isPrologueSabotage: boolean;
   sabotageTriggered: boolean;
+  sabotageStage?: 0 | 1 | 2 | 3;
+  sabotageWarning?: string | null;
+  sabotageEngineTemp?: number;
   isChallenge: boolean;
   challengeObjectiveText: string;
   challengeProgressText: string;
@@ -324,6 +342,7 @@ export interface RivalStandoffHud {
   carLabel: string;
   territory: string;
   quote: string;
+  stakesLabel?: string;
   countdownText: string;
   progress: number; // 0..1
 }

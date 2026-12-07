@@ -32,6 +32,15 @@ export interface BuiltCarRig {
   underglowMat?: THREE.MeshBasicMaterial;
   lightBarRed?: THREE.MeshStandardMaterial;
   lightBarBlue?: THREE.MeshStandardMaterial;
+  driverDoorPivot: THREE.Group;
+  passengerDoorPivot: THREE.Group;
+  steeringWheel: THREE.Group;
+  driverSeatLocal: THREE.Vector3;
+  passengerSeatLocal: THREE.Vector3;
+  driverStandLocal: THREE.Vector3;
+  passengerStandLocal: THREE.Vector3;
+  hoodFrontLocal: THREE.Vector3;
+  setDoorOpen: (side: 'driver' | 'passenger', open01: number) => void;
 }
 
 let cachedBeamTexture: THREE.CanvasTexture | null = null;
@@ -2175,6 +2184,112 @@ export function buildVehicleMesh(
     }
   }
 
+  // =========================================================================
+  // 11. ARTICULATED PHYSICAL DOORS (HINGED) + STEERING WHEEL & SEAT ANCHORS
+  // =========================================================================
+  const doorCabinMidZ = halfL * ((sil.roofFrontZFrac + sil.roofRearZFrac) * 0.5);
+  const doorLength = Math.min(1.18, Math.max(0.82, l * 0.26));
+  const doorFrontZ = doorCabinMidZ + doorLength * 0.52;
+  const halfW = w * 0.5;
+  const doorOuterX = halfW * 0.98;
+  const doorBaseY = 0.34;
+  const doorLowerH = Math.max(0.36, sil.cowlY - doorBaseY - 0.04);
+  const doorUpperH = Math.max(0.28, sil.roofPeakY - sil.cowlY - 0.06);
+
+  const doorInnerTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x161922,
+    roughness: 0.78,
+    metalness: 0.08,
+  });
+  const doorGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0b1220,
+    roughness: 0.08,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.52,
+    depthWrite: false,
+  });
+
+  const buildArticulatedDoor = (side: 1 | -1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * doorOuterX, doorBaseY, doorFrontZ);
+
+    // Outer painted door skin extending rearward (-Z) from front A-pillar hinge
+    const skin = new THREE.Mesh(
+      new THREE.BoxGeometry(0.055, doorLowerH, doorLength),
+      bodyMat,
+    );
+    skin.position.set(-side * 0.01, doorLowerH * 0.5, -doorLength * 0.5);
+    skin.castShadow = true;
+    pivot.add(skin);
+
+    // Dark interior door panel card + armrest visible when door swings open
+    const card = new THREE.Mesh(
+      new THREE.BoxGeometry(0.036, doorLowerH * 0.86, doorLength * 0.9),
+      doorInnerTrimMat,
+    );
+    card.position.set(-side * 0.042, doorLowerH * 0.5, -doorLength * 0.5);
+    pivot.add(card);
+
+    // Framed side window pane
+    const winPane = new THREE.Mesh(
+      new THREE.BoxGeometry(0.022, doorUpperH * 0.86, doorLength * 0.78),
+      doorGlassMat,
+    );
+    winPane.position.set(-side * 0.06, doorLowerH + doorUpperH * 0.44, -doorLength * 0.52);
+    winPane.rotation.z = side * 0.22;
+    pivot.add(winPane);
+
+    // Metallic exterior door handle
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.028, 0.14), chromeMat);
+    handle.position.set(side * 0.024, doorLowerH * 0.82, -doorLength * 0.76);
+    pivot.add(handle);
+
+    // Side wing mirror mounted on the front corner of the door
+    const mirrorHousing = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.075, 0.095), bodyMat);
+    mirrorHousing.position.set(side * 0.085, doorLowerH + 0.03, -0.14);
+    pivot.add(mirrorHousing);
+
+    group.add(pivot);
+    return pivot;
+  };
+
+  const driverDoorPivot = buildArticulatedDoor(1);
+  const passengerDoorPivot = buildArticulatedDoor(-1);
+
+  // Interior steering wheel + column on Driver (+X) side
+  const steeringWheel = new THREE.Group();
+  const seatY = Math.max(0.36, sil.cowlY - 0.36);
+  steeringWheel.position.set(w * 0.21, sil.cowlY + 0.04, doorCabinMidZ + 0.34);
+  steeringWheel.rotation.x = 0.36;
+  const wheelRim = new THREE.Mesh(
+    new THREE.TorusGeometry(0.145, 0.02, 8, 18),
+    doorInnerTrimMat,
+  );
+  const wheelHub = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.042, 0.042, 0.036, 10).rotateX(Math.PI / 2),
+    chromeMat,
+  );
+  const spokeH = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.022, 0.018), chromeMat);
+  steeringWheel.add(wheelRim, wheelHub, spokeH);
+  group.add(steeringWheel);
+
+  const driverSeatLocal = new THREE.Vector3(w * 0.21, seatY - 0.24, doorCabinMidZ - 0.08);
+  const passengerSeatLocal = new THREE.Vector3(-w * 0.21, seatY - 0.24, doorCabinMidZ - 0.08);
+  const driverStandLocal = new THREE.Vector3(halfW + 0.56, 0, doorCabinMidZ - 0.12);
+  const passengerStandLocal = new THREE.Vector3(-(halfW + 0.56), 0, doorCabinMidZ - 0.12);
+  const hoodFrontLocal = new THREE.Vector3(0, 0, halfL * sil.noseExtend + 0.55);
+
+  const setDoorOpen = (side: 'driver' | 'passenger', open01: number) => {
+    const clamped = THREE.MathUtils.clamp(open01, 0, 1);
+    const maxAngle = 1.08; // ~62 degrees realistic car door opening arc
+    if (side === 'driver') {
+      driverDoorPivot.rotation.y = -clamped * maxAngle;
+    } else {
+      passengerDoorPivot.rotation.y = clamped * maxAngle;
+    }
+  };
+
   return {
     group,
     frontLeftWheel: fl.pivot,
@@ -2199,6 +2314,15 @@ export function buildVehicleMesh(
     underglowMat,
     lightBarRed,
     lightBarBlue,
+    driverDoorPivot,
+    passengerDoorPivot,
+    steeringWheel,
+    driverSeatLocal,
+    passengerSeatLocal,
+    driverStandLocal,
+    passengerStandLocal,
+    hoodFrontLocal,
+    setDoorOpen,
   };
 }
 

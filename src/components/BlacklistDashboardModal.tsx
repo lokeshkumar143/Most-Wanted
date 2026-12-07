@@ -34,6 +34,7 @@ interface BlacklistDashboardModalProps {
   career: CareerState;
   onClose: () => void;
   onChallengeRival: (rival: BlacklistRival, event: RaceEvent) => void;
+  onLaunchQualifyingRace?: (event: RaceEvent) => void;
   onTrackRivalGps: (rival: BlacklistRival, x: number, z: number, label: string) => void;
   onPreviewRivalCar?: (spec: CarSpec, visuals: CarVisuals) => void;
 }
@@ -412,26 +413,32 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
   career,
   onClose,
   onChallengeRival,
+  onLaunchQualifyingRace,
   onTrackRivalGps,
   onPreviewRivalCar,
 }) => {
-  const [rosterFilter, setRosterFilter] = useState<'top10' | 'all15'>('top10');
+  const [rosterFilter, setRosterFilter] = useState<'all15' | 'top10'>('all15');
+  const activeRowRef = useRef<HTMLButtonElement | null>(null);
 
+  // Rank #1 at the top (final boss in player's stolen BMW M3 GTR) down to #15 at the bottom
   const visibleRivals = useMemo(() => {
-    const sorted = [...BLACKLIST_RIVALS].sort((a, b) => b.rank - a.rank); // #10 -> #1 or #15 -> #1
+    const sorted = [...BLACKLIST_RIVALS].sort((a, b) => a.rank - b.rank);
     return rosterFilter === 'top10' ? sorted.filter((r) => r.rank <= 10) : sorted;
   }, [rosterFilter]);
 
-  const defaultRank =
-    rosterFilter === 'top10'
-      ? Math.min(10, Math.max(1, career.currentTargetRank || 10))
-      : Math.max(1, career.currentTargetRank || 15);
+  const initialTargetRank =
+    career.currentTargetRank > 0 ? career.currentTargetRank : 1;
 
-  const [selectedRank, setSelectedRank] = useState<number>(defaultRank);
+  const [selectedRank, setSelectedRank] = useState<number>(initialTargetRank);
+
+  // Scroll active target (#15 at start) into view cleanly on open
+  useEffect(() => {
+    activeRowRef.current?.scrollIntoView({ block: 'nearest' });
+  }, []);
 
   const selectedRival =
     BLACKLIST_RIVALS.find((r) => r.rank === selectedRank) ??
-    visibleRivals[0] ??
+    visibleRivals[visibleRivals.length - 1] ??
     BLACKLIST_RIVALS[0];
 
   const spec = getCarSpec(selectedRival.carSpecId);
@@ -439,13 +446,15 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
   const reqStatus = evaluateRivalChallengeRequirements(career, selectedRival);
   const isDefeated = career.defeatedRanks.includes(selectedRival.rank);
   const isActiveTarget = career.currentTargetRank === selectedRival.rank;
+  const isLockedHigherRank =
+    !isDefeated && career.currentTargetRank > 0 && selectedRival.rank < career.currentTargetRank;
 
   // Sync live 3D garage preview to selected rival's custom car
   useEffect(() => {
     onPreviewRivalCar?.(spec, selectedRival.visuals);
   }, [spec, selectedRival.visuals, onPreviewRivalCar]);
 
-  // Resolve official Boss Race Event for this rival (or synthesize a territory showdown if needed)
+  // Resolve official Boss Race Event for this rival
   const bossEvent: RaceEvent = useMemo(() => {
     const found =
       RACE_EVENTS.find((ev) => selectedRival.bossEvents.includes(ev.id)) ??
@@ -462,6 +471,22 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
       opponentsCount: 1,
     };
   }, [selectedRival, intel]);
+
+  // Find a qualifying street/highway race in the target rival's district so player can earn wins & REP immediately
+  const qualifyingRaceEvent: RaceEvent | null = useMemo(() => {
+    const candidates = RACE_EVENTS.filter(
+      (ev) => !ev.isBossEvent && !ev.isPrologueRazor && ev.unlockRank >= selectedRival.rank,
+    );
+    const sameDistrict = candidates.find(
+      (ev) => ev.district === selectedRival.district && !career.completedEventIds.includes(ev.id),
+    );
+    return (
+      sameDistrict ??
+      candidates.find((ev) => !career.completedEventIds.includes(ev.id)) ??
+      candidates[0] ??
+      null
+    );
+  }, [selectedRival.rank, selectedRival.district, career.completedEventIds]);
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/82 p-3 sm:p-5 text-white select-none">
@@ -496,8 +521,17 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
               </span>
             </div>
 
-            {/* Top 10 / All 15 Toggle */}
+            {/* Full 15 / Top 10 Toggle */}
             <div className="flex border border-zinc-700 bg-zinc-950 p-0.5 text-[10px] font-black uppercase tracking-wider">
+              <button
+                type="button"
+                onClick={() => setRosterFilter('all15')}
+                className={`px-2.5 py-1 transition-colors cursor-pointer ${
+                  rosterFilter === 'all15' ? 'bg-amber-400 text-black' : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Full 15 Ladder
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -509,15 +543,6 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                 }`}
               >
                 Top 10
-              </button>
-              <button
-                type="button"
-                onClick={() => setRosterFilter('all15')}
-                className={`px-2.5 py-1 transition-colors cursor-pointer ${
-                  rosterFilter === 'all15' ? 'bg-amber-400 text-black' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Full 15
               </button>
             </div>
 
@@ -532,28 +557,39 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
           </div>
         </div>
 
-        {/* MAIN SPLIT BODY: Left Dossier Roster | Right Rival Profile + Live Activity Feed */}
+        {/* MAIN SPLIT BODY: Left 15-Rival Ladder (#1 Top -> #15 Bottom) | Right Rival Profile + Live Activity Feed */}
         <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-12">
-          {/* LEFT: Gritty High-Contrast Rival Roster (#10 -> #1 or #15 -> #1) */}
+          {/* LEFT: 15-Rival Blacklist Ladder (#1 Final Boss at Top -> #15 Starting Target at Bottom) */}
           <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-zinc-800 bg-[#060911] overflow-y-auto p-3 space-y-1.5">
+            <div className="flex items-center justify-between px-1 pb-1 text-[10px] font-mono-num uppercase tracking-wider text-zinc-400">
+              <span>#1 Summit · Final Boss</span>
+              <span>Climb From #15 ↑</span>
+            </div>
             {visibleRivals.map((rival) => {
               const rSpec = getCarSpec(rival.carSpecId);
               const rIntel = getRivalIntel(rival.rank);
               const defeated = career.defeatedRanks.includes(rival.rank);
               const selected = rival.rank === selectedRival.rank;
               const isNext = rival.rank === career.currentTargetRank;
+              const locked = !defeated && career.currentTargetRank > 0 && rival.rank < career.currentTargetRank;
+              const isStolenM3Boss = rival.rank === 1 && !defeated;
 
               return (
                 <button
                   key={rival.rank}
+                  ref={isNext ? activeRowRef : undefined}
                   type="button"
                   onClick={() => setSelectedRank(rival.rank)}
                   className={`w-full flex items-center justify-between gap-2.5 border-l-4 border-y border-r px-3 py-2.5 text-left transition-colors cursor-pointer ${
                     selected
                       ? 'border-l-[#ff2e4c] border-y-zinc-600 border-r-zinc-600 bg-zinc-900/95'
-                      : defeated
-                        ? 'border-l-emerald-400/70 border-y-zinc-800/80 border-r-zinc-800/80 bg-zinc-950/60 hover:bg-zinc-900/70'
-                        : 'border-l-zinc-700 border-y-zinc-800/80 border-r-zinc-800/80 bg-zinc-950/85 hover:border-l-amber-400 hover:bg-zinc-900/70'
+                      : isNext
+                        ? 'border-l-amber-400 border-y-amber-400/35 border-r-amber-400/35 bg-amber-950/20 hover:bg-amber-950/35'
+                        : defeated
+                          ? 'border-l-emerald-400/70 border-y-zinc-800/80 border-r-zinc-800/80 bg-zinc-950/60 hover:bg-zinc-900/70'
+                          : isStolenM3Boss
+                            ? 'border-l-[#ff2e4c]/80 border-y-[#ff2e4c]/25 border-r-[#ff2e4c]/25 bg-[#16080d] hover:bg-[#1e0b12]'
+                            : 'border-l-zinc-800 border-y-zinc-800/70 border-r-zinc-800/70 bg-zinc-950/80 opacity-80 hover:opacity-100 hover:bg-zinc-900/70'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -561,23 +597,28 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                       className={`flex h-9 w-9 shrink-0 items-center justify-center font-mono-num text-sm font-black italic ${
                         rival.rank === 1
                           ? 'bg-[#ff2e4c] text-white'
-                          : selected
+                          : isNext
                             ? 'bg-amber-400 text-black'
                             : defeated
                               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                              : 'bg-zinc-900 text-zinc-200 border border-zinc-700'
+                              : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
                       }`}
                     >
                       #{rival.rank}
                     </div>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-display italic font-black text-sm uppercase tracking-wide text-white truncate">
                           {rival.name}
                         </span>
                         {isNext && (
                           <span className="bg-amber-400 px-1.5 py-0.2 text-[8px] font-black uppercase text-black">
-                            TARGET
+                            ACTIVE TARGET
+                          </span>
+                        )}
+                        {isStolenM3Boss && (
+                          <span className="bg-[#ff2e4c] px-1.5 py-0.2 text-[8px] font-black uppercase text-white">
+                            YOUR M3 GTR
                           </span>
                         )}
                       </div>
@@ -590,6 +631,8 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   <div className="shrink-0">
                     {defeated ? (
                       <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                    ) : locked ? (
+                      <Lock className="h-3.5 w-3.5 text-zinc-500" />
                     ) : (
                       <span
                         className="block h-2.5 w-2.5 rounded-full border border-white/40"
@@ -614,6 +657,21 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   <span className="text-[11px] font-mono-num font-bold uppercase tracking-[0.2em] text-amber-400">
                     {intel.territoryLabel}
                   </span>
+                  {selectedRival.rank === 1 && !isDefeated && (
+                    <span className="border border-[#ff2e4c] bg-[#ff2e4c]/20 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-rose-200">
+                      FINAL BOSS · DRIVING YOUR STOLEN BMW M3 GTR
+                    </span>
+                  )}
+                  {isActiveTarget && (
+                    <span className="border border-amber-400/60 bg-amber-400/15 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-300">
+                      UNLOCKED TARGET
+                    </span>
+                  )}
+                  {isLockedHigherRank && (
+                    <span className="border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                      LOCKED · BEAT #{selectedRival.rank + 1} FIRST
+                    </span>
+                  )}
                   {isDefeated && (
                     <span className="border border-emerald-400/50 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-emerald-300">
                       DEFEATED
@@ -787,7 +845,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
               </div>
             </div>
 
-            {/* ACTION FOOTER: Challenge Rival / Track Territory on Map */}
+            {/* ACTION FOOTER: Strict Ladder Lock for #14..#1 | Qualifying Race & Boss Challenge for Active Target */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 pt-4">
               <button
                 type="button"
@@ -809,44 +867,68 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
               </button>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                {!reqStatus.allMet && !isDefeated && (
-                  <span className="flex items-center gap-1.5 text-[11px] font-mono-num text-zinc-400">
-                    {isActiveTarget ? (
-                      <>
-                        <Flame className="h-3.5 w-3.5 text-amber-400" />
-                        Complete milestones or initiate Street Callout
-                      </>
-                    ) : (
-                      <>
-                        <Lock className="h-3.5 w-3.5 text-zinc-500" />
-                        Milestones open for Street Callout
-                      </>
+                {isLockedHigherRank ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRank(career.currentTargetRank)}
+                      className="-skew-x-6 border border-amber-400/70 bg-amber-400/15 px-4 py-2.5 text-xs font-black uppercase tracking-[0.16em] text-amber-300 hover:bg-amber-400 hover:text-black cursor-pointer"
+                    >
+                      <span className="skew-x-6 flex items-center gap-1.5">
+                        <Flame className="h-3.5 w-3.5" />
+                        Go to Active Target #{career.currentTargetRank}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled
+                      className="-skew-x-6 border border-zinc-700 bg-zinc-900 px-5 py-3 text-xs font-black uppercase tracking-[0.18em] text-zinc-500 cursor-not-allowed"
+                    >
+                      <span className="skew-x-6 flex items-center gap-2">
+                        <Lock className="h-4 w-4" />
+                        Locked · Beat #{selectedRival.rank + 1} First
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {isActiveTarget && !reqStatus.allMet && qualifyingRaceEvent && onLaunchQualifyingRace && (
+                      <button
+                        type="button"
+                        onClick={() => onLaunchQualifyingRace(qualifyingRaceEvent)}
+                        className="-skew-x-6 border border-emerald-400/70 bg-emerald-500/15 px-4 py-3 text-xs font-black uppercase tracking-[0.16em] text-emerald-300 hover:bg-emerald-400 hover:text-black cursor-pointer"
+                      >
+                        <span className="skew-x-6 flex items-center gap-2">
+                          <Flame className="h-4 w-4" />
+                          Run Street Race (Earn Wins &amp; REP)
+                        </span>
+                      </button>
                     )}
-                  </span>
-                )}
 
-                <button
-                  type="button"
-                  onClick={() => onChallengeRival(selectedRival, bossEvent)}
-                  className={`-skew-x-6 px-6 py-3 text-xs font-black uppercase tracking-[0.2em] transition-transform hover:scale-[1.02] cursor-pointer ${
-                    reqStatus.allMet || isDefeated
-                      ? 'bg-gradient-to-r from-[#ff2e4c] to-amber-500 text-white shadow-[0_0_26px_rgba(255,46,76,0.45)]'
-                      : 'border border-amber-400 bg-amber-400/90 text-black hover:bg-amber-300'
-                  }`}
-                >
-                  <span className="skew-x-6 flex items-center gap-2">
-                    {reqStatus.allMet ? (
-                      <Swords className="h-4 w-4" />
-                    ) : (
-                      <ShieldAlert className="h-4 w-4" />
-                    )}
-                    {isDefeated
-                      ? `Rematch #${selectedRival.rank} ${selectedRival.name}`
-                      : reqStatus.allMet
-                        ? `Challenge Boss #${selectedRival.rank}`
-                        : `Street Callout #${selectedRival.rank}`}
-                  </span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => onChallengeRival(selectedRival, bossEvent)}
+                      className={`-skew-x-6 px-6 py-3 text-xs font-black uppercase tracking-[0.2em] transition-transform hover:scale-[1.02] cursor-pointer ${
+                        reqStatus.allMet || isDefeated
+                          ? 'bg-gradient-to-r from-[#ff2e4c] to-amber-500 text-white shadow-[0_0_26px_rgba(255,46,76,0.45)]'
+                          : 'border border-amber-400 bg-amber-400/90 text-black hover:bg-amber-300'
+                      }`}
+                    >
+                      <span className="skew-x-6 flex items-center gap-2">
+                        {reqStatus.allMet ? (
+                          <Swords className="h-4 w-4" />
+                        ) : (
+                          <ShieldAlert className="h-4 w-4" />
+                        )}
+                        {isDefeated
+                          ? `Rematch #${selectedRival.rank} ${selectedRival.name}`
+                          : reqStatus.allMet
+                            ? `Challenge Boss #${selectedRival.rank}`
+                            : `Challenge #${selectedRival.rank} (Early Callout)`}
+                      </span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>

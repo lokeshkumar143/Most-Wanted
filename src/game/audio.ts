@@ -417,6 +417,130 @@ export class SoundEngine {
     }
   }
 
+  /** Deep cinematic sub-bass impact for Blacklist 15 dossier reveals and Act transitions */
+  public playBassImpact(intensity = 1.0) {
+    if (!this.started || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.36);
+    g.gain.setValueAtTime(Math.min(0.42, 0.26 * intensity), now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.44);
+
+    // Subtle crisp transient snap
+    const snap = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    snap.type = 'triangle';
+    snap.frequency.setValueAtTime(320, now);
+    snap.frequency.exponentialRampToValueAtTime(75, now + 0.08);
+    sg.gain.setValueAtTime(0.14 * intensity, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    snap.connect(sg);
+    sg.connect(this.masterGain);
+    snap.start(now);
+    snap.stop(now + 0.1);
+  }
+
+  /** Heavy metallic steel bar lock slam for locking Blacklist #14 through #1 */
+  public playMetalSlam() {
+    if (!this.started || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    this.playImpact(0.95);
+    [540, 815, 1290].forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? 'square' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.72, now + 0.24);
+      g.gain.setValueAtTime(0.11 / (idx + 1), now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.3);
+    });
+  }
+
+  /** Garage starter ignition crank followed by a high-energy exhaust rev */
+  public playIgnitionRev() {
+    if (!this.started || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(52, now);
+    osc.frequency.linearRampToValueAtTime(86, now + 0.22);
+    osc.frequency.exponentialRampToValueAtTime(210, now + 0.65);
+    osc.frequency.exponentialRampToValueAtTime(92, now + 1.15);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(280, now);
+    filter.frequency.exponentialRampToValueAtTime(1450, now + 0.65);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 1.15);
+    g.gain.setValueAtTime(0.02, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.25);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 1.28);
+  }
+
+  /** Realistic car door latch click (opening) or heavy damped door thud (closing) */
+  public playDoorLatch(closing: boolean) {
+    if (!this.started || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    if (closing) {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(118, now);
+      osc.frequency.exponentialRampToValueAtTime(34, now + 0.14);
+      g.gain.setValueAtTime(0.32, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.18);
+    } else {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(840, now);
+      osc.frequency.exponentialRampToValueAtTime(320, now + 0.05);
+      g.gain.setValueAtTime(0.08, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.07);
+    }
+  }
+
+  /** Metallic hand-slam onto a hot car hood */
+  public playHoodSlam() {
+    if (!this.started || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    this.playImpact(0.7);
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(195, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.22);
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.26);
+  }
+
   public dispose() {
     try {
       this.engineOsc1?.stop();

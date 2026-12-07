@@ -7,6 +7,7 @@ import {
   disposeCarRig,
   type BuiltCarRig,
 } from './carBuilder';
+import { CutsceneDirector, type Act2CutsceneStage } from './cutsceneDirector';
 import {
   BLACKLIST_RIVALS,
   BROKEN_BRIDGE_POS,
@@ -245,7 +246,15 @@ export interface EngineCallbacks {
   onRepEarned?: (repDelta: number, reason: string) => void;
 }
 
-export type EngineViewMode = 'title' | 'playing' | 'garage' | 'paused';
+export type EngineViewMode =
+  | 'title'
+  | 'playing'
+  | 'garage'
+  | 'paused'
+  | 'prologue'
+  | 'cutscene'
+  | 'showroom';
+export type { Act2CutsceneStage };
 
 const RADIO_LINES = [
   'Dispatch: All units, suspect vehicle spotted exceeding speed limit in Rockport.',
@@ -368,6 +377,10 @@ export class MostWantedEngine {
   private dragShiftFeedback = '';
   private dragShiftFeedbackTimer = 0;
   private sabotageTriggered = false;
+  private sabotageStage: 0 | 1 | 2 | 3 = 0;
+  private sabotageTimer = 0;
+  private sabotageStalledSec = 0;
+  private sabotageWarning: string | null = null;
   private aiRacers: AiRacer[] = [];
   private checkpointGateMesh: THREE.Group;
   private nextChevronWallMesh: THREE.Group;
@@ -439,7 +452,15 @@ export class MostWantedEngine {
     carLabel: string;
     territory: string;
     quote: string;
+    stakesLabel?: string;
   } | null = null;
+  private prologueBeat = 0;
+  private prologueBeatClock = 0;
+  private prologueRevPulse = 0;
+  private director!: CutsceneDirector;
+  private cutsceneCamTarget = new THREE.Vector3();
+  private cutsceneCamLook = new THREE.Vector3();
+  private cutsceneCamFov = 48;
   private accidents: AccidentScene[] = [];
   private nearMissStreak = 0;
   private nearMissStreakTimer = 0;
@@ -711,6 +732,13 @@ export class MostWantedEngine {
     canvasEl.addEventListener('pointercancel', this.handleCanvasPointerUp);
     canvasEl.addEventListener('contextmenu', this.handleCanvasContextMenu);
     canvasEl.addEventListener('wheel', this.handleCanvasWheel, { passive: false });
+
+    this.director = new CutsceneDirector(this.scene, {
+      emitParticles: (x, y, z, count, color, speed, life) =>
+        this.emitParticles(x, y, z, count, color, speed, life),
+      sound: this.sound,
+      maxAniso: this.maxAniso,
+    });
 
     this.lastTime = performance.now();
     this.tick();
@@ -1510,6 +1538,7 @@ export class MostWantedEngine {
   }
 
   public setViewMode(mode: EngineViewMode) {
+    const prevMode = this.viewMode;
     this.viewMode = mode;
     this.garageTurntable.visible = mode === 'garage' || mode === 'title';
     if (mode !== 'playing') {
@@ -1518,6 +1547,159 @@ export class MostWantedEngine {
     if (mode === 'playing' && this.isPreviewingVehicle) {
       this.rebuildPlayerCar(this.activeCar);
     }
+    if (mode !== 'prologue') {
+      this.director.endAct1Walkup();
+      this.playerRig.setDoorOpen('driver', 0);
+      this.playerRig.setDoorOpen('passenger', 0);
+    }
+    if (mode !== 'garage') {
+      this.director.clearRivalStancePreview();
+    }
+    if (mode !== 'showroom' && mode !== 'cutscene') {
+      this.director.endAct3Showroom();
+      this.playerRig.group.visible = true;
+    }
+    if (mode === 'prologue' && prevMode !== 'prologue') {
+      this.prologueBeatClock = 0;
+      this.playerRig.group.visible = true;
+      this.camPos.copy(this.camera.position);
+      this.camVel.set(0, 0, 0);
+      this.director.startAct1Walkup(this.playerRig, this.px, this.py, this.pz, this.pHeading);
+    }
+    if (mode === 'playing' && prevMode === 'prologue') {
+      // Seamless hand-off: inherit exact prologue camera pose & spring-damp into live chase view!
+      this.camPos.copy(this.camera.position);
+      this.camVel.set(0, 0, 0);
+      this.camTrailHeading = this.pHeading;
+      this.pSpeed = 0;
+      this.pGear = 1;
+      this.playerRig.group.rotation.set(0, this.pHeading, 0);
+    }
+  }
+
+  public setPrologueBeat(beat: number) {
+    this.prologueBeat = beat;
+    this.prologueBeatClock = 0;
+    if (beat === 2) {
+      this.prologueRevPulse = 1.0;
+      this.sound.playChime('radio');
+    } else if (beat === 3) {
+      this.sound.playChime('checkpoint');
+    }
+  }
+
+  public triggerPrologueRev() {
+    this.prologueRevPulse = 1.0;
+    this.sound.playIgnitionRev();
+  }
+
+  public startAct2Cutscene() {
+    this.director.endAct1Walkup();
+    this.director.endAct2Cutscene();
+    this.director.endAct3Showroom();
+    this.clearActiveRace();
+    this.endPursuitSilently();
+    this.clearKeys();
+    this.setWeatherMode('night');
+
+    this.pSpeed = 0;
+    this.pRpm = 0;
+    this.playerRig.group.visible = false;
+    this.garageTurntable.visible = false;
+
+    this.director.startAct2Cutscene(this.px, this.pz, this.pHeading);
+    this.viewMode = 'cutscene';
+  }
+
+  public setAct2CutsceneStage(stage: Act2CutsceneStage) {
+    this.director.setAct2Stage(stage, {
+      x: SAFEHOUSE_POS.x,
+      z: SAFEHOUSE_POS.z,
+      heading: getOutgoingHeadingFromNode('rw_safehouse'),
+    });
+  }
+
+  public endAct2Cutscene() {
+    this.director.endAct2Cutscene();
+    this.playerRig.group.visible = true;
+  }
+
+  public startAct3Showroom() {
+    this.director.endAct1Walkup();
+    this.director.endAct2Cutscene();
+    this.clearActiveRace();
+    this.endPursuitSilently();
+    this.clearKeys();
+    this.setWeatherMode('night');
+
+    const shHeading = getOutgoingHeadingFromNode('rw_safehouse');
+    this.teleportTo(SAFEHOUSE_POS.x, SAFEHOUSE_POS.z, shHeading);
+    this.playerRig.group.visible = false;
+    this.garageTurntable.visible = false;
+    this.director.startAct3Showroom(SAFEHOUSE_POS.x, SAFEHOUSE_POS.z, shHeading, true);
+    this.viewMode = 'showroom';
+  }
+
+  public selectAct3Starter(specId: string) {
+    this.director.selectAct3Starter(specId);
+  }
+
+  public startAct3StarterBoarding(specId: string) {
+    this.director.startAct3StarterBoarding(specId);
+  }
+
+  public endAct3Showroom() {
+    this.director.endAct3Showroom();
+    this.playerRig.group.visible = true;
+  }
+
+  public setRivalStancePreview(
+    rank: number | null,
+    accentColor = '#d2372a',
+    secondaryColor = '#181b22',
+  ) {
+    this.director.setRivalStancePreview(rank, accentColor, secondaryColor, this.playerRig);
+  }
+
+  public startSafehouseRollout(
+    car: OwnedCar,
+    targetX: number,
+    targetZ: number,
+    targetLabel: string,
+  ) {
+    this.director.endAct1Walkup();
+    this.director.endAct2Cutscene();
+    this.director.endAct3Showroom();
+    this.director.clearRivalStancePreview();
+    this.clearActiveRace();
+    this.endPursuitSilently();
+    this.playerRig.group.visible = true;
+    this.rebuildPlayerCar(car);
+
+    const heading = getOutgoingHeadingFromNode('rw_safehouse');
+    this.teleportTo(SAFEHOUSE_POS.x, SAFEHOUSE_POS.z, heading);
+    this.setGpsTarget({ x: targetX, z: targetZ, label: targetLabel });
+    this.director.spawnRisingGarageShutter(this.px, this.py, this.pz, heading);
+
+    // Start low & close in front-quarter so camera smoothly sweeps behind the car as the garage shutter rises!
+    const fwdX = Math.sin(heading);
+    const fwdZ = Math.cos(heading);
+    const rightX = Math.cos(heading);
+    const rightZ = -Math.sin(heading);
+    this.camPos.set(
+      this.px + fwdX * 5.6 + rightX * 2.4,
+      this.py + 1.45,
+      this.pz + fwdZ * 5.6 + rightZ * 2.4,
+    );
+    this.camLook.set(this.px, this.py + 0.9, this.pz);
+    this.camTrailHeading = heading;
+    this.pSpeed = 13.5;
+    this.pGear = 1;
+    this.pRpm = 4000;
+    this.viewMode = 'playing';
+    this.garageTurntable.visible = false;
+    this.sound.playIgnitionRev();
+    this.showBanner(`SHUTTER OPEN · TARGET: ${targetLabel.toUpperCase()} — FOLLOW GPS!`, 'amber', 3.4);
   }
 
   public setGpsTarget(target: { x: number; z: number; label: string } | null) {
@@ -2354,6 +2536,10 @@ export class MostWantedEngine {
     this.raceTimeRemaining = event.startTimeLimit ?? 0;
     this.raceSpeedtrapTotal = 0;
     this.sabotageTriggered = false;
+    this.sabotageStage = 0;
+    this.sabotageTimer = 0;
+    this.sabotageStalledSec = 0;
+    this.sabotageWarning = null;
     this.pNitrous = 1.0;
     this.pSpeedbreaker = 1.0;
     this.pTirePunctureSec = 0;
@@ -2414,7 +2600,8 @@ export class MostWantedEngine {
       this.scene.add(rig.group);
 
       const playerMax = this.pMaxSpeedMs;
-      const diffScale = event.isPrologueRazor ? 0.94 : 0.78 + event.aiDifficulty * 0.25;
+      // In Act 1 Prologue, pace Razor slightly behind the player's tuned M3 GTR until sabotage triggers
+      const diffScale = event.isPrologueRazor ? 0.87 : 0.78 + event.aiDifficulty * 0.25;
       this.aiRacers.push({
         id: `ai_${i}`,
         name: i === 0 && bossRival ? bossRival.name : `Street Racer ${i + 1}`,
@@ -2436,7 +2623,7 @@ export class MostWantedEngine {
 
     if (triggerStandoff && bossRival) {
       const intel = getRivalIntel(bossRival.rank);
-      const spec = getCarSpec(bossRival.carSpecId);
+      const spec = event.isPrologueRazor ? getCarSpec('mustang_gt') : getCarSpec(bossRival.carSpecId);
       this.standoffTimer = this.standoffDuration;
       this.standoffLastBeepSec = 4;
       this.standoffRival = {
@@ -2444,8 +2631,13 @@ export class MostWantedEngine {
         name: bossRival.name,
         alias: bossRival.alias,
         carLabel: `${spec.brand} ${spec.name}`,
-        territory: intel.territoryLabel,
-        quote: bossRival.quote,
+        territory: event.isPrologueRazor ? 'Camden Pink-Slip Run' : intel.territoryLabel,
+        quote: event.isPrologueRazor
+          ? 'Nice BMW M3 GTR. Pink-slip rules—winner takes the loser’s ride. Let’s see if your engine lasts the stretch.'
+          : bossRival.quote,
+        stakesLabel: event.isPrologueRazor
+          ? 'PINK-SLIP STAKES: WINNER TAKES THE LOSER’S CAR'
+          : `BLACKLIST #${bossRival.rank} SHOWDOWN · PINK-SLIP STAKES`,
       };
     } else {
       this.standoffTimer = 0;
@@ -2806,6 +2998,11 @@ export class MostWantedEngine {
     this.currentChallenge = null;
     this.standoffTimer = 0;
     this.standoffRival = null;
+    this.sabotageTriggered = false;
+    this.sabotageStage = 0;
+    this.sabotageTimer = 0;
+    this.sabotageStalledSec = 0;
+    this.sabotageWarning = null;
     for (const ai of this.aiRacers) {
       this.scene.remove(ai.rig.group);
     }
@@ -3305,12 +3502,71 @@ export class MostWantedEngine {
     const absSpeed = Math.abs(this.pSpeed);
     const aeroDragDecel = 0.00052 * absSpeed * absSpeed;
 
-    // Prologue Razor sabotage — engine loses power past 55% of race!
+    // Act 1 Prologue Razor Sabotage — 3-stage mechanical breakdown (Oil Drop -> Overheat -> Seized Stall)
     if (this.sabotageTriggered) {
-      this.pSpeed = Math.max(0, this.pSpeed - simDt * 16);
-      this.pRpm = THREE.MathUtils.damp(this.pRpm, 1400, 6, simDt);
-      if (Math.random() < 0.35) {
-        this.emitParticles(this.px, this.py + 0.8, this.pz, 1, 0x333333, 3.2, 0.75);
+      this.sabotageTimer += simDt;
+      const hoodX = this.px + Math.sin(this.pHeading) * 1.75;
+      const hoodY = this.py + 0.88;
+      const hoodZ = this.pz + Math.cos(this.pHeading) * 1.75;
+
+      if (this.sabotageTimer < 2.2 && this.sabotageStage < 2) {
+        // Stage 1: OIL PRESSURE CRITICAL — power sags, gray hood smoke begins
+        this.sabotageStage = 1;
+        this.sabotageWarning = 'OIL PRESSURE CRITICAL — SABOTAGE DETECTED';
+        const capSpeed = this.pMaxSpeedMs * (0.72 - (this.sabotageTimer / 2.2) * 0.28);
+        if (this.pSpeed > capSpeed) {
+          this.pSpeed = Math.max(capSpeed, this.pSpeed - simDt * 14);
+        } else if (this.keys.forward) {
+          this.pSpeed = Math.min(capSpeed, this.pSpeed + simDt * 4.2);
+        } else {
+          this.pSpeed = Math.max(0, this.pSpeed - simDt * 6.0);
+        }
+        const sputter = Math.sin(this.sabotageTimer * 24) * 520;
+        this.pRpm = THREE.MathUtils.damp(this.pRpm, Math.max(1800, 4400 + sputter), 5, simDt);
+        if (Math.random() < 0.48) {
+          this.emitParticles(hoodX, hoodY, hoodZ, 1, 0x4b5563, 2.8, 0.85);
+        }
+      } else if (this.sabotageTimer < 4.5 && this.sabotageStage < 3) {
+        // Stage 2: ENGINE OVERHEATING — heavy black smoke + bright orange sparks, severe power loss
+        if (this.sabotageStage < 2) {
+          this.sabotageStage = 2;
+          this.sabotageWarning = 'ENGINE OVERHEATING — LOSING POWER';
+          this.sound.playImpact(0.75);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.32);
+          this.showBanner('ENGINE OVERHEATING — POWER FAILING!', 'red', 2.4);
+        }
+        const frac = Math.min(1, (this.sabotageTimer - 2.2) / 2.3);
+        const capSpeed = this.pMaxSpeedMs * (0.42 - frac * 0.30);
+        this.pSpeed = Math.max(0, Math.min(capSpeed, this.pSpeed - simDt * 12));
+        const sputter = Math.sin(this.sabotageTimer * 30) * 680;
+        this.pRpm = THREE.MathUtils.damp(this.pRpm, Math.max(950, 2600 - frac * 1400 + sputter), 6, simDt);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.08);
+        if (Math.random() < 0.72) {
+          this.emitParticles(hoodX, hoodY, hoodZ, 2, 0x262626, 3.6, 0.95);
+        }
+        if (Math.random() < 0.55) {
+          this.emitParticles(hoodX, hoodY + 0.08, hoodZ, 2, 0xff8c1a, 5.2, 0.45);
+        }
+      } else {
+        // Stage 3: ENGINE SEIZED — stalls right before the finish line
+        if (this.sabotageStage < 3) {
+          this.sabotageStage = 3;
+          this.sabotageWarning = 'ENGINE SEIZED — STALLED BEFORE FINISH';
+          this.sound.playImpact(1.0);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.48);
+          this.showBanner('ENGINE SEIZED — RAZOR TAKES THE LEAD!', 'red', 3.4);
+        }
+        this.pSpeed = Math.max(0, this.pSpeed - simDt * 22);
+        this.pRpm = THREE.MathUtils.damp(this.pRpm, 0, 5.5, simDt);
+        if (this.pSpeed < 1.2) {
+          this.sabotageStalledSec += simDt;
+        }
+        if (Math.random() < 0.85) {
+          this.emitParticles(hoodX, hoodY, hoodZ, 2, 0x1f242c, 3.8, 1.05);
+        }
+        if (Math.random() < 0.6) {
+          this.emitParticles(hoodX, hoodY + 0.1, hoodZ, 2, 0xffb020, 4.8, 0.42);
+        }
       }
     } else if (isDrag) {
       // Manual transmission gear cap in Drag mode with smooth flywheel RPM climb
@@ -4624,17 +4880,42 @@ export class MostWantedEngine {
       }
     }
 
-    // Prologue Razor oil-line sabotage trigger!
-    if (ev.isPrologueRazor && !this.sabotageTriggered && this.raceWpIdx >= Math.floor(wps.length * 0.65)) {
+    // Act 1 Prologue Razor oil-line sabotage trigger halfway through the final stretch!
+    if (ev.isPrologueRazor && !this.sabotageTriggered && this.raceWpIdx >= Math.max(2, Math.floor(wps.length * 0.58))) {
       this.sabotageTriggered = true;
-      this.sound.playImpact(0.9);
-      this.showBanner('ENGINE OIL PRESSURE CRITICAL — SABOTAGE DETECTED!', 'red', 4.0);
+      this.sabotageStage = 1;
+      this.sabotageTimer = 0;
+      this.sabotageStalledSec = 0;
+      this.sabotageWarning = 'OIL PRESSURE CRITICAL — SABOTAGE DETECTED';
+      this.sound.playImpact(0.85);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
+      this.showBanner('OIL PRESSURE CRITICAL — ENGINE SABOTAGED!', 'red', 3.4);
+    }
+
+    // Guarantee scripted stall right before the finish line if player coasts near the final waypoint
+    if (ev.isPrologueRazor && this.sabotageTriggered && this.raceWpIdx >= wps.length - 1) {
+      const finWp = wps[wps.length - 1];
+      const distToFinish = Math.hypot(this.px - finWp.x, this.pz - finWp.z);
+      if (distToFinish < 95 && this.sabotageStage < 3) {
+        this.sabotageTimer = 4.6;
+        this.sabotageStage = 3;
+        this.sabotageWarning = 'ENGINE SEIZED — STALLED BEFORE FINISH';
+        this.sound.playImpact(1.0);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.45);
+        this.showBanner('ENGINE SEIZED RIGHT BEFORE THE FINISH LINE!', 'red', 3.2);
+      }
+    }
+
+    // Auto-complete scripted loss cleanly once player has been stalled ~2.8s watching Razor speed off
+    if (ev.isPrologueRazor && this.sabotageTriggered && this.sabotageStalledSec >= 2.8) {
+      this.finishRace(false, 'Sabotaged oil line seized your BMW M3 GTR right before the finish line. Razor claims the pink slip.');
+      return;
     }
 
     // Check player hitting current waypoint gate
     const targetWp = wps[this.raceWpIdx % wps.length];
     const dist = Math.hypot(this.px - targetWp.x, this.pz - targetWp.z);
-    if (dist < 18.5) {
+    if (dist < 18.5 && !(ev.isPrologueRazor && this.sabotageTriggered && this.raceWpIdx >= wps.length - 1)) {
       const speedMph = Math.round(Math.abs(this.pSpeed) * 2.237);
       if (ev.type === 'speedtrap' && targetWp.isSpeedCamera) {
         this.raceSpeedtrapTotal += speedMph;
@@ -4704,7 +4985,7 @@ export class MostWantedEngine {
       const aiProgress = ai.lap * 100 + ai.waypointIdx;
       const rubber =
         ev.isPrologueRazor && this.sabotageTriggered
-          ? 1.35
+          ? 1.52
           : aiProgress < playerProgress - 1
             ? 1.12
             : aiProgress > playerProgress + 1
@@ -4712,7 +4993,7 @@ export class MostWantedEngine {
               : 1.0;
 
       const targetSpeed = ai.maxSpeed * cornerSlowdown * rubber;
-      ai.speed = THREE.MathUtils.damp(ai.speed, targetSpeed, 2.2, dt);
+      ai.speed = THREE.MathUtils.damp(ai.speed, targetSpeed, 2.6, dt);
 
       const nextAiX = ai.x + Math.sin(ai.heading) * ai.speed * dt;
       const nextAiZ = ai.z + Math.cos(ai.heading) * ai.speed * dt;
@@ -4741,7 +5022,7 @@ export class MostWantedEngine {
         } else if (ai.waypointIdx >= wps.length) {
           ai.finished = true;
           if (ev.isPrologueRazor) {
-            this.finishRace(false, 'Your sabotaged BMW M3 GTR lost power. Razor takes the pink slip.');
+            this.finishRace(false, 'Sabotaged oil line seized your BMW M3 GTR right before the finish line. Razor claims the pink slip.');
             return;
           }
         }
@@ -5355,6 +5636,123 @@ export class MostWantedEngine {
       }
       this.camera.position.set(tx, this.py + camBobY, tz);
       this.camera.lookAt(this.px, this.py + 0.52, this.pz);
+      return;
+    }
+
+    if (this.viewMode === 'prologue') {
+      const clampedDt = Math.min(0.05, dt);
+      this.prologueBeatClock += clampedDt;
+      this.garageTurntable.visible = false;
+
+      const fwdX = Math.sin(this.pHeading);
+      const fwdZ = Math.cos(this.pHeading);
+      const rightX = Math.cos(this.pHeading);
+      const rightZ = -Math.sin(this.pHeading);
+
+      let targetX = this.px - fwdX * 5.6;
+      let targetY = this.py + 2.0;
+      let targetZ = this.pz - fwdZ * 5.6;
+      let lookX = this.px + fwdX * 10;
+      let lookY = this.py + 0.9;
+      let lookZ = this.pz + fwdZ * 10;
+      let targetFov = 54;
+      let dampSpeed = 4.2;
+
+      if (this.prologueBeat === 0) {
+        // Beat 0: Identity & Starting Ride showcase directly on the live night/dusk street
+        const orbitAng = this.pHeading + 0.72 + Math.sin(this.prologueBeatClock * 0.28) * 0.42;
+        const dist = window.innerWidth < 768 ? 6.9 : 5.95;
+        targetX = this.px + Math.sin(orbitAng) * dist;
+        targetZ = this.pz + Math.cos(orbitAng) * dist;
+        targetY = this.py + 1.55 + Math.sin(this.prologueBeatClock * 0.7) * 0.08;
+        lookX = this.px;
+        lookY = this.py + 0.38;
+        lookZ = this.pz;
+        targetFov = 45;
+        dampSpeed = 4.8;
+      } else if (this.prologueBeat === 1) {
+        // Beat 1: Sweeping high-altitude dusk/night arrival crane down over city/highways onto the car
+        const t = THREE.MathUtils.clamp(this.prologueBeatClock / 3.8, 0, 1);
+        const ease = 1 - Math.pow(1 - t, 3);
+        const sweepLat = THREE.MathUtils.lerp(18, 5.2, ease);
+        const sweepFwd = THREE.MathUtils.lerp(24, 6.2, ease);
+        targetX = this.px + rightX * sweepLat + fwdX * sweepFwd;
+        targetZ = this.pz + rightZ * sweepLat + fwdZ * sweepFwd;
+        targetY = this.py + THREE.MathUtils.lerp(18.5, 2.35, ease);
+        lookX = this.px + fwdX * THREE.MathUtils.lerp(14, 1.0, ease);
+        lookY = this.py + THREE.MathUtils.lerp(2.2, 0.85, ease);
+        lookZ = this.pz + fwdZ * THREE.MathUtils.lerp(14, 1.0, ease);
+        targetFov = THREE.MathUtils.lerp(60, 48, ease);
+        dampSpeed = 5.0;
+      } else if (this.prologueBeat === 2) {
+        // Act 1 Pre-Race Walk-Up Cutscene camera choreographed by CutsceneDirector!
+        const revVib = this.prologueRevPulse * Math.sin(this.prologueBeatClock * 42) * 0.032;
+        targetX = this.cutsceneCamTarget.x + revVib;
+        targetY = this.cutsceneCamTarget.y;
+        targetZ = this.cutsceneCamTarget.z;
+        lookX = this.cutsceneCamLook.x;
+        lookY = this.cutsceneCamLook.y;
+        lookZ = this.cutsceneCamLook.z;
+        targetFov = 46;
+        dampSpeed = 5.4;
+      } else {
+        // Beat 3: Objective Lock — glides cleanly behind the tail into exact live chase framing!
+        targetX = this.px - fwdX * 5.65;
+        targetZ = this.pz - fwdZ * 5.65;
+        targetY = this.py + 2.05;
+        lookX = this.px + fwdX * 16;
+        lookY = this.py + 1.08;
+        lookZ = this.pz + fwdZ * 16;
+        targetFov = 62;
+        dampSpeed = 5.4;
+      }
+
+      this.camPos.set(
+        THREE.MathUtils.damp(this.camPos.x, targetX, dampSpeed, clampedDt),
+        THREE.MathUtils.damp(this.camPos.y, targetY, dampSpeed, clampedDt),
+        THREE.MathUtils.damp(this.camPos.z, targetZ, dampSpeed, clampedDt),
+      );
+      this.camLook.set(
+        THREE.MathUtils.damp(this.camLook.x, lookX, dampSpeed + 1.2, clampedDt),
+        THREE.MathUtils.damp(this.camLook.y, lookY, dampSpeed + 1.2, clampedDt),
+        THREE.MathUtils.damp(this.camLook.z, lookZ, dampSpeed + 1.2, clampedDt),
+      );
+      this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 5.5, clampedDt);
+      if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
+        this.camera.fov = this.currentFov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.position.copy(this.camPos);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(this.camLook);
+      this.sunLight.position.set(this.px + 65, 110, this.pz + 55);
+      this.sunLight.target.position.set(this.px, this.py, this.pz);
+      return;
+    }
+
+    if (this.viewMode === 'cutscene' || this.viewMode === 'showroom') {
+      const clampedDt = Math.min(0.05, dt);
+      const damp = this.viewMode === 'showroom' ? 5.2 : 6.4;
+      this.camPos.set(
+        THREE.MathUtils.damp(this.camPos.x, this.cutsceneCamTarget.x, damp, clampedDt),
+        THREE.MathUtils.damp(this.camPos.y, this.cutsceneCamTarget.y, damp, clampedDt),
+        THREE.MathUtils.damp(this.camPos.z, this.cutsceneCamTarget.z, damp, clampedDt),
+      );
+      this.camLook.set(
+        THREE.MathUtils.damp(this.camLook.x, this.cutsceneCamLook.x, damp + 1.4, clampedDt),
+        THREE.MathUtils.damp(this.camLook.y, this.cutsceneCamLook.y, damp + 1.4, clampedDt),
+        THREE.MathUtils.damp(this.camLook.z, this.cutsceneCamLook.z, damp + 1.4, clampedDt),
+      );
+      this.currentFov = THREE.MathUtils.damp(this.currentFov, this.cutsceneCamFov, 5.5, clampedDt);
+      if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
+        this.camera.fov = this.currentFov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.position.copy(this.camPos);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(this.camLook);
+      this.sunLight.position.set(this.camLook.x + 65, 110, this.camLook.z + 55);
+      this.sunLight.target.position.set(this.camLook.x, this.camLook.y, this.camLook.z);
       return;
     }
 
@@ -6019,6 +6417,11 @@ export class MostWantedEngine {
         eliminatedCount: this.aiRacers.filter((a) => a.eliminated).length,
         isPrologueSabotage: !!ev?.isPrologueRazor,
         sabotageTriggered: this.sabotageTriggered,
+        sabotageStage: this.sabotageStage,
+        sabotageWarning: this.sabotageWarning,
+        sabotageEngineTemp: this.sabotageTriggered
+          ? Math.min(100, Math.round(45 + this.sabotageTimer * 12.5))
+          : 0,
         isChallenge: !!this.currentChallenge,
         challengeObjectiveText: challengeObj,
         challengeProgressText: challengeProg,
@@ -6146,6 +6549,7 @@ export class MostWantedEngine {
               carLabel: this.standoffRival.carLabel,
               territory: this.standoffRival.territory,
               quote: this.standoffRival.quote,
+              stakesLabel: this.standoffRival.stakesLabel,
               progress: THREE.MathUtils.clamp(1 - this.standoffTimer / this.standoffDuration, 0, 1),
               countdownText:
                 this.standoffTimer > 3.1
@@ -6211,8 +6615,120 @@ export class MostWantedEngine {
         this.updatePursuit(simDt);
         this.updateParticles(simDt);
         this.updateAirflowStreaks(simDt, true);
+        this.director.syncSeatedDriver(this.playerRig, true, this.pSteerVisual, rawDt, now * 0.001);
+        this.director.updateGarageShutter(rawDt);
       }
+    } else if (this.viewMode === 'prologue') {
+      // Act 1 Street Meet: Live 3D Player walks up, swings M3 door open, gets in, grips wheel & revs V8!
+      this.director.syncSeatedDriver(this.playerRig, false, 0, rawDt, now * 0.001);
+      if (!this.customTrack) {
+        this.updateTrafficSignals(rawDt);
+        this.updateTraffic(rawDt);
+      }
+      this.updateParticles(rawDt);
+      this.updateAirflowStreaks(rawDt, false);
+
+      this.playerRig.group.position.set(this.px, this.py, this.pz);
+      this.playerRig.group.rotation.set(0, this.pHeading, 0);
+      this.playerRig.headlightBeams.visible = true;
+      this.playerRig.headlightBeams.scale.set(1.05, 1.05, 0.95);
+
+      const walkup = this.director.updateAct1Walkup(
+        this.playerRig,
+        rawDt,
+        this.cutsceneCamTarget,
+        this.cutsceneCamLook,
+      );
+
+      this.prologueRevPulse = Math.max(0, this.prologueRevPulse - rawDt * 0.45);
+      const revAmount = Math.max(walkup.revving ? 0.85 : 0, this.prologueRevPulse);
+      const targetRpm = 1350 + revAmount * 5200 + Math.sin(this.prologueBeatClock * 3.0) * 120;
+      this.pRpm = THREE.MathUtils.damp(this.pRpm, targetRpm, 7.5, rawDt);
+      this.playerRig.group.rotation.z = Math.sin(this.prologueBeatClock * 16) * 0.011 * revAmount;
+      this.playerRig.brakeLights.emissiveIntensity = revAmount > 0.35 ? 2.4 : 1.5;
+
+      if (revAmount > 0.62 && Math.random() < 0.22) {
+        const backX = this.px - Math.sin(this.pHeading) * 2.35;
+        const backZ = this.pz - Math.cos(this.pHeading) * 2.35;
+        this.emitParticles(backX, this.py + 0.42, backZ, 3, 0x38bdf8, 4.6, 0.36);
+      }
+
+      this.sound.updateContinuous({
+        active: revAmount > 0.2,
+        rpm: this.pRpm,
+        gear: 1,
+        airflow: 0,
+        shifting: false,
+        inTunnel: this.inTunnel,
+        throttle: revAmount > 0.35,
+        nitrous: false,
+        drifting: false,
+        sirenActive: false,
+        isGtr: this.activeCar.specId === 'bmw_m3_gtr',
+        speedbreaker: false,
+        dt: rawDt,
+      });
+    } else if (this.viewMode === 'cutscene') {
+      this.director.syncSeatedDriver(this.playerRig, false, 0, rawDt, now * 0.001);
+      this.updateParticles(rawDt);
+      const res = this.director.updateAct2Cutscene(
+        rawDt,
+        this.cutsceneCamTarget,
+        this.cutsceneCamLook,
+        {
+          x: SAFEHOUSE_POS.x,
+          z: SAFEHOUSE_POS.z,
+          heading: getOutgoingHeadingFromNode('rw_safehouse'),
+        },
+      );
+      this.cutsceneCamFov = res.fov;
+      this.updateAirflowStreaks(rawDt, this.director.act2Stage === 'ally_escape');
+      this.sound.updateContinuous({
+        active: res.engineActive || res.sirensOn,
+        rpm: res.rpm,
+        gear: this.director.act2Stage === 'ally_escape' ? 4 : 2,
+        airflow: this.director.act2Stage === 'ally_escape' ? 0.72 : 0,
+        shifting: false,
+        inTunnel: false,
+        throttle: res.throttle,
+        nitrous: res.nitrous,
+        drifting: res.drifting,
+        sirenActive: res.sirensOn,
+        isGtr: this.director.act2Stage === 'rival_steals_m3',
+        speedbreaker: false,
+        dt: rawDt,
+      });
+    } else if (this.viewMode === 'showroom') {
+      this.director.syncSeatedDriver(this.playerRig, false, 0, rawDt, now * 0.001);
+      this.updateParticles(rawDt);
+      this.updateAirflowStreaks(rawDt, false);
+      this.cutsceneCamFov = 46;
+      this.director.updateAct3Showroom(
+        rawDt,
+        now * 0.001,
+        this.cutsceneCamTarget,
+        this.cutsceneCamLook,
+      );
+      this.sound.updateContinuous({
+        active: false,
+        rpm: 1000,
+        gear: 1,
+        airflow: 0,
+        shifting: false,
+        inTunnel: false,
+        throttle: false,
+        nitrous: false,
+        drifting: false,
+        sirenActive: false,
+        isGtr: false,
+        speedbreaker: false,
+        dt: rawDt,
+      });
     } else {
+      if (this.viewMode === 'garage') {
+        this.director.positionRivalStance(this.playerRig, rawDt);
+      }
+      this.director.syncSeatedDriver(this.playerRig, false, 0, rawDt, now * 0.001);
       this.updateAirflowStreaks(rawDt, false);
       this.sound.updateContinuous({
         active: false,
@@ -6331,6 +6847,7 @@ export class MostWantedEngine {
     canvasEl.removeEventListener('pointercancel', this.handleCanvasPointerUp);
     canvasEl.removeEventListener('contextmenu', this.handleCanvasContextMenu);
     canvasEl.removeEventListener('wheel', this.handleCanvasWheel);
+    this.director.dispose();
     this.clearRoamingRivals();
     this.airflowMesh.geometry.dispose();
     this.airflowMat.dispose();

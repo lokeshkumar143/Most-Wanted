@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Award, Check, ShieldAlert, Trophy } from 'lucide-react';
 import { CAR_SPECS } from '../game/data';
 import type {
@@ -15,21 +15,73 @@ export function StoryBeatModal({
   beat,
   onContinue,
   onSkipToFreeRoam,
+  secondaryCta,
 }: {
   beat: StoryBeat;
   onContinue: () => void;
   onSkipToFreeRoam?: () => void;
+  secondaryCta?: { label: string; onClick: () => void };
 }) {
+  const isPinkSlipLost = beat.id === 'ch2_betrayal';
+  const isSafehouseUnlock = beat.id === 'ch4_climb';
+
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#07090e]/88 p-4">
-      <div className="w-full max-w-xl rounded-2xl bg-[#0a0d14] border border-white/14 p-7 shadow-2xl">
+      <div className="w-full max-w-2xl rounded-2xl bg-[#0a0d14] border border-white/14 p-7 shadow-2xl">
         <div className="text-[11px] font-mono-num font-semibold text-[#ff2e4c] uppercase tracking-widest">
           {beat.chapterLabel}
         </div>
         <h2 className="font-display italic font-extrabold text-3xl md:text-4xl text-white uppercase tracking-tight mt-1">
           {beat.title}
         </h2>
-        <div className="mt-5 p-4 rounded-xl bg-[#0f141f] border border-white/10">
+
+        {isPinkSlipLost && (
+          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono-num">
+            <div className="border border-[#ff2e4c]/55 bg-[#1b080e] p-3.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#ff2e4c]">
+                PINK-SLIP TRANSFERRED
+              </div>
+              <div className="mt-1 font-display italic font-black text-lg text-white uppercase">
+                BMW M3 GTR → RAZOR (#1)
+              </div>
+              <div className="mt-0.5 text-[11px] text-zinc-400">
+                Claimed under pink-slip rules after engine seizure
+              </div>
+            </div>
+            <div className="border border-amber-400/45 bg-amber-950/25 p-3.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                YOUR CURRENT STATUS
+              </div>
+              <div className="mt-1 font-display italic font-black text-lg text-white uppercase">
+                0 CARS · $25,000 CASH
+              </div>
+              <div className="mt-0.5 text-[11px] text-zinc-400">
+                Stranded in Rockport — buy a starter ride to fight back
+              </div>
+            </div>
+          </div>
+        )}
+
+        {isSafehouseUnlock && (
+          <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono-num">
+            {[
+              { label: 'TUNING BAY', detail: 'Engine, Turbo, N2O' },
+              { label: 'PAINT & VISUALS', detail: 'Rims, Kits, Underglow' },
+              { label: 'CAR STORAGE', detail: 'Build Your Fleet' },
+              { label: 'WORLD GPS', detail: 'Races & Blacklist' },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="border border-cyan-500/35 bg-cyan-950/20 px-3 py-2.5"
+              >
+                <div className="text-[10px] font-black text-cyan-300">{item.label}</div>
+                <div className="mt-0.5 text-[10px] text-zinc-300">{item.detail}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-4 p-4 rounded-xl bg-[#0f141f] border border-white/10">
           <div className="flex items-center justify-between text-xs mb-2">
             <span className="font-display italic font-bold text-sm text-[#38bdf8] uppercase">
               {beat.speaker}
@@ -47,6 +99,14 @@ export function StoryBeatModal({
               Skip to Free Roam
             </button>
           )}
+          {secondaryCta && (
+            <button
+              onClick={secondaryCta.onClick}
+              className="px-4 py-2.5 rounded-xl bg-[#131924] hover:bg-[#1c2536] border border-cyan-400/45 text-cyan-200 hover:text-white text-xs font-display italic font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {secondaryCta.label}
+            </button>
+          )}
           <button
             onClick={onContinue}
             className="px-6 py-2.5 rounded-xl bg-[#ff2e4c] hover:bg-[#ff4763] text-white font-display italic font-bold text-sm uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
@@ -62,68 +122,244 @@ export function StoryBeatModal({
 export function StarterCarPickerModal({
   cash,
   onPick,
+  onPreviewSpec,
+  onIgnitionRev,
+  onSkipIntro,
 }: {
   cash: number;
   onPick: (specId: string) => void;
+  onPreviewSpec?: (specId: string) => void;
+  onIgnitionRev?: (specId: string) => void;
+  onSkipIntro?: () => void;
 }) {
   const starters = CAR_SPECS.filter((c) => c.unlockRank === 16);
-  return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#07090e]/90 p-4">
-      <div className="w-full max-w-3xl rounded-2xl bg-[#0a0d14] border border-white/14 p-7 shadow-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num uppercase tracking-wider">
-          <span className="text-[#ff2e4c] font-semibold">Chapter 3 · Starting From Nothing</span>
-          <span className="text-[#c8ff00] font-semibold">Budget ${cash.toLocaleString()}</span>
-        </div>
-        <h2 className="font-display italic font-extrabold text-3xl text-white uppercase tracking-tight mt-1">
-          Choose Your Starter Vehicle
-        </h2>
-        <p className="text-xs text-slate-400 mt-1">
-          Razor stole your BMW M3 GTR. Pick an entry street car and climb back from Blacklist #15.
-        </p>
+  const [selectedId, setSelectedId] = useState<string>(starters[0]?.id ?? 'golf_gti');
+  const [purchasingCarId, setPurchasingCarId] = useState<string | null>(null);
+  const selectedCar = starters.find((c) => c.id === selectedId) ?? starters[0];
+  const purchasingCar = starters.find((c) => c.id === purchasingCarId) ?? null;
+  const remainingAfter = Math.max(0, cash - (selectedCar?.price ?? 0));
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-5">
-          {starters.map((car) => (
-            <div
-              key={car.id}
-              className="p-4 rounded-2xl bg-[#0e131d] border border-white/12 flex flex-col justify-between"
+  const boardTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (boardTimerRef.current !== null) window.clearTimeout(boardTimerRef.current);
+    };
+  }, []);
+
+  const handleSelect = (id: string) => {
+    if (purchasingCarId) return;
+    setSelectedId(id);
+    onPreviewSpec?.(id);
+  };
+
+  const handleConfirmBuy = (id: string) => {
+    if (purchasingCarId) return;
+    setSelectedId(id);
+    setPurchasingCarId(id);
+    onPreviewSpec?.(id);
+    onIgnitionRev?.(id);
+    boardTimerRef.current = window.setTimeout(() => {
+      boardTimerRef.current = null;
+      onPick(id);
+    }, 4200);
+  };
+
+  if (purchasingCar) {
+    return (
+      <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between p-5 sm:p-8 select-none">
+        <div className="pointer-events-auto flex items-center justify-between gap-3 border-b border-amber-400/40 bg-black/92 px-5 py-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="-skew-x-12 bg-[#D2372A] px-2.5 py-0.5 font-mono-num text-[11px] font-black uppercase text-white shrink-0">
+              <span className="skew-x-12 inline-block">KEYS CLAIMED</span>
+            </span>
+            <span className="font-display italic font-black text-lg sm:text-2xl uppercase tracking-wider text-white truncate">
+              {purchasingCar.brand} {purchasingCar.name} — ROLLING INTO MAIN BAY
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (boardTimerRef.current !== null) {
+                window.clearTimeout(boardTimerRef.current);
+                boardTimerRef.current = null;
+              }
+              onPick(purchasingCar.id);
+            }}
+            className="border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 font-mono-num text-[11px] font-bold uppercase tracking-wider text-zinc-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Skip Cutscene
+          </button>
+        </div>
+
+        <div className="mx-auto mb-2 w-full max-w-3xl border border-amber-400/50 bg-[#080c15]/95 px-6 py-4 text-center shadow-2xl">
+          <div className="text-[11px] font-mono-num font-bold uppercase tracking-[0.22em] text-cyan-300">
+            OPENING DRIVER DOOR · ENGINE FIRED UP · SAFEHOUSE UNLOCKED
+          </div>
+          <p className="mt-1.5 font-display italic font-bold text-base sm:text-xl text-white">
+            &ldquo;Clean choice. Roll it into the main bay—now let&apos;s pull up the 15 drivers standing between you and your stolen BMW M3 GTR.&rdquo;
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between p-4 sm:p-6">
+      {/* Subtle scrims so the 3D spotlight turntable car shines clearly in the upper/center viewport */}
+      <div
+        className="pointer-events-none fixed inset-x-0 top-0 h-32 -z-10"
+        style={{ background: 'linear-gradient(to bottom, rgba(6,8,14,0.90), rgba(6,8,14,0))' }}
+      />
+      <div
+        className="pointer-events-none fixed inset-x-0 bottom-0 h-[58vh] -z-10"
+        style={{ background: 'linear-gradient(to top, rgba(6,8,14,0.98) 44%, rgba(6,8,14,0.74) 80%, rgba(6,8,14,0))' }}
+      />
+
+      {/* Top Underground Safehouse & Ally Briefing Bar */}
+      <div className="pointer-events-auto mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 border border-white/14 bg-[#090d16]/94 px-5 py-3.5">
+        <div className="min-w-0">
+          <div className="text-[11px] font-mono-num font-bold uppercase tracking-[0.2em] text-[#D2372A]">
+            Act 3 · Hidden Underground Safehouse &amp; Starter Showroom
+          </div>
+          <h2 className="font-display italic font-extrabold text-2xl sm:text-3xl text-white uppercase tracking-tight leading-none mt-0.5">
+            Select Your First Street Machine
+          </h2>
+        </div>
+        <div className="flex items-center gap-4 font-mono-num text-xs">
+          <div className="text-right">
+            <div className="text-[10px] text-zinc-400 uppercase">CASH STASH</div>
+            <div className="text-base font-black text-[#c8ff00]">${cash.toLocaleString()}</div>
+          </div>
+          <div className="h-7 w-px bg-zinc-700" />
+          <div className="text-right">
+            <div className="text-[10px] text-zinc-400 uppercase">AFTER BUY</div>
+            <div className="text-base font-black text-cyan-300">${remainingAfter.toLocaleString()}</div>
+          </div>
+          {onSkipIntro && (
+            <button
+              type="button"
+              onClick={onSkipIntro}
+              className="border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-bold text-zinc-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer whitespace-nowrap"
             >
-              <div>
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#141b29] border border-white/12 flex items-center justify-center p-1.5 shrink-0">
-                    <BrandLogo brand={car.brand} size={28} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-mono-num text-slate-400 uppercase truncate">
-                      {car.brand}
-                    </div>
-                    <div className="font-display italic font-extrabold text-2xl text-white uppercase leading-none mt-0.5 truncate">
-                      {car.name}
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-4 space-y-2 text-xs font-mono-num text-slate-300">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">TOP SPEED</span>
-                    <span className="text-white font-semibold">{car.baseTopSpeed} MPH</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">ACCEL</span>
-                    <span className="text-white font-semibold">{car.baseAccel}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">HANDLING</span>
-                    <span className="text-[#38bdf8] font-semibold">{car.baseHandling}</span>
-                  </div>
-                </div>
-              </div>
-              <button
-                onClick={() => onPick(car.id)}
-                className="mt-5 w-full py-2.5 rounded-xl bg-[#ff2e4c] hover:bg-[#ff4763] text-white font-display italic font-bold text-sm uppercase tracking-wider transition-colors cursor-pointer"
-              >
-                Buy · ${car.price.toLocaleString()}
-              </button>
+              Skip Cutscene
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom Dock: Mia's Tablet Briefing + 3 Spotlight Bay Spec Cards */}
+      <div className="pointer-events-auto mx-auto w-full max-w-5xl border border-white/14 bg-[#080c15]/95 p-5 shadow-2xl">
+        <div className="mb-4 flex flex-wrap items-center gap-3.5 border border-cyan-400/35 bg-[#0d1522] px-4 py-2.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center border border-cyan-400/50 bg-cyan-950 font-display italic font-black text-sm text-cyan-300">
+            MT
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 text-[10px] font-mono-num font-bold uppercase tracking-wider">
+              <span className="text-cyan-300">Mia Townsend · Safehouse Tablet</span>
+              <span className="text-zinc-600">·</span>
+              <span className="text-zinc-400">3 Spotlight Bays Ready</span>
             </div>
-          ))}
+            <p className="mt-0.5 text-xs sm:text-sm text-zinc-200">
+              &ldquo;Razor stole your BMW M3 GTR, but you still have ${cash.toLocaleString()} on hand. Check the tablet and pick one of these three entry-level street cars to climb back from the bottom.&rdquo;
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+          {starters.map((car, idx) => {
+            const isSelected = car.id === selectedCar?.id;
+            const canAfford = cash >= car.price;
+            const kmh = Math.round(car.baseTopSpeed * 1.609);
+            return (
+              <div
+                key={car.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => handleSelect(car.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleSelect(car.id);
+                  }
+                }}
+                className={`p-4 rounded-xl border flex flex-col justify-between transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-[#121928] border-amber-400 shadow-[0_0_24px_rgba(245,158,11,0.22)]'
+                    : 'bg-[#0c111b] border-white/12 hover:border-white/30'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-lg bg-[#141b29] border border-white/12 flex items-center justify-center p-1 shrink-0">
+                        <BrandLogo brand={car.brand} size={24} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-mono-num text-slate-400 uppercase truncate">
+                          BAY 0{idx + 1} · {car.brand}
+                        </div>
+                        <div className="font-display italic font-extrabold text-xl text-white uppercase leading-none mt-0.5 truncate">
+                          {car.name}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="font-mono-num text-sm font-black text-[#c8ff00] shrink-0">
+                      ${car.price.toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="mt-3.5 space-y-2 text-[11px] font-mono-num text-slate-300">
+                    <div>
+                      <div className="flex justify-between mb-0.5">
+                        <span className="text-slate-400">TOP SPEED</span>
+                        <span className="text-white font-semibold">{kmh} KM/H</span>
+                      </div>
+                      <div className="h-1 w-full bg-zinc-800">
+                        <div className="h-full bg-cyan-400" style={{ width: `${Math.min(100, (kmh / 300) * 100)}%` }} />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex justify-between mb-0.5">
+                        <span className="text-slate-400">ACCELERATION</span>
+                        <span className="text-white font-semibold">{car.baseAccel}/100</span>
+                      </div>
+                      <div className="h-1 w-full bg-zinc-800">
+                        <div className="h-full bg-amber-400" style={{ width: `${car.baseAccel}%` }} />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex justify-between mb-0.5">
+                        <span className="text-slate-400">HANDLING</span>
+                        <span className="text-[#38bdf8] font-semibold">{car.baseHandling}/100</span>
+                      </div>
+                      <div className="h-1 w-full bg-zinc-800">
+                        <div className="h-full bg-emerald-400" style={{ width: `${car.baseHandling}%` }} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!canAfford}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleConfirmBuy(car.id);
+                  }}
+                  className={`mt-4 w-full py-2.5 rounded-lg font-display italic font-bold text-xs uppercase tracking-wider transition-colors ${
+                    canAfford
+                      ? isSelected
+                        ? 'bg-[#D2372A] hover:bg-[#e54436] text-white cursor-pointer'
+                        : 'bg-zinc-800 hover:bg-[#D2372A] text-white cursor-pointer'
+                      : 'bg-zinc-900 text-zinc-600 cursor-not-allowed'
+                  }`}
+                >
+                  Buy &amp; Fire Up · ${car.price.toLocaleString()}
+                </button>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

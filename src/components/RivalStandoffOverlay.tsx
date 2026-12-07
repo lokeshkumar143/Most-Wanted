@@ -44,8 +44,16 @@ export const RivalStandoffOverlay: React.FC<RivalStandoffOverlayProps> = ({
         </button>
       </div>
 
-      {/* Center Dramatic Launch Countdown Stamp */}
+      {/* Center Dramatic Launch Countdown Stamp & Pink-Slip Rule Banner */}
       <div className="flex flex-col items-center justify-center px-4">
+        {standoff.stakesLabel && (
+          <div className="mb-3 -skew-x-12 border-2 border-[#ff2e4c] bg-[#1a070c]/95 px-5 py-1.5 shadow-[0_0_28px_rgba(255,46,76,0.5)]">
+            <div className="skew-x-12 flex items-center gap-2 text-xs sm:text-sm font-mono-num font-black uppercase tracking-[0.2em] text-amber-300">
+              <ShieldAlert className="h-4 w-4 text-[#ff2e4c]" />
+              <span>{standoff.stakesLabel}</span>
+            </div>
+          </div>
+        )}
         <div
           className={`font-display italic font-black tracking-tight transition-transform duration-150 ${
             isGo

@@ -7,7 +7,9 @@ import {
   StarterCarPickerModal,
   StoryBeatModal,
 } from './components/CareerOverlays';
+import { Act2CutsceneOverlay } from './components/Act2CutsceneOverlay';
 import { BlacklistDashboardModal } from './components/BlacklistDashboardModal';
+import { BlacklistRevealOverlay } from './components/BlacklistRevealOverlay';
 import { GameHud } from './components/GameHud';
 import { LoadingScreen } from './components/LoadingScreen';
 import { RivalStandoffOverlay } from './components/RivalStandoffOverlay';
@@ -15,7 +17,7 @@ import { SafehouseModal, type SafehouseTab } from './components/SafehouseModal';
 import { StoryIntroModal } from './components/StoryIntroModal';
 import { TitleScreen } from './components/TitleScreen';
 import { WorldMapModal } from './components/WorldMapModal';
-import { getRivalIntel } from './game/blacklistIntel';
+import { getRivalIntel, getRivalMapPosition } from './game/blacklistIntel';
 import {
   createOwnedCar,
   generateRewardMarkers,
@@ -37,7 +39,7 @@ import {
   UPGRADE_COSTS,
 } from './game/data';
 import { parseUploadedMapFile, type CustomMapTrack } from './game/customMapParser';
-import { MostWantedEngine } from './game/engine';
+import { MostWantedEngine, type Act2CutsceneStage } from './game/engine';
 import { getOutgoingHeadingFromNode } from './game/rockportGraph';
 import type {
   BlacklistRival,
@@ -49,6 +51,7 @@ import type {
   GarageCameraAngle,
   GarageFeedbackCue,
   HudSnapshot,
+  OpeningMissionProgress,
   PursuitEndResult,
   RaceEvent,
   RaceFinishResult,
@@ -62,6 +65,8 @@ type OverlayState =
   | { kind: 'loading' }
   | { kind: 'title' }
   | { kind: 'storyIntro'; nextAction: 'career' | 'title' }
+  | { kind: 'act2Cutscene' }
+  | { kind: 'blacklistReveal'; starterCarName: string }
   | { kind: 'blacklist'; returnTo: 'title' | 'playing' }
   | { kind: 'playing' }
   | { kind: 'pause' }
@@ -96,6 +101,7 @@ export default function App() {
 
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [muted, setMuted] = useState(false);
+  const [openingMission, setOpeningMission] = useState<OpeningMissionProgress | null>(null);
   const lastEventRef = useRef<RaceEvent | null>(null);
   const lastChallengeRef = useRef<ChallengeMission | null>(null);
 
@@ -158,17 +164,29 @@ export default function App() {
     if (!eng) return;
     if (mapModalOpen) {
       eng.setViewMode(
-        overlay.kind === 'title' || overlay.kind === 'loading' || overlay.kind === 'storyIntro'
+        overlay.kind === 'title' || overlay.kind === 'loading'
           ? 'title'
-          : 'paused',
+          : overlay.kind === 'storyIntro'
+            ? 'prologue'
+            : 'paused',
       );
       return;
     }
-    if (overlay.kind === 'title' || overlay.kind === 'loading' || overlay.kind === 'storyIntro') {
+    if (overlay.kind === 'title' || overlay.kind === 'loading') {
       eng.setViewMode('title');
+    } else if (overlay.kind === 'storyIntro') {
+      eng.setViewMode('prologue');
+    } else if (overlay.kind === 'act2Cutscene') {
+      eng.setViewMode('cutscene');
+    } else if (overlay.kind === 'starterPick') {
+      eng.setViewMode('showroom');
     } else if (overlay.kind === 'playing') {
       eng.setViewMode('playing');
-    } else if (overlay.kind === 'safehouse' || overlay.kind === 'blacklist') {
+    } else if (
+      overlay.kind === 'safehouse' ||
+      overlay.kind === 'blacklist' ||
+      overlay.kind === 'blacklistReveal'
+    ) {
       eng.setViewMode('garage');
     } else {
       eng.setViewMode('paused');
@@ -284,6 +302,17 @@ export default function App() {
       },
       onInteractPrompt: (prompt) => {
         if (prompt.type === 'rival' && prompt.rivalRank) {
+          const curTarget = careerRef.current.currentTargetRank;
+          const alreadyBeaten = careerRef.current.defeatedRanks.includes(prompt.rivalRank);
+          if (!alreadyBeaten && curTarget > 0 && prompt.rivalRank < curTarget) {
+            engineRef.current?.showBanner(
+              `BLACKLIST #${prompt.rivalRank} LOCKED — DEFEAT #${curTarget} FIRST!`,
+              'red',
+              2.8,
+            );
+            setOverlay({ kind: 'blacklist', returnTo: 'playing' });
+            return;
+          }
           const rival = BLACKLIST_RIVALS.find((r) => r.rank === prompt.rivalRank);
           const bossEv =
             RACE_EVENTS.find((e) => e.bossRank === prompt.rivalRank) ??
@@ -307,14 +336,17 @@ export default function App() {
         }
       },
       onRaceFinish: (result) => {
-        // Handle Prologue Razor Sabotage sequence -> Chapter 2 Betrayal!
+        // Act 1 Finale: Sabotaged BMW M3 GTR stalls -> Launch live 3D Act 2 Cutscene (Razor Taunt -> Police Ambush -> Mia Rescue -> Escape -> Safehouse Arrival)
         if (result.isPrologueRazor) {
           commitCareer((prev) => ({
             ...prev,
             started: true,
+            storyIntroSeen: true,
+            cash: Math.max(25000, prev.cash),
             storyChapter: 'ch2_betrayal',
           }));
-          setOverlay({ kind: 'story', chapter: 'ch2_betrayal' });
+          engineRef.current?.startAct2Cutscene();
+          setOverlay({ kind: 'act2Cutscene' });
           return;
         }
 
@@ -499,10 +531,17 @@ export default function App() {
     };
   }, [commitCareer, evaluateMilestones]);
 
-  // Keep 3D active vehicle mesh synced whenever active car or overlay exits garage preview
+  // Keep 3D active vehicle mesh synced whenever active car or overlay exits garage/lot/prologue/cutscene preview
   const activeCar = getActiveCar(career);
   useEffect(() => {
-    if (overlay.kind !== 'safehouse' && overlay.kind !== 'blacklist') {
+    if (
+      overlay.kind !== 'safehouse' &&
+      overlay.kind !== 'blacklist' &&
+      overlay.kind !== 'storyIntro' &&
+      overlay.kind !== 'starterPick' &&
+      overlay.kind !== 'act2Cutscene' &&
+      overlay.kind !== 'blacklistReveal'
+    ) {
       engineRef.current?.rebuildPlayerCar(activeCar);
     }
   }, [activeCar, overlay.kind]);
@@ -511,6 +550,66 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setDefeatedBlacklistRanks(career.defeatedRanks, career.currentTargetRank);
   }, [career.defeatedRanks, career.currentTargetRank]);
+
+  // Track Opening Shakedown Mission objectives live while driving
+  useEffect(() => {
+    if (!hud || !openingMission?.active || overlay.kind !== 'playing' || hud.race || hud.pursuit.stage !== 'none') {
+      return;
+    }
+    const speedHit = openingMission.speedRunDone || hud.speedKmh >= 150;
+    const stuntHit = openingMission.stuntDone || hud.driftScore >= 350 || hud.totalStuntScore >= 350;
+    const distToWp = Math.hypot(hud.playerX - openingMission.waypointX, hud.playerZ - openingMission.waypointZ);
+    const wpHit = openingMission.waypointDone || distToWp < 48;
+
+    if (
+      speedHit === openingMission.speedRunDone &&
+      stuntHit === openingMission.stuntDone &&
+      wpHit === openingMission.waypointDone
+    ) {
+      return;
+    }
+
+    if (speedHit && !openingMission.speedRunDone) {
+      engineRef.current?.sound.playChime('checkpoint');
+      engineRef.current?.showBanner('SHAKEDOWN: 150 KM/H SPEED RUN CLEARED!', 'cyan', 2.2);
+    } else if (stuntHit && !openingMission.stuntDone) {
+      engineRef.current?.sound.playChime('checkpoint');
+      engineRef.current?.showBanner('SHAKEDOWN: FIRST STREET DRIFT / STUNT CLEARED!', 'amber', 2.2);
+    } else if (wpHit && !openingMission.waypointDone) {
+      engineRef.current?.sound.playChime('checkpoint');
+      engineRef.current?.setGpsTarget(null);
+      engineRef.current?.showBanner(`WAYPOINT REACHED · ${openingMission.waypointLabel.toUpperCase()}!`, 'emerald', 2.4);
+    }
+
+    const allDone = speedHit && stuntHit && wpHit;
+    if (allDone) {
+      setOpeningMission({
+        ...openingMission,
+        speedRunDone: true,
+        stuntDone: true,
+        waypointDone: true,
+        active: false,
+      });
+      commitCareer((prev) => ({
+        ...prev,
+        openingMissionDone: true,
+        cash: prev.cash + 10000,
+        rep: prev.rep + 2500,
+      }));
+      engineRef.current?.showBanner(
+        `SHAKEDOWN COMPLETE · +$10,000 & +2,500 REP — WELCOME, ${careerRef.current.driverCallsign}!`,
+        'emerald',
+        3.6,
+      );
+    } else {
+      setOpeningMission({
+        ...openingMission,
+        speedRunDone: speedHit,
+        stuntDone: stuntHit,
+        waypointDone: wpHit,
+      });
+    }
+  }, [hud, openingMission, overlay.kind, commitCareer]);
 
   // Global keyboard shortcuts: M to mute audio, Tab to toggle Rockport World Map
   useEffect(() => {
@@ -537,57 +636,152 @@ export default function App() {
     setMuted(engineRef.current.sound.toggleMute());
   }, []);
 
+  const handleOpenPrologue = useCallback((nextAction: 'career' | 'title') => {
+    const eng = engineRef.current;
+    eng?.sound.unlock();
+    setWeatherMode('night');
+    eng?.setWeatherMode('night');
+    const m3Spec = getCarSpec('bmw_m3_gtr');
+    eng?.previewVehicle(m3Spec, m3Spec.defaultVisuals, {
+      engine: 4,
+      transmission: 4,
+      turbo: 4,
+      suspension: 4,
+      brakes: 4,
+      tyres: 4,
+      nitrous: 4,
+    });
+    const prologueEv = RACE_EVENTS.find((e) => e.id === 'prologue_razor');
+    if (prologueEv && prologueEv.waypoints.length >= 2) {
+      const s0 = prologueEv.waypoints[0];
+      const s1 = prologueEv.waypoints[1];
+      eng?.teleportTo(s0.x, s0.z, Math.atan2(s1.x - s0.x, s1.z - s0.z));
+    }
+    setOverlay({ kind: 'storyIntro', nextAction });
+  }, []);
+
+  const handleOpenStarterCarLot = useCallback(() => {
+    engineRef.current?.startAct3Showroom();
+    setOverlay({ kind: 'starterPick' });
+  }, []);
+
   const handleStartCareer = useCallback(() => {
     engineRef.current?.sound.unlock();
-    if (!career.storyIntroSeen && !career.prologueDone) {
-      setOverlay({ kind: 'storyIntro', nextAction: 'career' });
-    } else if (!career.prologueDone) {
-      setOverlay({ kind: 'story', chapter: 'ch1_arrival' });
+    if (!career.prologueDone) {
+      handleOpenPrologue('career');
     } else if (career.finalEscapeActive && !career.finalEscapeDone) {
       setOverlay({ kind: 'story', chapter: 'ch7_escape' });
     } else {
       setOverlay({ kind: 'playing' });
     }
-  }, [career.storyIntroSeen, career.prologueDone, career.finalEscapeActive, career.finalEscapeDone]);
+  }, [career.prologueDone, career.finalEscapeActive, career.finalEscapeDone, handleOpenPrologue]);
 
-  const handleCompleteStoryIntro = useCallback(
-    (nextAction: 'career' | 'title') => {
-      commitCareer((prev) => (prev.storyIntroSeen ? prev : { ...prev, storyIntroSeen: true }));
-      if (nextAction === 'career') {
-        if (!careerRef.current.prologueDone) {
-          setOverlay({ kind: 'story', chapter: 'ch1_arrival' });
-        } else {
-          setOverlay({ kind: 'playing' });
-        }
-      } else {
-        setOverlay({ kind: 'title' });
-      }
+  const handlePrologueBeatChange = useCallback((beat: number) => {
+    engineRef.current?.setPrologueBeat(beat);
+  }, []);
+
+  const handleStartPinkSlipRace = useCallback(
+    (callsign: string) => {
+      const eng = engineRef.current;
+      eng?.sound.unlock();
+      const existingM3 = careerRef.current.ownedCars.find((c) => c.specId === 'bmw_m3_gtr');
+      const heroM3 = existingM3 ?? createOwnedCar('bmw_m3_gtr', undefined, true);
+      commitCareer((prev) => ({
+        ...prev,
+        started: true,
+        storyIntroSeen: true,
+        driverCallsign: callsign,
+        cash: prev.prologueDone ? prev.cash : 25000,
+        ownedCars: existingM3 ? prev.ownedCars : [heroM3, ...prev.ownedCars],
+        activeCarId: heroM3.instanceId,
+      }));
+      const prologueEv = RACE_EVENTS.find((e) => e.id === 'prologue_razor')!;
+      lastEventRef.current = prologueEv;
+      lastChallengeRef.current = null;
+      eng?.startRaceEvent(prologueEv, heroM3);
+      setOverlay({ kind: 'playing' });
     },
     [commitCareer],
   );
 
+  const handleSkipPrologue = useCallback(
+    (callsign?: string) => {
+      const eng = engineRef.current;
+      eng?.sound.unlock();
+      eng?.endAct2Cutscene();
+      eng?.endAct3Showroom();
+      eng?.cancelCurrentActivity();
+      commitCareer((prev) => ({
+        ...prev,
+        started: true,
+        storyIntroSeen: true,
+        driverCallsign: callsign ?? prev.driverCallsign,
+        cash: prev.prologueDone ? prev.cash : Math.max(25000, prev.cash),
+      }));
+      if (careerRef.current.prologueDone) {
+        setOverlay({ kind: 'playing' });
+      } else {
+        handleOpenStarterCarLot();
+      }
+    },
+    [commitCareer, handleOpenStarterCarLot],
+  );
+
+  const handleAct2StageChange = useCallback((stage: Act2CutsceneStage) => {
+    engineRef.current?.setAct2CutsceneStage(stage);
+  }, []);
+
+  const handleCompleteAct2Cutscene = useCallback(() => {
+    engineRef.current?.endAct2Cutscene();
+    handleOpenStarterCarLot();
+  }, [handleOpenStarterCarLot]);
+
+  const handleRollOutToTarget15 = useCallback((overrideCar?: ReturnType<typeof createOwnedCar>) => {
+    const eng = engineRef.current;
+    eng?.sound.unlock();
+    const car = overrideCar ?? getActiveCar(careerRef.current);
+    const pos = getRivalMapPosition(15);
+    const intel = getRivalIntel(15);
+    eng?.startSafehouseRollout(car, pos.x, pos.z, `#15 Sonny · ${intel.territoryLabel}`);
+    setOverlay({ kind: 'playing' });
+  }, []);
+
+  const handleQuickStartFromShowroom = useCallback(() => {
+    const spec = getCarSpec('golf_gti');
+    const starter = createOwnedCar('golf_gti');
+    commitCareer((prev) => ({
+      ...prev,
+      started: true,
+      prologueDone: true,
+      storyIntroSeen: true,
+      storyChapter: 'ch4_climb',
+      currentTargetRank: 15,
+      cash: Math.max(3000, prev.cash - spec.price),
+      ownedCars: [starter],
+      activeCarId: starter.instanceId,
+    }));
+    handleRollOutToTarget15(starter);
+  }, [commitCareer, handleRollOutToTarget15]);
+
   const handleEnterFreeRoam = useCallback(() => {
     engineRef.current?.sound.unlock();
     if (!career.prologueDone) {
-      setOverlay({ kind: 'starterPick' });
+      handleOpenStarterCarLot();
     } else {
       setOverlay({ kind: 'playing' });
     }
-  }, [career.prologueDone]);
+  }, [career.prologueDone, handleOpenStarterCarLot]);
 
   const handleStoryContinue = useCallback(
     (chapter: StoryChapterId) => {
       engineRef.current?.sound.unlock();
       if (chapter === 'ch1_arrival') {
-        // Launch Prologue Razor race in the BMW M3 GTR!
-        const prologueEv = RACE_EVENTS.find((e) => e.id === 'prologue_razor')!;
-        lastEventRef.current = prologueEv;
-        engineRef.current?.startRaceEvent(prologueEv, getActiveCar(careerRef.current));
-        setOverlay({ kind: 'playing' });
-      } else if (chapter === 'ch2_betrayal') {
-        setOverlay({ kind: 'story', chapter: 'ch3_restart' });
-      } else if (chapter === 'ch3_restart') {
-        setOverlay({ kind: 'starterPick' });
+        handleStartPinkSlipRace(careerRef.current.driverCallsign);
+      } else if (chapter === 'ch2_betrayal' || chapter === 'ch3_restart') {
+        handleOpenStarterCarLot();
+      } else if (chapter === 'ch4_climb') {
+        const curSpec = getCarSpec(getActiveCar(careerRef.current).specId);
+        setOverlay({ kind: 'blacklistReveal', starterCarName: `${curSpec.brand} ${curSpec.name}` });
       } else if (chapter === 'ch6_mia') {
         setOverlay({ kind: 'story', chapter: 'ch7_escape' });
       } else if (chapter === 'ch7_escape') {
@@ -600,7 +794,7 @@ export default function App() {
         setOverlay({ kind: 'playing' });
       }
     },
-    [],
+    [handleOpenStarterCarLot, handleStartPinkSlipRace],
   );
 
   const handlePickStarterCar = useCallback(
@@ -611,8 +805,10 @@ export default function App() {
         ...prev,
         started: true,
         prologueDone: true,
+        storyIntroSeen: true,
         storyChapter: 'ch4_climb',
-        cash: Math.max(5000, prev.cash - spec.price),
+        currentTargetRank: 15,
+        cash: Math.max(3000, prev.cash - spec.price),
         ownedCars: [starter],
         activeCarId: starter.instanceId,
       }));
@@ -622,7 +818,10 @@ export default function App() {
         SAFEHOUSE_POS.z,
         getOutgoingHeadingFromNode('rw_safehouse'),
       );
-      setOverlay({ kind: 'story', chapter: 'ch4_climb' });
+      setOverlay({
+        kind: 'blacklistReveal',
+        starterCarName: `${spec.brand} ${spec.name}`,
+      });
     },
     [commitCareer],
   );
@@ -834,6 +1033,17 @@ export default function App() {
 
   const handleChallengeRivalByRank = useCallback(
     (rank: number) => {
+      const curTarget = careerRef.current.currentTargetRank;
+      const alreadyBeaten = careerRef.current.defeatedRanks.includes(rank);
+      if (!alreadyBeaten && curTarget > 0 && rank < curTarget) {
+        engineRef.current?.showBanner(
+          `BLACKLIST #${rank} LOCKED — DEFEAT #${curTarget} FIRST!`,
+          'red',
+          2.8,
+        );
+        setOverlay({ kind: 'blacklist', returnTo: 'playing' });
+        return;
+      }
       const bossEv =
         RACE_EVENTS.find((e) => e.bossRank === rank) ??
         RACE_EVENTS.find((e) => e.isBossEvent);
@@ -877,8 +1087,12 @@ export default function App() {
   }, []);
 
   const handleLoadingComplete = useCallback(() => {
-    setOverlay({ kind: 'title' });
-  }, []);
+    if (!careerRef.current.storyIntroSeen) {
+      handleOpenPrologue('career');
+    } else {
+      setOverlay({ kind: 'title' });
+    }
+  }, [handleOpenPrologue]);
 
   const activeSpec = getCarSpec(activeCar.specId);
   const liveWeatherMode = hud?.weather?.mode ?? weatherMode;
@@ -901,7 +1115,8 @@ export default function App() {
           onContinueCareer={handleStartCareer}
           onNewCareer={() => {
             handleResetCareer();
-            setOverlay({ kind: 'storyIntro', nextAction: 'career' });
+            setOpeningMission(null);
+            handleOpenPrologue('career');
           }}
           onFreeRoam={handleEnterFreeRoam}
           onOpenGarage={() => {
@@ -913,8 +1128,7 @@ export default function App() {
             setOverlay({ kind: 'blacklist', returnTo: 'title' });
           }}
           onOpenStoryIntro={() => {
-            engineRef.current?.sound.unlock();
-            setOverlay({ kind: 'storyIntro', nextAction: 'title' });
+            handleOpenPrologue('title');
           }}
           onOpenChallenges={() => {
             engineRef.current?.sound.unlock();
@@ -926,8 +1140,42 @@ export default function App() {
 
       {overlay.kind === 'storyIntro' && (
         <StoryIntroModal
-          onComplete={() => handleCompleteStoryIntro(overlay.nextAction)}
-          onSkip={() => handleCompleteStoryIntro(overlay.nextAction)}
+          initialCallsign={career.driverCallsign}
+          onBeatChange={handlePrologueBeatChange}
+          onRevEngine={() => {
+            engineRef.current?.sound.unlock();
+            engineRef.current?.triggerPrologueRev();
+          }}
+          onStartPinkSlipRace={handleStartPinkSlipRace}
+          onSkipPrologue={handleSkipPrologue}
+        />
+      )}
+
+      {overlay.kind === 'act2Cutscene' && (
+        <Act2CutsceneOverlay
+          onStageChange={handleAct2StageChange}
+          onComplete={handleCompleteAct2Cutscene}
+          onSkipIntro={() => handleSkipPrologue()}
+        />
+      )}
+
+      {overlay.kind === 'blacklistReveal' && (
+        <BlacklistRevealOverlay
+          starterCarName={overlay.starterCarName}
+          onBassHit={(intensity) => {
+            engineRef.current?.sound.unlock();
+            engineRef.current?.sound.playBassImpact(intensity);
+          }}
+          onMetalSlam={() => {
+            engineRef.current?.sound.unlock();
+            engineRef.current?.sound.playMetalSlam();
+          }}
+          onPreviewRivalCar={(spec, visuals, rank) => {
+            engineRef.current?.previewVehicle(spec, visuals);
+            engineRef.current?.setRivalStancePreview(rank, visuals.paintColor, visuals.secondaryColor);
+          }}
+          onRollOut={() => handleRollOutToTarget15()}
+          onOpenFullBoard={() => setOverlay({ kind: 'blacklist', returnTo: 'playing' })}
         />
       )}
 
@@ -939,6 +1187,9 @@ export default function App() {
             setOverlay({ kind: overlay.returnTo });
           }}
           onChallengeRival={(_rival, ev) => {
+            handleLaunchEvent(ev);
+          }}
+          onLaunchQualifyingRace={(ev) => {
             handleLaunchEvent(ev);
           }}
           onTrackRivalGps={(rival, x, z, label) => {
@@ -995,6 +1246,11 @@ export default function App() {
             engineRef.current?.cancelCurrentActivity();
             engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
           }}
+          onSkipPrologue={() => handleSkipPrologue()}
+          openingMission={openingMission}
+          onDismissOpeningMission={() =>
+            setOpeningMission((prev) => (prev ? { ...prev, active: false } : null))
+          }
         />
       )}
 
@@ -1071,15 +1327,32 @@ export default function App() {
           beat={STORY_BEATS[overlay.chapter]}
           onContinue={() => handleStoryContinue(overlay.chapter)}
           onSkipToFreeRoam={
-            overlay.chapter === 'ch1_arrival'
-              ? () => setOverlay({ kind: 'starterPick' })
+            overlay.chapter === 'ch1_arrival' ? () => handleSkipPrologue() : undefined
+          }
+          secondaryCta={
+            overlay.chapter === 'ch4_climb'
+              ? {
+                  label: 'Open Safehouse Garage',
+                  onClick: () => setOverlay({ kind: 'safehouse', tab: 'garage' }),
+                }
               : undefined
           }
         />
       )}
 
       {overlay.kind === 'starterPick' && (
-        <StarterCarPickerModal cash={career.cash} onPick={handlePickStarterCar} />
+        <StarterCarPickerModal
+          cash={career.cash}
+          onPick={handlePickStarterCar}
+          onPreviewSpec={(specId) => {
+            engineRef.current?.selectAct3Starter(specId);
+          }}
+          onIgnitionRev={(specId) => {
+            engineRef.current?.sound.unlock();
+            engineRef.current?.startAct3StarterBoarding(specId);
+          }}
+          onSkipIntro={handleQuickStartFromShowroom}
+        />
       )}
 
       {overlay.kind === 'rewards' && (

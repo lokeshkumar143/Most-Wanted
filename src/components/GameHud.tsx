@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
   CloudRain,
   Flag,
   Flame,
@@ -16,6 +17,7 @@ import {
   Volume2,
   VolumeX,
   Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import type { CustomMapTrack } from '../game/customMapParser';
@@ -40,7 +42,13 @@ import {
 } from '../game/routeAnalysis';
 import { getActiveCar } from '../game/career';
 import { getCarSpec } from '../game/data';
-import type { CameraMode, CareerState, HudSnapshot, WeatherMode } from '../game/types';
+import type {
+  CameraMode,
+  CareerState,
+  HudSnapshot,
+  OpeningMissionProgress,
+  WeatherMode,
+} from '../game/types';
 import { BrandLogo } from './BrandLogo';
 import { TurnDirectionIcon } from './TurnDirectionIcon';
 
@@ -64,6 +72,9 @@ interface GameHudProps {
   onTriggerPursuit: () => void;
   onInteractPrompt: (prompt: NonNullable<HudSnapshot['nearbyPrompt']>) => void;
   onCancelActivity: () => void;
+  onSkipPrologue?: () => void;
+  openingMission?: OpeningMissionProgress | null;
+  onDismissOpeningMission?: () => void;
 }
 
 const CAMERA_TOGGLE_OPTIONS: Array<{ mode: CameraMode; label: string }> = [
@@ -115,6 +126,9 @@ export function GameHud({
   onTriggerPursuit,
   onInteractPrompt,
   onCancelActivity,
+  onSkipPrologue,
+  openingMission = null,
+  onDismissOpeningMission,
 }: GameHudProps) {
   const hudUploadInputRef = useRef<HTMLInputElement | null>(null);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -885,8 +899,9 @@ export function GameHud({
 
       {/* TOP BAR: Minimal Utility Strip (Left) | Weather + Fading Zone Banner (Center) | Score Multiplier + Camera Toggle + Pause (Right) */}
       <div className="relative flex items-start justify-between gap-3">
-        {/* Top-Left Minimal Action Bar — spaced cleanly right of the platform Preview pill */}
-        <div className="pointer-events-auto ml-24 sm:ml-28 flex items-center bg-[#090d15]/90 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/10">
+        {/* Top-Left Stack: Minimal Action Bar + Optional Opening Shakedown Objective Card */}
+        <div className="ml-24 sm:ml-28 flex flex-col items-start gap-2">
+        <div className="pointer-events-auto flex items-center bg-[#090d15]/90 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/10">
           <input
             ref={hudUploadInputRef}
             type="file"
@@ -960,6 +975,70 @@ export function GameHud({
           >
             {muted ? <VolumeX className="w-3.5 h-3.5 text-[#ff2e4c]" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
+        </div>
+
+        {openingMission?.active && !hud.race && hud.pursuit.stage === 'none' && (
+          <div className="pointer-events-auto w-[275px] bg-[#080c15]/92 border border-white/14 rounded-lg px-3.5 py-2.5 shadow-lg">
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+              <div className="text-[11px] font-bold text-amber-400 truncate">
+                {career.driverCallsign} · First Shakedown
+              </div>
+              {onDismissOpeningMission && (
+                <button
+                  type="button"
+                  onClick={onDismissOpeningMission}
+                  aria-label="Hide shakedown objective"
+                  className="text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="mt-2 space-y-1.5 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className={openingMission.speedRunDone ? 'text-emerald-400 line-through' : 'text-zinc-200'}>
+                  Hit 150 KM/H speed run
+                </span>
+                {openingMission.speedRunDone ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                ) : (
+                  <span className="font-mono-num text-zinc-400 shrink-0">{hud.speedKmh}/150</span>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className={openingMission.stuntDone ? 'text-emerald-400 line-through' : 'text-zinc-200'}>
+                  Pull a drift or stunt (350 pts)
+                </span>
+                {openingMission.stuntDone ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                ) : (
+                  <span className="font-mono-num text-zinc-400 shrink-0">
+                    {Math.min(350, Math.max(hud.driftScore, hud.totalStuntScore))}/350
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className={`truncate ${openingMission.waypointDone ? 'text-emerald-400 line-through' : 'text-cyan-300'}`}>
+                  Reach {openingMission.waypointLabel}
+                </span>
+                {openingMission.waypointDone ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                ) : (
+                  <span className="font-mono-num text-cyan-300 shrink-0">
+                    {formatDist(
+                      Math.round(
+                        Math.hypot(
+                          hud.playerX - openingMission.waypointX,
+                          hud.playerZ - openingMission.waypointZ,
+                        ),
+                      ),
+                    )}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
         </div>
 
         {/* TOP-CENTER: Weather & Time-of-Day Toggle Bar + Fading Zone Banner + Active Event Telemetry */}
@@ -1154,6 +1233,23 @@ export function GameHud({
                 )}
               </div>
 
+              {hud.race.isPrologueSabotage && (
+                <div className="mt-2 pt-1.5 border-t border-[#ff2e4c]/35 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num">
+                  <span className="font-bold text-amber-300 uppercase tracking-wider">
+                    PINK-SLIP STAKES · WINNER TAKES LOSER&apos;S CAR
+                  </span>
+                  {onSkipPrologue && (
+                    <button
+                      type="button"
+                      onClick={onSkipPrologue}
+                      className="pointer-events-auto border border-zinc-600 bg-zinc-900 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer"
+                    >
+                      Skip Prologue
+                    </button>
+                  )}
+                </div>
+              )}
+
               {hud.race.type === 'drag' && (
                 <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between gap-3 text-[11px] font-mono-num">
                   <span
@@ -1175,6 +1271,60 @@ export function GameHud({
                   <span className="text-[#94a3b8]">GEAR {hud.gear}/6</span>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Act 1 Scripted Sabotage Live Mechanical Warning Telemetry */}
+          {hud.race?.sabotageTriggered && (hud.race.sabotageStage ?? 0) > 0 && (
+            <div className="w-full border-2 border-[#ff2e4c] bg-[#1a060b]/95 px-4 py-2.5 shadow-[0_0_28px_rgba(255,46,76,0.55)]">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 shrink-0 text-[#ff2e4c]" />
+                  <span className="font-display italic font-black text-sm sm:text-base uppercase tracking-wider text-white">
+                    {hud.race.sabotageWarning || 'ENGINE FAILURE DETECTED'}
+                  </span>
+                </div>
+                <span className="font-mono-num text-[11px] font-black text-amber-300 shrink-0">
+                  {hud.race.sabotageStage === 3
+                    ? '0 PSI · STALLED'
+                    : hud.race.sabotageStage === 2
+                      ? 'TEMP CRITICAL'
+                      : 'OIL DROP'}
+                </span>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-3 text-[10px] font-mono-num">
+                <div>
+                  <div className="flex justify-between text-zinc-300 mb-1">
+                    <span>OIL PRESSURE</span>
+                    <span className="text-[#ff2e4c] font-bold">
+                      {hud.race.sabotageStage === 3 ? '0 PSI' : hud.race.sabotageStage === 2 ? '8 PSI' : '22 PSI'}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full bg-zinc-900">
+                    <div
+                      className="h-full bg-[#ff2e4c] transition-all duration-150"
+                      style={{
+                        width:
+                          hud.race.sabotageStage === 3 ? '4%' : hud.race.sabotageStage === 2 ? '18%' : '42%',
+                      }}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-zinc-300 mb-1">
+                    <span>ENGINE TEMP</span>
+                    <span className="text-amber-400 font-bold">
+                      {hud.race.sabotageEngineTemp ?? 85}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full bg-zinc-900">
+                    <div
+                      className="h-full bg-gradient-to-r from-amber-400 to-[#ff2e4c] transition-all duration-150"
+                      style={{ width: `${hud.race.sabotageEngineTemp ?? 85}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
