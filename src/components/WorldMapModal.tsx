@@ -4,7 +4,6 @@ import {
   Compass,
   Crosshair,
   Flag,
-  Map as MapIcon,
   MapPin,
   Minus,
   Navigation,
@@ -59,6 +58,7 @@ import {
   type UpcomingTurnGuidance,
 } from '../game/routeAnalysis';
 import type { CareerState, HudSnapshot, RaceEvent } from '../game/types';
+import { GameEmblem } from './GameLogo';
 import { TurnDirectionIcon } from './TurnDirectionIcon';
 
 interface WorldMapModalProps {
@@ -1977,12 +1977,10 @@ export function WorldMapModal({
         {/* TOP MODAL HEADER */}
         <header className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 bg-[#0a101b] border-b border-slate-800/90">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#00f0ff]/12 border border-[#00f0ff]/45 flex items-center justify-center shrink-0">
-              <MapIcon className="w-4 h-4 text-[#00f0ff]" />
-            </div>
+            <GameEmblem size={32} />
             <div className="min-w-0">
               <h2 className="font-display italic font-extrabold text-lg sm:text-xl tracking-wide text-white uppercase leading-none truncate">
-                Rockport Route Map
+                Redline <span className="text-[#ff2e4c]">·</span> Rockport Route Map
               </h2>
               <p className="text-[11px] font-mono-num text-slate-400 mt-0.5 truncate">
                 {customTrack

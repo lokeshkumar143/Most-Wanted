@@ -4,6 +4,7 @@ import { getActiveCar } from '../game/career';
 import { getCarSpec } from '../game/data';
 import type { CareerState } from '../game/types';
 import { BrandLogo } from './BrandLogo';
+import { GameLogo } from './GameLogo';
 
 interface TitleScreenProps {
   career: CareerState;
@@ -51,26 +52,30 @@ export function TitleScreen({
         className="absolute inset-0 pointer-events-none"
         style={{
           background:
-            'linear-gradient(180deg, rgba(7,9,14,0.62) 0%, rgba(7,9,14,0.08) 28%, rgba(7,9,14,0.12) 56%, rgba(7,9,14,0.92) 88%, rgba(7,9,14,0.98) 100%)',
+            'linear-gradient(180deg, rgba(7,9,14,0.64) 0%, rgba(7,9,14,0.08) 28%, rgba(7,9,14,0.12) 56%, rgba(7,9,14,0.92) 88%, rgba(7,9,14,0.98) 100%)',
         }}
       />
 
       {/* Minimal Top Edge Bar — left-padded to stay cleanly clear of top-left Preview pill */}
-      <div className="relative z-10 flex items-center justify-between pl-28 md:pl-32 pr-8 md:pr-12 pt-6">
-        <div className="flex items-center gap-3 text-xs font-mono-num text-[#cbd5e1]">
-          <span className="text-[#ff2e4c] font-bold">ROCKPORT COUNTY</span>
-          <span className="text-white/25">·</span>
-          <span className="inline-flex items-center gap-2 text-white font-semibold">
+      <div className="relative z-10 flex items-center justify-between pl-28 md:pl-32 pr-8 md:pr-12 pt-6 gap-4">
+        <div className="flex items-center gap-3 text-xs font-mono-num text-[#cbd5e1] min-w-0">
+          <GameLogo size="sm" section="Rockport" />
+          <span className="text-white/25" aria-hidden="true">
+            ·
+          </span>
+          <span className="inline-flex items-center gap-2 text-white font-semibold truncate">
             <BrandLogo brand={activeSpec.brand} size={20} />
-            <span>
+            <span className="truncate">
               {activeSpec.brand} {activeSpec.name}
             </span>
           </span>
-          <span className="hidden md:inline text-white/25">·</span>
-          <span className="hidden md:inline">15 BLACKLIST RIVALS</span>
+          <span className="hidden lg:inline text-white/25" aria-hidden="true">
+            ·
+          </span>
+          <span className="hidden lg:inline whitespace-nowrap">10 × 10 KM OPEN CITY</span>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-auto flex items-center gap-2 shrink-0">
           <input
             ref={uploadInputRef}
             type="file"
@@ -110,18 +115,12 @@ export function TitleScreen({
       {/* Bottom-Docked Cinema-Wide Launch Dock */}
       <div className="relative z-10 px-8 md:px-12 pb-7">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-5 border-b border-white/12">
-          {/* Editorial Italic Motorsport Title Lockup */}
+          {/* Flagship Motorsport Title Lockup */}
           <div className="max-w-2xl">
-            <div className="text-xs font-mono-num tracking-[0.22em] text-[#c8ff00] font-bold mb-1">
-              UNDERGROUND STREET RACING &amp; PURSUIT
-            </div>
-            <h1 className="font-display italic font-extrabold text-6xl sm:text-7xl md:text-8xl leading-[0.88] tracking-tight text-white">
-              MOST WANTED
-              <span className="text-[#ff2e4c]">.</span>
-            </h1>
+            <GameLogo size="hero" />
             <p className="mt-3 text-sm text-[#cbd5e1] max-w-xl leading-relaxed">
-              Outdrive 15 Blacklist rivals across Rockport&apos;s highways, tunnels, suspension bridges,
-              and Heat 6 police chases to reclaim your BMW M3 GTR.
+              Tear through Rosewood, Gray Point, Point Camden, and Downtown Rockport in custom
+              supercars. Climb the 15-racer Blacklist, outrun Heat 6 pursuits, and own every street.
             </p>
             {hasProgress && (
               <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs font-mono-num text-[#94a3b8]">
@@ -130,9 +129,9 @@ export function TitleScreen({
                     ? `Active Target: Blacklist #${career.currentTargetRank}`
                     : 'Blacklist #1 Conquered'}
                 </span>
-                <span>·</span>
+                <span aria-hidden="true">·</span>
                 <span className="text-[#c8ff00]">${career.cash.toLocaleString()}</span>
-                <span>·</span>
+                <span aria-hidden="true">·</span>
                 <span>{career.bounty.toLocaleString()} Bounty</span>
               </div>
             )}

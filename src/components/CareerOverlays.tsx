@@ -9,6 +9,7 @@ import type {
   StoryBeat,
 } from '../game/types';
 import { BrandLogo } from './BrandLogo';
+import { GameLogo } from './GameLogo';
 
 export function StoryBeatModal({
   beat,
@@ -414,12 +415,10 @@ export function PauseModal({
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#07090e]/88 p-4">
       <div className="w-full max-w-sm rounded-2xl bg-[#0a0d14] border border-white/14 p-6 shadow-2xl">
-        <div className="flex items-baseline gap-1.5">
-          <h2 className="font-display italic font-extrabold text-3xl text-white uppercase tracking-tight">
-            Paused
-          </h2>
-          <span className="w-1.5 h-1.5 rounded-full bg-[#ff2e4c]" />
-        </div>
+        <GameLogo size="sm" section="Rockport" />
+        <h2 className="font-display italic font-extrabold text-3xl text-white uppercase tracking-tight mt-2">
+          Paused
+        </h2>
         <div className="mt-5 flex flex-col gap-2.5">
           <button
             onClick={onResume}

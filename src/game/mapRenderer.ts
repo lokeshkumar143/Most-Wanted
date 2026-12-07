@@ -466,7 +466,7 @@ export function getCustomRockportMapUrl(): string {
   ctx.textAlign = 'left';
   ctx.font = '600 16px "JetBrains Mono", monospace';
   ctx.fillStyle = '#cbd5e1';
-  ctx.fillText('ROCKPORT 10 × 10 KM   ·   2 KM', barX, barY - 8);
+  ctx.fillText('REDLINE: ROCKPORT  ·  10 × 10 KM', barX, barY - 8);
   ctx.restore();
 
   cachedMapUrl = canvas.toDataURL('image/png');

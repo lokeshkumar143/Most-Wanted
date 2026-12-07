@@ -65,6 +65,7 @@ import type {
   VinylStyle,
 } from '../game/types';
 import { BrandLogo } from './BrandLogo';
+import { GameLogo } from './GameLogo';
 
 export type SafehouseTab =
   | 'blacklist'
@@ -547,9 +548,7 @@ export function SafehouseModal({
       {/* Compact Top Navigation Header (Carbon Titanium, zero backdrop-blur over WebGL) */}
       <header className="pointer-events-auto h-14 shrink-0 bg-[#090c13]/98 border-b border-white/10 px-4 lg:px-6 flex items-center justify-between gap-4">
         <div className="flex items-center gap-4 min-w-0 shrink-0">
-          <span className="font-display italic font-extrabold text-lg lg:text-xl tracking-tight text-[#f8fafc] uppercase whitespace-nowrap shrink-0">
-            Rockport Garage
-          </span>
+          <GameLogo size="sm" section="Garage" />
           <div className="hidden md:flex items-center gap-3 pl-4 border-l border-white/10 text-xs font-mono-num tabular-nums text-slate-400">
             <span>
               Cash <strong className="text-[#c8ff00] ml-1">${career.cash.toLocaleString()}</strong>

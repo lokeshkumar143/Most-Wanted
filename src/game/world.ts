@@ -2828,13 +2828,13 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
   // 10. Illuminated 80s/90s Retro Street-Racing Roadside Billboards (24 vibrant signs across all 10 km!)
   const billboardDesigns: Array<[string, string, string]> = [
-    ['OUTRUN ROCKPORT', 'BLACKLIST TOP 15 · NO LIMITS', '#ff2a85'],
+    ['REDLINE: ROCKPORT', 'BLACKLIST TOP 15 · NO LIMITS', '#ff2e4c'],
     ['TURBO NITROUS 88', 'MAX BOOST INJECTION LAB', '#22d3ee'],
-    ['NEON DOWNTOWN', 'MIDNIGHT ARCADE CIRCUIT', '#a855f7'],
-    ['MIAMI PALM STRIP', 'CAMDEN SUNSET CRUISE', '#ff5c93'],
+    ['NEON DOWNTOWN', 'MIDNIGHT APEX CIRCUIT', '#a855f7'],
+    ['CAMDEN PALM STRIP', 'GOLDEN SANDS SUNSET CRUISE', '#ff5c93'],
     ['SUNSET CANYON', 'GRAY POINT TUNNEL RUN', '#ff8a5b'],
-    ['MOST WANTED HEAT 5', 'OUTRUN ROCKPORT PD', '#ff2e63'],
-    ['ROSEWOOD DRIVE-IN', 'RETRO BOULEVARD 99', '#ffbe0b'],
+    ['REDLINE HEAT 6', 'OUTRUN ROCKPORT PD', '#ff2e63'],
+    ['ROSEWOOD DRIVE-IN', 'HIGHWAY 99 EXPRESS', '#ffbe0b'],
   ];
   const bbStride = Math.max(1, Math.floor(billboardCandidates.length / 24));
   let bbCount = 0;
