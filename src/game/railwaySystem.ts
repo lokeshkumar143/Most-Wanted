@@ -14,10 +14,24 @@ export interface TrainMinimapMarker {
   label: string;
 }
 
+export interface FreightJumpRamp {
+  id: string;
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  width: number;
+  length: number;
+  height: number;
+  baseY: number;
+  label: string;
+}
+
 export interface RailwaySystem {
   group: THREE.Group;
   stationPos: RoadPoint;
   trackPoints: RoadPoint[];
+  freightJumpRamps: FreightJumpRamp[];
   update: (dt: number) => void;
   getTrainMarkers: () => TrainMinimapMarker[];
 }
@@ -132,6 +146,7 @@ function createTrackRibbon(
   lateralOffset: number,
   yBottom: number,
   yTop: number,
+  elevationFn?: (x: number, z: number) => number,
 ): THREE.BufferGeometry {
   const n = points.length;
   const positions = new Float32Array(n * 4 * 3);
@@ -155,23 +170,24 @@ function createTrackRibbon(
     const lz = cZ - rz * halfWidth;
     const rxp = cX + rx * halfWidth;
     const rzp = cZ + rz * halfWidth;
+    const baseY = elevationFn ? elevationFn(p.x, p.z) : 0;
 
     const base = i * 4;
     // 0: left top, 1: right top, 2: left bottom, 3: right bottom
     positions[(base + 0) * 3 + 0] = lx;
-    positions[(base + 0) * 3 + 1] = yTop;
+    positions[(base + 0) * 3 + 1] = baseY + yTop;
     positions[(base + 0) * 3 + 2] = lz;
 
     positions[(base + 1) * 3 + 0] = rxp;
-    positions[(base + 1) * 3 + 1] = yTop;
+    positions[(base + 1) * 3 + 1] = baseY + yTop;
     positions[(base + 1) * 3 + 2] = rzp;
 
     positions[(base + 2) * 3 + 0] = lx - rx * 0.45;
-    positions[(base + 2) * 3 + 1] = yBottom;
+    positions[(base + 2) * 3 + 1] = baseY + yBottom;
     positions[(base + 2) * 3 + 2] = lz - rz * 0.45;
 
     positions[(base + 3) * 3 + 0] = rxp + rx * 0.45;
-    positions[(base + 3) * 3 + 1] = yBottom;
+    positions[(base + 3) * 3 + 1] = baseY + yBottom;
     positions[(base + 3) * 3 + 2] = rzp + rz * 0.45;
 
     if (i < n - 1) {
@@ -400,13 +416,18 @@ function buildTrainCarMesh(
   return car;
 }
 
-function buildRailwayStation(maxAniso: number): THREE.Group {
+function buildRailwayStation(
+  maxAniso: number,
+  getGroundHeight: (x: number, z: number) => number,
+  freightJumpRamps: FreightJumpRamp[],
+): THREE.Group {
   const station = new THREE.Group();
   const pos = railwayCurve3D.getPointAt(STATION_U);
   const tan = railwayCurve3D.getTangentAt(STATION_U);
   const heading = Math.atan2(tan.x, tan.z);
+  const stationGroundY = getGroundHeight(pos.x, pos.z);
 
-  station.position.set(pos.x, 0, pos.z);
+  station.position.set(pos.x, stationGroundY, pos.z);
   station.rotation.y = heading;
 
   const platformMat = new THREE.MeshStandardMaterial({ color: 0x3b4252, roughness: 0.78, metalness: 0.12 });
@@ -557,14 +578,14 @@ function buildRailwayStation(maxAniso: number): THREE.Group {
     }
   }
 
-  // 4. Illuminated Station Signage ("ROCKPORT CENTRAL STATION" facing road, tracks & both approaches)
+  // 4. Illuminated Grand Central Signage ("FAIRHAVEN GRAND CENTRAL" facing road, tracks & both approaches)
   const mainSignMat = new THREE.MeshBasicMaterial({
-    map: getStationSignTexture('ROCKPORT CENTRAL STATION', 'EXPRESS RAIL · PLATFORMS 1 & 2', maxAniso),
+    map: getStationSignTexture('FAIRHAVEN GRAND CENTRAL', 'EXPRESS METRO · FREIGHT YARD', maxAniso),
   });
   const signCaseMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.65 });
 
   // Huge rooftop illuminated station marquee facing the street & platforms
-  const streetSign = new THREE.Mesh(new THREE.BoxGeometry(0.6, 3.2, 19.5), [
+  const streetSign = new THREE.Mesh(new THREE.BoxGeometry(0.6, 3.2, 22.0), [
     mainSignMat,
     mainSignMat,
     signCaseMat,
@@ -575,9 +596,9 @@ function buildRailwayStation(maxAniso: number): THREE.Group {
   streetSign.position.set(hallX + hallW * 0.5 + 0.6, 10.6, 0);
   station.add(streetSign);
 
-  // Overhead track-end gateway signs at north & south train-shed portals
+  // Overhead track-end gateway signs at north & south train-shed portals + illuminated concourse departure board
   for (const endDir of [-1, 1]) {
-    const portalSign = new THREE.Mesh(new THREE.BoxGeometry(13.2, 2.4, 0.55), [
+    const portalSign = new THREE.Mesh(new THREE.BoxGeometry(13.8, 2.5, 0.55), [
       signCaseMat,
       signCaseMat,
       signCaseMat,
@@ -589,7 +610,7 @@ function buildRailwayStation(maxAniso: number): THREE.Group {
     station.add(portalSign);
   }
 
-  // 5. Elevated Pedestrian Footbridge crossing over the tracks at z = 39
+  // 5. Elevated Pedestrian Footbridge crossing over the tracks at z = 40
   const bridgeZ = 40;
   const footDeck = new THREE.Mesh(new THREE.BoxGeometry(platOffset * 2 + 2.5, 0.55, 3.8), steelMat);
   footDeck.position.set(0, 7.6, bridgeZ);
@@ -597,10 +618,95 @@ function buildRailwayStation(maxAniso: number): THREE.Group {
   footGlass.position.set(0, 8.95, bridgeZ);
   station.add(footDeck, footGlass);
 
+  // 6. GRAND CENTRAL FREIGHT YARD SIDINGS, PARKED BOXCARS & PLAYABLE FREIGHT-CAR JUMP SHORTCUTS!
+  const sidingRailMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.35, metalness: 0.85 });
+  const boxcarColors = [0x8c2d23, 0x1e3a5f, 0x7c4318, 0x2f483a];
+  const boxcarMats = boxcarColors.map(
+    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.68, metalness: 0.32 }),
+  );
+  const rampSteelMat = new THREE.MeshStandardMaterial({ color: 0x242a34, roughness: 0.45, metalness: 0.7 });
+  const rampHazardMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0x92400e,
+    emissiveIntensity: 0.45,
+    roughness: 0.4,
+  });
+
+  // Two parallel freight yard siding tracks west of the main platforms (local X = -24m and -33m)
+  for (let si = 0; si < 2; si++) {
+    const sx = -24 - si * 9;
+    const gravel = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.18, 126), platformMat);
+    gravel.position.set(sx, 0.08, 0);
+    station.add(gravel);
+    for (const rOff of [-0.9, 0.9]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 126), sidingRailMat);
+      rail.position.set(sx + rOff, 0.22, 0);
+      station.add(rail);
+    }
+
+    // Parked freight boxcars on each siding
+    for (let bi = 0; bi < 2; bi++) {
+      const bz = bi === 0 ? -24 : 26;
+      const boxcar = new THREE.Mesh(
+        new THREE.BoxGeometry(3.2, 3.6, 15.8),
+        boxcarMats[(si * 2 + bi) % boxcarMats.length],
+      );
+      boxcar.position.set(sx, 2.35, bz);
+      const bogieF = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.72, 3.4), steelMat);
+      bogieF.position.set(sx, 0.55, bz + 5.2);
+      const bogieR = bogieF.clone();
+      bogieR.position.set(sx, 0.55, bz - 5.2);
+      station.add(boxcar, bogieF, bogieR);
+    }
+  }
+
+  // Two Playable Steel-and-Timber Freight-Car Jump Ramps launching cars right across the parked boxcars!
+  const cosH = Math.cos(heading);
+  const sinH = Math.sin(heading);
+  const jumpConfigs: Array<{ id: string; localX: number; localZ: number; dirSign: number; label: string }> = [
+    { id: 'ramp_grand_central_east', localX: -15.5, localZ: -24, dirSign: -1, label: 'Grand Central Freight Jump (West)' },
+    { id: 'ramp_grand_central_west', localX: -41.5, localZ: 26, dirSign: 1, label: 'Grand Central Freight Jump (East)' },
+  ];
+  for (const jc of jumpConfigs) {
+    const rampG = new THREE.Group();
+    rampG.position.set(jc.localX, 0, jc.localZ);
+    // Point local +Z along local X * dirSign so ramp aims squarely over the parked boxcars!
+    rampG.rotation.y = jc.dirSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.45, 13.5), rampSteelMat);
+    deck.position.set(0, 1.55, 0);
+    deck.rotation.x = -0.24;
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.32, 1.15), rampHazardMat);
+    lip.position.set(0, 3.15, 6.2);
+    rampG.add(deck, lip);
+    station.add(rampG);
+
+    // Convert station-local position & launch direction into exact world coordinates for stuntRamps!
+    const wx = pos.x + jc.localX * cosH + jc.localZ * sinH;
+    const wz = pos.z - jc.localX * sinH + jc.localZ * cosH;
+    const worldDirX = jc.dirSign * cosH;
+    const worldDirZ = -jc.dirSign * sinH;
+    freightJumpRamps.push({
+      id: jc.id,
+      x: wx,
+      z: wz,
+      dirX: worldDirX,
+      dirZ: worldDirZ,
+      width: 6.8,
+      length: 13.5,
+      height: 3.25,
+      baseY: getGroundHeight(wx, wz),
+      label: jc.label,
+    });
+  }
+
   return station;
 }
 
-function buildRailTrussBridge(uStart: number, uEnd: number): THREE.Group {
+function buildRailTrussBridge(
+  uStart: number,
+  uEnd: number,
+  getGroundHeight: (x: number, z: number) => number,
+): THREE.Group {
   const bridge = new THREE.Group();
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x6b2828, roughness: 0.48, metalness: 0.72 });
   const pierMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.8, metalness: 0.15 });
@@ -618,7 +724,7 @@ function buildRailTrussBridge(uStart: number, uEnd: number): THREE.Group {
     const yaw = Math.atan2(p1.x - p0.x, p1.z - p0.z);
 
     const bay = new THREE.Group();
-    bay.position.set(midX, 0, midZ);
+    bay.position.set(midX, getGroundHeight(midX, midZ), midZ);
     bay.rotation.y = yaw;
 
     // Steel girder bridge deck & concrete river pier
@@ -659,10 +765,14 @@ function buildRailTrussBridge(uStart: number, uEnd: number): THREE.Group {
   return bridge;
 }
 
-export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
+export function buildRailwaySystem(
+  maxAniso = 8,
+  getGroundHeight: (x: number, z: number) => number = () => 0,
+): RailwaySystem {
   const group = new THREE.Group();
+  const freightJumpRamps: FreightJumpRamp[] = [];
 
-  // 1. Gravel Ballast Bed + Dual Metallic Steel Rails along the entire closed spline
+  // 1. Gravel Ballast Bed + Dual Metallic Steel Rails along the entire 3D-elevated closed spline
   const ballastMat = new THREE.MeshStandardMaterial({
     color: 0x3b3835,
     roughness: 0.94,
@@ -679,17 +789,17 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
     metalness: 0.06,
   });
 
-  const ballastGeo = createTrackRibbon(RAILWAY_TRACK_POINTS, 2.35, 0, -0.25, 0.07);
+  const ballastGeo = createTrackRibbon(RAILWAY_TRACK_POINTS, 2.35, 0, -0.35, 0.07, getGroundHeight);
   const ballastMesh = new THREE.Mesh(ballastGeo, ballastMat);
   ballastMesh.receiveShadow = true;
   group.add(ballastMesh);
 
   for (const side of [-1, 1]) {
-    const railGeo = createTrackRibbon(RAILWAY_TRACK_POINTS, 0.11, side * 0.88, 0.07, 0.24);
+    const railGeo = createTrackRibbon(RAILWAY_TRACK_POINTS, 0.11, side * 0.88, 0.07, 0.24, getGroundHeight);
     group.add(new THREE.Mesh(railGeo, railMat));
   }
 
-  // 2. Instanced Wooden Railway Sleepers / Ties along the entire track loop
+  // 2. Instanced Wooden Railway Sleepers / Ties hugging 3D Fairhaven elevation
   const sleeperCount = Math.floor(RAILWAY_LENGTH / 2.8);
   const sleeperInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(2.65, 0.14, 0.32),
@@ -701,7 +811,7 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
     const u = i / sleeperCount;
     const p = railwayCurve3D.getPointAt(u);
     const t = railwayCurve3D.getTangentAt(u);
-    dummy.position.set(p.x, 0.1, p.z);
+    dummy.position.set(p.x, getGroundHeight(p.x, p.z) + 0.1, p.z);
     dummy.rotation.set(0, Math.atan2(t.x, t.z), 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -712,17 +822,16 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
   sleeperInst.computeBoundingSphere();
   group.add(sleeperInst);
 
-  // 3. Rockport Central Railway Station (Platforms, Canopy, Terminal Clock Tower & Signage)
-  group.add(buildRailwayStation(maxAniso));
+  // 3. Fairhaven Grand Central Railway Station (Platforms, Canopy, Freight Yard Sidings & Jump Shortcuts!)
+  group.add(buildRailwayStation(maxAniso, getGroundHeight, freightJumpRamps));
 
-  // 4. Two Steel Truss Railway Bridges spanning the Rockport River (East & West crossings)
-  // Find track u spans where v ∈ [0.555, 0.625]
+  // 4. Two Steel Truss Railway Bridges spanning the Fairhaven River (East & West crossings)
   const bridgeRanges: Array<[number, number]> = [
     [0.24, 0.305], // East river crossing
     [0.775, 0.84], // West river crossing
   ];
   for (const [uA, uB] of bridgeRanges) {
-    group.add(buildRailTrussBridge(uA, uB));
+    group.add(buildRailTrussBridge(uA, uB, getGroundHeight));
   }
 
   // 5. Auto-Detect Every Road-Rail Intersection & Build Animated Level Crossings with Flashing Lights & Gates!
@@ -764,7 +873,7 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
         const uTrack = (ri + hit.tRail) / TRACK_SAMPLE_COUNT;
 
         const crossGroup = new THREE.Group();
-        crossGroup.position.set(hit.x, 0, hit.z);
+        crossGroup.position.set(hit.x, getGroundHeight(hit.x, hit.z), hit.z);
         crossGroup.rotation.y = roadAngle;
 
         // Flush crossing deck pads across the exact road width without Z-fighting asphalt
@@ -882,7 +991,7 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
   // Start Train 1 just approaching Rockport Central Station so the player spots it almost immediately!
   const trains: AnimatedTrain[] = [
     buildTrain(
-      'Rockport Express',
+      'Fairhaven Metro Express',
       (STATION_U - 0.032 + 1) % 1,
       1,
       36,
@@ -892,7 +1001,7 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
       6,
     ),
     buildTrain(
-      'Valley Commuter',
+      'Coastal Rail Commuter',
       (STATION_U + 0.48) % 1,
       1,
       30,
@@ -903,7 +1012,129 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
     ),
   ];
 
-  // Reusable zero-GC temp vectors for per-frame train alignment
+  // 7. NYC ELEVATED STEEL METRO VIADUCT ("THE EL") WEAVING OVER DOWNTOWN & INDUSTRIAL DISTRICT!
+  const elControlUv: Array<[number, number]> = [
+    [0.19, 0.67],
+    [0.30, 0.655],
+    [0.43, 0.685],
+    [0.54, 0.74],
+    [0.50, 0.835],
+    [0.36, 0.86],
+    [0.22, 0.825],
+    [0.15, 0.745],
+  ];
+  const elCurve = new THREE.CatmullRomCurve3(
+    elControlUv.map(([u, v]) => {
+      const pt = uvToWorld(u, v);
+      return new THREE.Vector3(pt.x, 0, pt.z);
+    }),
+    true,
+    'centripetal',
+    0.45,
+  );
+  const elLength = elCurve.getLength();
+  const EL_DECK_CLEARANCE = 11.2;
+  const elElevFn = (x: number, z: number) => getGroundHeight(x, z) + EL_DECK_CLEARANCE;
+
+  const elSampleCount = 220;
+  const elPoints: RoadPoint[] = [];
+  for (let i = 0; i <= elSampleCount; i++) {
+    const p = elCurve.getPointAt((i % elSampleCount) / elSampleCount);
+    elPoints.push({ x: p.x, z: p.z });
+  }
+
+  const elSteelMat = new THREE.MeshStandardMaterial({
+    color: 0x26313e,
+    roughness: 0.48,
+    metalness: 0.76,
+  });
+  const elThirdRailMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+  const elSignalGreenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+  const elSignalRedMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+  // Continuous riveted steel plate-girder viaduct bed + twin steel rails + amber electrified third rail!
+  const elDeckGeo = createTrackRibbon(elPoints, 2.85, 0, -1.25, 0.06, elElevFn);
+  group.add(new THREE.Mesh(elDeckGeo, elSteelMat));
+  for (const side of [-1, 1]) {
+    const elSideGirder = createTrackRibbon(elPoints, 0.34, side * 2.75, -1.35, 0.75, elElevFn);
+    group.add(new THREE.Mesh(elSideGirder, elSteelMat));
+    const elRail = createTrackRibbon(elPoints, 0.11, side * 0.88, 0.06, 0.24, elElevFn);
+    group.add(new THREE.Mesh(elRail, railMat));
+  }
+  // Electrified NYC third-rail safety cover strip
+  const thirdRail = createTrackRibbon(elPoints, 0.14, 1.55, 0.12, 0.32, elElevFn);
+  group.add(new THREE.Mesh(thirdRail, elThirdRailMat));
+
+  // Instanced Riveted Steel Trestle Bent Columns & Overhead Track Signals along "The El"
+  const elColCount = Math.floor(elLength / 38);
+  const elColInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.95, 1.0, 0.95), elSteelMat, elColCount * 2);
+  const elCapInst = new THREE.InstancedMesh(new THREE.BoxGeometry(7.2, 0.95, 1.1), elSteelMat, elColCount);
+  const elSigInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.38, 6, 6), elSignalGreenMat, Math.floor(elColCount / 3));
+  let elCIdx = 0;
+  let elSIdx = 0;
+  for (let i = 0; i < elColCount; i++) {
+    const u = i / elColCount;
+    const p = elCurve.getPointAt(u);
+    const t = elCurve.getTangentAt(u);
+    const yaw = Math.atan2(t.x, t.z);
+    const gY = getGroundHeight(p.x, p.z);
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw);
+
+    // Cross-beam cap directly beneath the elevated steel viaduct
+    dummy.position.set(p.x, gY + EL_DECK_CLEARANCE - 1.55, p.z);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    elCapInst.setMatrixAt(i, dummy.matrix);
+
+    // Twin steel trestle columns dropping smoothly down to ground grade
+    const colH = EL_DECK_CLEARANCE + 1.4;
+    for (const side of [-1, 1]) {
+      dummy.position.set(p.x + rx * side * 2.95, gY + colH * 0.5 - 1.5, p.z + rz * side * 2.95);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, colH, 1);
+      dummy.updateMatrix();
+      elColInst.setMatrixAt(elCIdx++, dummy.matrix);
+    }
+
+    if (i % 3 === 0 && elSIdx < Math.floor(elColCount / 3)) {
+      dummy.position.set(p.x + rx * 2.95, gY + EL_DECK_CLEARANCE + 2.8, p.z + rz * 2.95);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      elSigInst.setMatrixAt(elSIdx++, dummy.matrix);
+    }
+  }
+  elColInst.instanceMatrix.needsUpdate = true;
+  elCapInst.instanceMatrix.needsUpdate = true;
+  elSigInst.instanceMatrix.needsUpdate = true;
+  elColInst.computeBoundingSphere();
+  elCapInst.computeBoundingSphere();
+  elSigInst.computeBoundingSphere();
+  elColInst.frustumCulled = false;
+  elCapInst.frustumCulled = false;
+  elSigInst.frustumCulled = false;
+  group.add(elColInst, elCapInst, elSigInst);
+
+  // Two Live Animated Stainless-Steel NYC Fairhaven Metro Commuter Trains gliding overhead on "The El"!
+  const buildElMetroTrain = (startU: number, direction: 1 | -1, stripeHex: number) => {
+    const cars: THREE.Group[] = [];
+    for (let i = 0; i < 5; i++) {
+      // Classic brushed stainless-steel NYC subway/El car with MTA-style color stripe!
+      const car = buildTrainCarMesh(i === 0, 0xcbd5e1, 0x1e293b, stripeHex);
+      group.add(car);
+      cars.push(car);
+    }
+    return { u: startU, direction, speedMs: 28, cars, spacingM: 16.5 };
+  };
+
+  const elTrains = [
+    buildElMetroTrain(0.12, 1, 0x2563eb), // Fairhaven Downtown Blue Line El
+    buildElMetroTrain(0.62, -1, 0xe62e2d), // Fairhaven Express Red Line El
+  ];
+
+  // Reusable zero-GC temp vectors for per-frame train alignment (surface + elevated!)
   const _pt = new THREE.Vector3();
   const _tan = new THREE.Vector3();
   let flashClock = 0;
@@ -914,10 +1145,17 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
       const carU = (((train.u - i * spacingU * train.direction) % 1) + 1) % 1;
       railwayCurve3D.getPointAt(carU, _pt);
       railwayCurve3D.getTangentAt(carU, _tan);
-      const heading = Math.atan2(_tan.x * train.direction, _tan.z * train.direction);
+      const fwdX = _tan.x * train.direction;
+      const fwdZ = _tan.z * train.direction;
+      const heading = Math.atan2(fwdX, fwdZ);
+      const yCenter = getGroundHeight(_pt.x, _pt.z);
+      const yAhead = getGroundHeight(_pt.x + fwdX * 6, _pt.z + fwdZ * 6);
+      const yBehind = getGroundHeight(_pt.x - fwdX * 6, _pt.z - fwdZ * 6);
+      const slopePitch = -Math.atan2(yAhead - yBehind, 12);
+
       const car = train.cars[i];
-      car.position.set(_pt.x, 0, _pt.z);
-      car.rotation.set(0, heading, 0);
+      car.position.set(_pt.x, yCenter, _pt.z);
+      car.rotation.set(slopePitch, heading, 0, 'YXZ');
       if (i === 0) {
         train.marker.x = _pt.x;
         train.marker.z = _pt.z;
@@ -926,9 +1164,32 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
     }
   };
 
+  const positionElTrainCars = (elTrain: (typeof elTrains)[number]) => {
+    const spacingU = elTrain.spacingM / elLength;
+    for (let i = 0; i < elTrain.cars.length; i++) {
+      const carU = (((elTrain.u - i * spacingU * elTrain.direction) % 1) + 1) % 1;
+      elCurve.getPointAt(carU, _pt);
+      elCurve.getTangentAt(carU, _tan);
+      const fwdX = _tan.x * elTrain.direction;
+      const fwdZ = _tan.z * elTrain.direction;
+      const heading = Math.atan2(fwdX, fwdZ);
+      const yCenter = elElevFn(_pt.x, _pt.z);
+      const yAhead = elElevFn(_pt.x + fwdX * 6, _pt.z + fwdZ * 6);
+      const yBehind = elElevFn(_pt.x - fwdX * 6, _pt.z - fwdZ * 6);
+      const slopePitch = -Math.atan2(yAhead - yBehind, 12);
+
+      const car = elTrain.cars[i];
+      car.position.set(_pt.x, yCenter, _pt.z);
+      car.rotation.set(slopePitch, heading, 0, 'YXZ');
+    }
+  };
+
   // Initial placement
   for (const train of trains) {
     positionTrainCars(train);
+  }
+  for (const elTrain of elTrains) {
+    positionElTrainCars(elTrain);
   }
 
   const circularTrackDistM = (uA: number, uB: number): number => {
@@ -941,12 +1202,16 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     flashClock += safeDt;
 
+    // Pulse NYC El track signals subtly
+    elSignalGreenMat.color.setHex(Math.sin(flashClock * 1.4) > -0.6 ? 0x22c55e : 0xf59e0b);
+    void elSignalRedMat;
+
     for (const train of trains) {
       if (train.stationCooldownSec > 0) {
         train.stationCooldownSec = Math.max(0, train.stationCooldownSec - safeDt);
       }
 
-      // Smoothly decelerate into Rockport Central Station, dwell briefly, then depart!
+      // Smoothly decelerate into Fairhaven Grand Central Station, dwell briefly, then depart!
       const distToStation = circularTrackDistM(train.u, STATION_U);
       if (train.stationWaitSec > 0) {
         train.stationWaitSec = Math.max(0, train.stationWaitSec - safeDt);
@@ -975,13 +1240,18 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
       positionTrainCars(train);
     }
 
+    // Advance Overhead NYC Elevated Metro Trains continuously along "The El"!
+    for (const elTrain of elTrains) {
+      elTrain.u = (((elTrain.u + (elTrain.speedMs * safeDt * elTrain.direction) / elLength) % 1) + 1) % 1;
+      positionElTrainCars(elTrain);
+    }
+
     // Animate Railroad Level Crossings (lowering boom gates & alternating flashing crimson warning lights!)
     const blinkLeft = Math.sin(flashClock * 9.5) > 0;
     for (let i = 0; i < crossings.length; i++) {
       const cr = crossings[i];
       let trainNear = false;
       for (let t = 0; t < trains.length; t++) {
-        // Check locomotive and rear car distance along loop
         if (circularTrackDistM(trains[t].u, cr.uTrack) < 260) {
           trainNear = true;
           break;
@@ -991,7 +1261,6 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
       const targetGate = trainNear ? Math.PI * 0.47 : 0;
       cr.gateAngle = THREE.MathUtils.damp(cr.gateAngle, targetGate, 4.5, safeDt);
       for (let g = 0; g < cr.gatePivots.length; g++) {
-        // Positive Z rotates arm inward across the roadway from the right-hand post
         cr.gatePivots[g].rotation.z = cr.gateAngle;
       }
 
@@ -1011,6 +1280,7 @@ export function buildRailwaySystem(maxAniso = 8): RailwaySystem {
     group,
     stationPos: RAILWAY_STATION_POS,
     trackPoints: RAILWAY_TRACK_POINTS,
+    freightJumpRamps,
     update,
     getTrainMarkers: () => markerList,
   };

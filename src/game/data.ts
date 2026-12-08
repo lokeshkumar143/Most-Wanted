@@ -872,12 +872,12 @@ export function getComputedCarStats(spec: CarSpec, upgrades: CarUpgrades) {
 export const STORY_BEATS: Record<StoryChapterId, StoryBeat> = {
   ch1_arrival: {
     id: 'ch1_arrival',
-    chapterLabel: 'Chapter 1 · Arrival in Rockport',
-    title: 'Welcome to Rockport City',
+    chapterLabel: 'Chapter 1 · Arrival in Fairhaven City',
+    title: 'Welcome to Fairhaven City',
     speaker: 'Mia Townsend',
-    role: 'Rockport Underground Contact',
+    role: 'Fairhaven Underground Contact',
     message:
-      'Nice ride — silver-and-blue BMW M3 GTR. Word moves fast in Rosewood. Clarence "Razor" Callahan is already running his mouth at the docks. Beat him in this sprint and Rockport will know your name.',
+      'Nice ride — silver-and-blue BMW M3 GTR. Word moves fast across Fairhaven City. Clarence "Razor" Callahan is already running his mouth down at the Industrial Docks. Beat him in this sprint and the whole city will know your name.',
     ctaLabel: 'Race Razor in the M3 GTR',
   },
   ch2_betrayal: {
@@ -887,7 +887,7 @@ export const STORY_BEATS: Record<StoryChapterId, StoryBeat> = {
     speaker: 'Clarence "Razor" Callahan',
     role: 'Blacklist #1 · New Owner of Your M3 GTR',
     message:
-      'Oil pressure dropped right on cue, didn\'t it? A deal\'s a deal—pink-slip rules mean winner takes the loser\'s ride. Your tuned BMW M3 GTR belongs to me now, and I\'m taking it straight to the #1 throne. Good luck crawling back from nothing.',
+      'Oil pressure dropped right on cue, didn\'t it? A deal\'s a deal—pink-slip rules mean winner takes the loser\'s ride. Your tuned BMW M3 GTR belongs to me now, and I\'m taking it straight to the #1 throne in Fairhaven. Good luck crawling back from nothing.',
     ctaLabel: 'Head to Used Car Lot ($25,000)',
   },
   ch3_restart: {
@@ -895,19 +895,19 @@ export const STORY_BEATS: Record<StoryChapterId, StoryBeat> = {
     chapterLabel: 'Act 2 · Starting From Nothing',
     title: 'Buy Your First Street Car',
     speaker: 'Rog',
-    role: 'Street Racing Insider',
+    role: 'Fairhaven Street Insider',
     message:
-      'Razor rigged your oil line and took your M3 GTR under the pink-slip rule. You\'re left stranded with $25,000 in cash. Grab a starter ride at the local tuner lot, claim your Safehouse, and climb the 15-Rival Blacklist from #15 back to #1.',
-    ctaLabel: 'Browse Local Tuner Car Lot',
+      'Razor rigged your oil line and took your M3 GTR under the pink-slip rule. You\'re left stranded with $25,000 in cash. Grab a starter ride at the Fairhaven Downtown Car Lot, claim your Safehouse, and climb the 15-Rival Blacklist from #15 back to #1.',
+    ctaLabel: 'Browse Fairhaven Car Lot',
   },
   ch4_climb: {
     id: 'ch4_climb',
     chapterLabel: 'Act 2 Complete · Home Base Established',
     title: 'Safehouse & Garage Unlocked',
     speaker: 'Mia Townsend',
-    role: 'Rockport Underground Contact',
+    role: 'Fairhaven Underground Contact',
     message:
-      'Welcome to your new Safehouse—your home base for performance tuning, paint & visual upgrades, car storage, and city-wide GPS navigation. Razor is parading your stolen BMW M3 GTR at the top of the Blacklist #1 spot. Only Rival #15 is unlocked right now—beat him first and climb the ladder one rival at a time.',
+      'Welcome to your Fairhaven Safehouse—your home base for performance tuning, paint & visual upgrades, car storage, and city-wide GPS navigation. Razor is parading your stolen BMW M3 GTR at the top of Blacklist #1. Only Rival #15 is unlocked right now—beat him first and climb the ladder one rival at a time.',
     ctaLabel: 'Reveal Blacklist 15 Ladder',
   },
   ch5_razor: {
@@ -917,7 +917,7 @@ export const STORY_BEATS: Record<StoryChapterId, StoryBeat> = {
     speaker: 'Clarence "Razor" Callahan',
     role: 'Blacklist #1',
     message:
-      'So you took out Bull. Impressive. Bring whatever you built to Downtown Rockport — I\'m still driving your M3 GTR, and I\'m putting the pink slip on the line. Let\'s finish what we started.',
+      'So you took out Bull. Impressive. Bring whatever you built to Downtown Fairhaven — I\'m still driving your M3 GTR, and I\'m putting the pink slip on the line. Let\'s finish what we started.',
     ctaLabel: 'Prepare for Final Showdown',
   },
   ch6_mia: {
@@ -925,9 +925,9 @@ export const STORY_BEATS: Record<StoryChapterId, StoryBeat> = {
     chapterLabel: 'Chapter 6 · Mia\'s Secret',
     title: 'Undercover Sting',
     speaker: 'Mia Townsend',
-    role: 'Undercover Rockport PD',
+    role: 'Undercover Fairhaven PD',
     message:
-      'I\'m a cop. I used you to take down the entire Blacklist — and Razor\'s in cuffs. Cross is bringing every unit in the county for you right now. Catch — here are the keys to your BMW M3 GTR. Run! I\'ll mark the Old Rockport Bridge on your GPS!',
+      'I\'m a cop. I used you to take down the entire Blacklist — and Razor\'s in cuffs. Cross is bringing every unit in Fairhaven City for you right now. Catch — here are the keys to your BMW M3 GTR. Run! I\'ll mark the Old Fairhaven Suspension Bridge on your GPS!',
     ctaLabel: 'Start Final Escape in M3 GTR',
   },
   ch7_escape: {
@@ -935,20 +935,20 @@ export const STORY_BEATS: Record<StoryChapterId, StoryBeat> = {
     chapterLabel: 'Chapter 7 · The Final Escape',
     title: 'Jump the Broken Bridge',
     speaker: 'Sergeant Cross',
-    role: 'Rockport PD Pursuit Lead',
+    role: 'Fairhaven PD Pursuit Lead',
     message:
-      'All units — I want EVERY SINGLE UNIT after the guy in the silver BMW! Close down Downtown, deploy Corvettes and Rhinos, do NOT let that car reach the Old Bridge!',
+      'All units — I want EVERY SINGLE UNIT after the guy in the silver BMW! Lock down Downtown Fairhaven, deploy Corvettes and Rhinos, do NOT let that car reach the Old Bridge!',
     ctaLabel: 'Floor It to the Bridge',
   },
   epilogue: {
     id: 'epilogue',
     chapterLabel: 'Epilogue · National Most Wanted',
-    title: 'Escaped Rockport',
+    title: 'Escaped Fairhaven City',
     speaker: 'Sergeant Cross',
-    role: 'Rockport PD Pursuit Lead',
+    role: 'Fairhaven PD Pursuit Lead',
     message:
-      'He cleared the broken bridge... Put the BMW M3 GTR on the National Most Wanted list immediately. You reclaimed your ride, conquered all 15 Blacklist racers, and escaped Rockport. Free Roam and Challenge Series remain wide open.',
-    ctaLabel: 'Continue in Rockport',
+      'He cleared the broken bridge... Put the BMW M3 GTR on the National Most Wanted list immediately. You reclaimed your ride, conquered all 15 Fairhaven Blacklist racers, and outran the city-wide lockdown. Free Roam, Speed Traps, Drift Zones, and Challenge Series remain wide open.',
+    ctaLabel: 'Continue in Fairhaven City',
   },
 };
 
@@ -959,8 +959,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     alias: 'Ho Seun',
     carSpecId: 'golf_gti',
     district: 'rosewood',
-    bio: 'Pours every dollar into his tuned Volkswagen Golf GTI around Rosewood.',
-    quote: 'You lost your BMW and think you can hang in Rosewood? Watch my taillights.',
+    bio: 'Pours every dollar into his tuned Volkswagen Golf GTI across Fairhaven\'s Hillside Switchbacks.',
+    quote: 'You lost your BMW and think you can hang on the Hillside Switchbacks? Watch my taillights.',
     requiredWins: 2,
     requiredMilestones: 1,
     requiredBounty: 8000,
@@ -980,8 +980,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     },
     milestones: [
       { id: 'm15_1', label: 'Reach 5,000 Bounty in a single pursuit', metric: 'bountySingle', target: 5000, bountyReward: 3500 },
-      { id: 'm15_2', label: 'Stay in a pursuit for 45 seconds', metric: 'pursuitDuration', target: 45, bountyReward: 3000 },
-      { id: 'm15_3', label: 'Ram 2 Rockport PD vehicles', metric: 'copsRammed', target: 2, bountyReward: 3500 },
+      { id: 'm15_2', label: 'Clear 1 Fairhaven Drift Zone or Speed Trap', metric: 'driftZone', target: 1, bountyReward: 3000 },
+      { id: 'm15_3', label: 'Ram 2 Fairhaven PD vehicles', metric: 'copsRammed', target: 2, bountyReward: 3500 },
     ],
   },
   {
@@ -990,7 +990,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     alias: 'Vince Kilic',
     carSpecId: 'lexus_is300',
     district: 'rosewood',
-    bio: 'Reckless Rosewood brawler who drives his orange Lexus IS 300 like a battering ram.',
+    bio: 'Reckless Metro Rail Corridor brawler who drives his orange Lexus IS 300 like a battering ram.',
     quote: 'Cops hate me, racers fear me. Keep off my bumper if you like your fenders.',
     requiredWins: 2,
     requiredMilestones: 1,
@@ -1011,7 +1011,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     },
     milestones: [
       { id: 'm14_1', label: 'Cause $8,000 Cost to State', metric: 'costToState', target: 8000, bountyReward: 5000 },
-      { id: 'm14_2', label: 'Commit 3 traffic infractions', metric: 'infractions', target: 3, bountyReward: 4500 },
+      { id: 'm14_2', label: 'Land 1 Stunt Ramp Jump across Fairhaven', metric: 'stuntJump', target: 1, bountyReward: 4500 },
     ],
   },
   {
@@ -1020,8 +1020,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     alias: 'Victor Vasquez',
     carSpecId: 'toyota_supra',
     district: 'rosewood',
-    bio: 'Veteran street racer clinging to #13 with his widebody Toyota Supra.',
-    quote: 'Nothing beats twin-turbo torque on the Rosewood straights.',
+    bio: 'Veteran street racer clinging to #13 with his widebody Toyota Supra along Fairhaven\'s Tunnel Corridors.',
+    quote: 'Nothing beats twin-turbo torque echoing through the Hillside Tunnels.',
     requiredWins: 2,
     requiredMilestones: 1,
     requiredBounty: 30000,
@@ -1050,8 +1050,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     alias: 'Isabel Diaz',
     carSpecId: 'mazda_rx8',
     district: 'camden',
-    bio: 'Precision rotary specialist dominating Camden Beach technical corners.',
-    quote: 'Power means nothing if you cannot carry speed through Camden docks.',
+    bio: 'Precision rotary specialist dominating Fairhaven\'s Industrial Docks & Freight Yard corners.',
+    quote: 'Power means nothing if you cannot carry speed through the Freight Yard.',
     requiredWins: 2,
     requiredMilestones: 1,
     requiredBounty: 45000,
@@ -1070,8 +1070,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
       roofScoop: false,
     },
     milestones: [
-      { id: 'm12_1', label: 'Clock 125+ MPH on a police speed camera', metric: 'speedCamera', target: 125, bountyReward: 9000 },
-      { id: 'm12_2', label: 'Ram 4 police vehicles', metric: 'copsRammed', target: 4, bountyReward: 8500 },
+      { id: 'm12_1', label: 'Clock 125+ MPH on a Fairhaven Speed Trap', metric: 'speedCamera', target: 125, bountyReward: 9000 },
+      { id: 'm12_2', label: 'Clear 2 Fairhaven Drift Zones', metric: 'driftZone', target: 2, bountyReward: 8500 },
     ],
   },
   {
@@ -1080,8 +1080,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     alias: 'Lou Park',
     carSpecId: 'honda_nsx',
     district: 'camden',
-    bio: 'Coastal boulevard heavy hitter piloting a stealth widebody Honda NSX Type S.',
-    quote: 'Camden Beach belongs to me. Keep it straight or eat guardrail.',
+    bio: 'Coastal Highway heavy hitter piloting a stealth widebody Honda NSX Type S.',
+    quote: 'The Coastal Highway belongs to me. Keep it straight or eat guardrail.',
     requiredWins: 2,
     requiredMilestones: 1,
     requiredBounty: 62000,
@@ -1110,7 +1110,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     alias: 'Karl Smit',
     carSpecId: 'audi_r8',
     district: 'camden',
-    bio: 'Rich-kid prodigy tearing up coastal highways in an Audi R8 V10 Performance.',
+    bio: 'Prodigy tearing across Fairhaven\'s Coastal Suspension Bridge in an Audi R8 V10 Performance.',
     quote: 'German engineering versus street scrap. This will be quick.',
     requiredWins: 2,
     requiredMilestones: 1,
@@ -1161,7 +1161,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     },
     milestones: [
       { id: 'm9_1', label: 'Evade 1 spike strip deployment', metric: 'spikeStrips', target: 1, bountyReward: 18000 },
-      { id: 'm9_2', label: 'Clock 145+ MPH on a police speed camera', metric: 'speedCamera', target: 145, bountyReward: 17000 },
+      { id: 'm9_2', label: 'Clock 145+ MPH on a Fairhaven Speed Trap', metric: 'speedCamera', target: 145, bountyReward: 17000 },
     ],
   },
   {
@@ -1170,7 +1170,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     alias: 'Jade Barrett',
     carSpecId: 'mustang_gt',
     district: 'camden',
-    bio: 'Queen of raw American V8 muscle in her supercharged Mustang GT500.',
+    bio: 'Queen of raw American V8 muscle in her supercharged Mustang GT500 along the Harbor Overpass.',
     quote: 'Big V8 thunder, zero hesitation. Let\'s see if you can keep up.',
     requiredWins: 2,
     requiredMilestones: 1,
@@ -1190,8 +1190,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
       roofScoop: false,
     },
     milestones: [
-      { id: 'm8_1', label: 'Ram 6 police vehicles', metric: 'copsRammed', target: 6, bountyReward: 22000 },
-      { id: 'm8_2', label: 'Break through 3 police roadblocks', metric: 'roadblocks', target: 3, bountyReward: 24000 },
+      { id: 'm8_1', label: 'Ram 6 Fairhaven PD vehicles', metric: 'copsRammed', target: 6, bountyReward: 22000 },
+      { id: 'm8_2', label: 'Land 3 Stunt Ramp Jumps', metric: 'stuntJump', target: 3, bountyReward: 24000 },
     ],
   },
   {
@@ -1201,7 +1201,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     carSpecId: 'alfa_giulia',
     district: 'downtown',
     bio: 'Fearless Downtown racer who shreds street furniture in her Alfa Romeo Giulia GTAm.',
-    quote: 'Welcome to Downtown Rockport. Break everything or get left behind.',
+    quote: 'Welcome to Downtown Fairhaven. Break everything or get left behind.',
     requiredWins: 2,
     requiredMilestones: 1,
     requiredBounty: 185000,
@@ -1230,8 +1230,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     alias: 'Hector Domingo',
     carSpecId: 'gallardo',
     district: 'downtown',
-    bio: 'Self-taught tuner who pushes his Lamborghini Aventador SVJ past 215 MPH downtown.',
-    quote: 'Twelve cylinders singing off skyscrapers — try matching that pace.',
+    bio: 'Self-taught tuner who pushes his Lamborghini Aventador SVJ past 215 MPH through Financial High-Rises.',
+    quote: 'Twelve cylinders singing off Fairhaven skyscrapers — try matching that pace.',
     requiredWins: 2,
     requiredMilestones: 1,
     requiredBounty: 235000,
@@ -1250,7 +1250,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
       roofScoop: false,
     },
     milestones: [
-      { id: 'm6_1', label: 'Clock 165+ MPH on a police speed camera', metric: 'speedCamera', target: 165, bountyReward: 32000 },
+      { id: 'm6_1', label: 'Clock 165+ MPH on a Fairhaven Speed Trap', metric: 'speedCamera', target: 165, bountyReward: 32000 },
       { id: 'm6_2', label: 'Reach 45,000 Bounty in a single pursuit', metric: 'bountySingle', target: 45000, bountyReward: 34000 },
     ],
   },
@@ -1260,8 +1260,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     alias: 'Wes Allen',
     carSpecId: 'corvette_c6',
     district: 'downtown',
-    bio: 'Obsessed with horsepower, specs, and pushing his Corvette Z06 to the redline.',
-    quote: 'Top five starts here. Show me your numbers on the asphalt.',
+    bio: 'Obsessed with horsepower, specs, and pushing his Corvette Z06 to the redline under Metro Overpasses.',
+    quote: 'Top five starts here. Show me your numbers on Fairhaven asphalt.',
     requiredWins: 2,
     requiredMilestones: 1,
     requiredBounty: 290000,
@@ -1290,8 +1290,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     alias: 'Joe Vega',
     carSpecId: 'viper_srt10',
     district: 'downtown',
-    bio: 'Nightlife legend running a venomous green Dodge Viper ACR.',
-    quote: 'Everyone in Rockport wants a piece of #4. Step up and try.',
+    bio: 'Nightlife legend running a venomous green Dodge Viper ACR through Fairhaven\'s neon avenues.',
+    quote: 'Everyone in Fairhaven wants a piece of #4. Step up and try.',
     requiredWins: 2,
     requiredMilestones: 1,
     requiredBounty: 360000,
@@ -1320,7 +1320,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     alias: 'Ronald McCrea',
     carSpecId: 'aston_db9',
     district: 'downtown',
-    bio: 'Razor\'s right-hand man cruising Rockport in an Aston Martin DBS Superleggera.',
+    bio: 'Razor\'s right-hand man cruising Downtown Fairhaven in an Aston Martin DBS Superleggera.',
     quote: 'Razor sends his regards. You\'re not getting anywhere near that BMW.',
     requiredWins: 2,
     requiredMilestones: 1,
@@ -1340,7 +1340,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
       roofScoop: false,
     },
     milestones: [
-      { id: 'm3_1', label: 'Ram 8 police vehicles', metric: 'copsRammed', target: 8, bountyReward: 55000 },
+      { id: 'm3_1', label: 'Ram 8 Fairhaven PD vehicles', metric: 'copsRammed', target: 8, bountyReward: 55000 },
       { id: 'm3_2', label: 'Reach 75,000 Bounty in a single pursuit', metric: 'bountySingle', target: 75000, bountyReward: 55000 },
     ],
   },
@@ -1370,7 +1370,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
       roofScoop: false,
     },
     milestones: [
-      { id: 'm2_1', label: 'Clock 180+ MPH on a police speed camera', metric: 'speedCamera', target: 180, bountyReward: 65000 },
+      { id: 'm2_1', label: 'Clock 180+ MPH on a Fairhaven Speed Trap', metric: 'speedCamera', target: 180, bountyReward: 65000 },
       { id: 'm2_2', label: 'Stay in a pursuit for 120 seconds', metric: 'pursuitDuration', target: 120, bountyReward: 65000 },
     ],
   },
@@ -1380,8 +1380,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     alias: 'Clarence Callahan',
     carSpecId: 'bmw_m3_gtr',
     district: 'downtown',
-    bio: 'Sabotaged your BMW M3 GTR to seize the #1 throne of the Rockport Blacklist.',
-    quote: 'You want your BMW back? Take it from me on the streets of Rockport.',
+    bio: 'Sabotaged your BMW M3 GTR to seize the #1 throne of the Fairhaven City Blacklist.',
+    quote: 'You want your BMW back? Take it from me on the streets of Fairhaven City.',
     requiredWins: 2,
     requiredMilestones: 1,
     requiredBounty: 650000,
@@ -1411,7 +1411,7 @@ export const RACE_EVENTS: RaceEvent[] = [
   // Prologue Razor Sabotage Race (Rosewood Highway 99 -> Central Bridge)
   {
     id: 'prologue_razor',
-    name: 'Prologue: Rockport Arrival',
+    name: 'Prologue: Fairhaven Arrival',
     type: 'sprint',
     district: 'rosewood',
     unlockRank: 16,
@@ -1432,10 +1432,10 @@ export const RACE_EVENTS: RaceEvent[] = [
     ]),
   },
 
-  // ROSEWOOD EVENTS
+  // HILLSIDE SWITCHBACKS & METRO RAIL EVENTS
   {
     id: 'ev_rw_circuit_1',
-    name: 'Rosewood College Loop',
+    name: 'Hillside Switchback Loop',
     type: 'circuit',
     district: 'rosewood',
     unlockRank: 15,
@@ -1451,7 +1451,7 @@ export const RACE_EVENTS: RaceEvent[] = [
   },
   {
     id: 'ev_rw_sprint_1',
-    name: 'Hickley Field Dash',
+    name: 'Metro Viaduct Dash',
     type: 'sprint',
     district: 'rosewood',
     unlockRank: 15,
@@ -1472,7 +1472,7 @@ export const RACE_EVENTS: RaceEvent[] = [
   },
   {
     id: 'ev_rw_toll_1',
-    name: 'Rosewood Tollbooth Run',
+    name: 'Hillside Tunnel Tollbooth Run',
     type: 'tollbooth',
     district: 'rosewood',
     unlockRank: 15,
@@ -1504,10 +1504,10 @@ export const RACE_EVENTS: RaceEvent[] = [
     ),
   },
 
-  // CAMDEN BEACH & GRAY POINT EVENTS
+  // INDUSTRIAL DOCKS & COASTAL HIGHWAY EVENTS
   {
     id: 'ev_cb_drag_1',
-    name: 'Camden Boardwalk Drag',
+    name: 'Coastal Suspension Drag',
     type: 'drag',
     district: 'camden',
     unlockRank: 14,
@@ -1527,7 +1527,7 @@ export const RACE_EVENTS: RaceEvent[] = [
   },
   {
     id: 'ev_cb_speedtrap_1',
-    name: 'Oceanfront Speedtrap',
+    name: 'Bayfront Highway Speedtrap',
     type: 'speedtrap',
     district: 'camden',
     unlockRank: 13,
@@ -1543,7 +1543,7 @@ export const RACE_EVENTS: RaceEvent[] = [
   },
   {
     id: 'ev_cb_circuit_1',
-    name: 'Point Camden Industrial',
+    name: 'Freight Yard Industrial Circuit',
     type: 'circuit',
     district: 'camden',
     unlockRank: 12,
@@ -1559,7 +1559,7 @@ export const RACE_EVENTS: RaceEvent[] = [
   },
   {
     id: 'ev_cb_toll_1',
-    name: 'Gray Point Tollbooth',
+    name: 'Coastal Overlook Tollbooth',
     type: 'tollbooth',
     district: 'camden',
     unlockRank: 11,
@@ -1635,7 +1635,7 @@ export const RACE_EVENTS: RaceEvent[] = [
   },
   {
     id: 'ev_dt_speedtrap_1',
-    name: 'Rockport Turnpike Speedtrap',
+    name: 'Fairhaven Turnpike Speedtrap',
     type: 'speedtrap',
     district: 'downtown',
     unlockRank: 7,
@@ -1667,7 +1667,7 @@ export const RACE_EVENTS: RaceEvent[] = [
   },
   {
     id: 'ev_dt_sprint_1',
-    name: 'Rockport Grand Tour',
+    name: 'Fairhaven Grand Tour',
     type: 'sprint',
     district: 'downtown',
     unlockRank: 5,
@@ -2030,9 +2030,9 @@ export const CHALLENGE_SERIES: ChallengeMission[] = [
   {
     id: 'ch_01',
     number: 1,
-    title: 'Rosewood Tollbooth Blitz',
+    title: 'Hillside Tollbooth Blitz',
     category: 'tollbooth',
-    description: 'Beat the clock across Rosewood checkpoints in a stock Volkswagen Golf GTI.',
+    description: 'Beat the clock across Fairhaven Hillside checkpoints in a stock Volkswagen Golf GTI.',
     carSpecId: 'golf_gti',
     startHeat: 1,
     objectiveType: 'tollbooth',
@@ -2045,7 +2045,7 @@ export const CHALLENGE_SERIES: ChallengeMission[] = [
     number: 12,
     title: 'Heat 2 Cruiser Shake',
     category: 'pursuit',
-    description: 'Survive 60 seconds in a Heat 2 pursuit and escape Rockport PD.',
+    description: 'Survive 60 seconds in a Heat 2 pursuit and escape Fairhaven PD.',
     carSpecId: 'toyota_supra',
     startHeat: 2,
     objectiveType: 'evadeTime',
@@ -2055,9 +2055,9 @@ export const CHALLENGE_SERIES: ChallengeMission[] = [
   {
     id: 'ch_27',
     number: 27,
-    title: 'Camden Roadblock Breaker',
+    title: 'Freight Yard Roadblock Breaker',
     category: 'roadblock',
-    description: 'Smash through 3 police roadblocks in a Mustang GT and lose the tail.',
+    description: 'Smash through 3 police roadblocks across the Industrial Docks in a Mustang GT500.',
     carSpecId: 'mustang_gt',
     startHeat: 3,
     objectiveType: 'roadblocks',
@@ -2069,7 +2069,7 @@ export const CHALLENGE_SERIES: ChallengeMission[] = [
     number: 41,
     title: 'Property Damage Rampage',
     category: 'bounty',
-    description: 'Rack up $30,000 Cost to State in Downtown Rockport in an Evo VIII.',
+    description: 'Rack up $30,000 Cost to State in Downtown Fairhaven in an Evo VIII.',
     carSpecId: 'evo_viii',
     startHeat: 4,
     objectiveType: 'costToState',
@@ -2093,7 +2093,7 @@ export const CHALLENGE_SERIES: ChallengeMission[] = [
     number: 69,
     title: 'Black Edition: Old Bridge Escape',
     category: 'bridge',
-    description: 'Survive Heat 6 Federal Corvettes in the BMW M3 GTR and jump the Old Bridge in West Rosewood.',
+    description: 'Survive Heat 6 Federal Corvettes in the BMW M3 GTR and jump the Old Fairhaven Bridge.',
     carSpecId: 'bmw_m3_gtr',
     startHeat: 6,
     objectiveType: 'bridgeEscape',

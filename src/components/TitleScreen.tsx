@@ -4,6 +4,7 @@ import {
   ChevronRight,
   CloudRain,
   Compass,
+  Film,
   Keyboard,
   Map as MapIcon,
   Moon,
@@ -13,14 +14,16 @@ import {
   X,
 } from 'lucide-react';
 import { BLACKLIST_RIVALS, getComputedCarStats } from '../game/data';
-import { getActiveCar } from '../game/career';
-import type { CarSpec, CareerState, WeatherMode } from '../game/types';
+import { DIFFICULTY_CONFIGS, getActiveCar } from '../game/career';
+import type { CarSpec, CareerState, DifficultyMode, WeatherMode } from '../game/types';
 import { GameLogo } from './GameLogo';
 import { TopStatusStrip } from './TopStatusStrip';
 
 interface TitleScreenProps {
   career: CareerState;
   activeSpec: CarSpec;
+  difficulty: DifficultyMode;
+  onSetDifficulty: (mode: DifficultyMode) => void;
   weatherMode?: WeatherMode;
   onSetWeatherMode?: (mode: WeatherMode) => void;
   onContinueCareer: () => void;
@@ -30,6 +33,7 @@ interface TitleScreenProps {
   onOpenCarLot?: () => void;
   onOpenBlacklist: () => void;
   onOpenStoryIntro: () => void;
+  onWatchPromo?: () => void;
   onOpenChallenges: () => void;
   onOpenMap: () => void;
   onUiHover?: () => void;
@@ -41,6 +45,8 @@ const ITEM_HEIGHT = 56;
 export function TitleScreen({
   career,
   activeSpec,
+  difficulty,
+  onSetDifficulty,
   weatherMode = 'auto',
   onSetWeatherMode,
   onContinueCareer,
@@ -50,6 +56,7 @@ export function TitleScreen({
   onOpenCarLot,
   onOpenBlacklist,
   onOpenStoryIntro,
+  onWatchPromo,
   onOpenChallenges,
   onOpenMap,
   onUiHover,
@@ -106,7 +113,7 @@ export function TitleScreen({
     {
       id: 'freeroam',
       label: 'FREE ROAM',
-      meta: 'OPEN-WORLD ROCKPORT · CRUISING & PURSUITS',
+      meta: 'FAIRHAVEN CITY · SPEED TRAPS, DRIFT ZONES & PURSUITS',
       action: () => {
         onUiConfirm?.();
         onFreeRoam();
@@ -144,7 +151,7 @@ export function TitleScreen({
         defeatedCount={career.defeatedRanks.length}
         cash={career.cash}
         heatLevel={activeCar.heatLevel || 1}
-        leftSlot={<GameLogo size="sm" section="ROCKPORT" />}
+        leftSlot={<GameLogo size="sm" section="FAIRHAVEN" />}
         rightSlot={
           <div className="flex items-center h-full">
             {onSetWeatherMode && (
@@ -262,8 +269,65 @@ export function TitleScreen({
             })}
           </nav>
 
+          {/* Difficulty Mode Selector */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between font-mono-num text-[9px] uppercase tracking-[0.2em] text-[#8A909E]">
+              <span>DRIVING DIFFICULTY</span>
+              <span className="text-[#F59E0B]">
+                PAYOUT {DIFFICULTY_CONFIGS[difficulty].rewardMult.toFixed(2)}×
+              </span>
+            </div>
+            <div className="grid grid-cols-3 border border-white/10 bg-[#0B0C0E]/75 backdrop-blur-md">
+              {(['cruiser', 'pro', 'hardcore'] as DifficultyMode[]).map((mode) => {
+                const cfg = DIFFICULTY_CONFIGS[mode];
+                const active = difficulty === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onMouseEnter={() => onUiHover?.()}
+                    onClick={() => {
+                      onUiConfirm?.();
+                      onSetDifficulty(mode);
+                    }}
+                    title={cfg.tagline}
+                    className={`py-2 px-2 text-center transition-colors border-r last:border-r-0 border-white/10 cursor-pointer ${
+                      active
+                        ? 'bg-[#E62E2D] text-[#F4F5F7]'
+                        : 'text-[#8A909E] hover:text-[#F4F5F7] hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    <div className="font-display font-bold text-xs uppercase tracking-[0.1em] leading-none">
+                      {cfg.shortLabel}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[10px] text-[#8A909E] leading-snug">
+              {DIFFICULTY_CONFIGS[difficulty].tagline}
+            </p>
+          </div>
+
           {/* Discreet Secondary Utility Strip */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#8A909E]">
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#8A909E]">
+            {onWatchPromo && (
+              <>
+                <button
+                  type="button"
+                  onMouseEnter={() => onUiHover?.()}
+                  onClick={() => {
+                    onUiConfirm?.();
+                    onWatchPromo();
+                  }}
+                  className="inline-flex items-center gap-1.5 text-[#F4F5F7] hover:text-[#E62E2D] transition-colors cursor-pointer"
+                >
+                  <Film className="w-3 h-3 text-[#E62E2D]" />
+                  <span>PROMO</span>
+                </button>
+                <span className="text-white/15">|</span>
+              </>
+            )}
             <button
               type="button"
               onMouseEnter={() => onUiHover?.()}
@@ -404,7 +468,7 @@ export function TitleScreen({
                 </div>
                 {[
                   ['C', 'Cycle Camera Angle'],
-                  ['TAB / M', 'Open Rockport Tactical Map'],
+                  ['TAB / M', 'Open Fairhaven City Map'],
                   ['G', 'Enter Safehouse Garage'],
                   ['B', 'Open Blacklist 15 Dossier'],
                   ['E', 'Enter Nearby Event / Rival'],

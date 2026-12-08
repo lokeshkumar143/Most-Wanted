@@ -7,10 +7,14 @@ import {
 } from './data';
 import {
   EDGE_POLYLINES,
+  FAIRHAVEN_DRIFT_ZONES,
+  FAIRHAVEN_SPEED_TRAPS,
   getBiomeAt,
   getBiomeDisplayName,
   getElevatedBridgeHeight,
   getEscapeBridgeProgress,
+  getFairhavenTerrainElevation,
+  getOutgoingHeadingFromNode,
   getRoadEdgeHalfWidth,
   LANDMARK_BY_ID,
   NODE_BY_ID,
@@ -44,7 +48,16 @@ import {
   getSidewalkTexture,
   getWaterShimmerTexture,
 } from './textures';
+import {
+  buildFairhavenCityUpgrades,
+  type FairhavenBillboardJump,
+} from './fairhavenCityBuilder';
+import {
+  buildFairhavenMetropolisLandmarks,
+  type FairhavenServiceStation,
+} from './fairhavenLandmarks';
 import type { DistrictId } from './types';
+export type { FairhavenBillboardJump, FairhavenServiceStation };
 
 export interface ChaosProp {
   id: string;
@@ -161,6 +174,34 @@ export interface BreakableBarrier {
   label: string;
 }
 
+export interface SpeedTrapGate {
+  id: string;
+  name: string;
+  districtLabel: string;
+  x: number;
+  z: number;
+  targetMph: number;
+  cashReward: number;
+  bountyReward: number;
+  cooldownSec: number;
+  flashMat: THREE.MeshBasicMaterial;
+  bestMph: number;
+}
+
+export interface DriftZoneMarker {
+  id: string;
+  name: string;
+  districtLabel: string;
+  x: number;
+  z: number;
+  radius: number;
+  targetScore: number;
+  cashReward: number;
+  bountyReward: number;
+  cooldownSec: number;
+  ringMat: THREE.MeshBasicMaterial;
+}
+
 export interface RockportWorld {
   root: THREE.Group;
   pursuitBreakers: PursuitBreaker[];
@@ -170,6 +211,10 @@ export interface RockportWorld {
   beacons: WorldBeacon[];
   chaosProps: ChaosProp[];
   trafficSignals: TrafficSignal[];
+  speedTrapGates: SpeedTrapGate[];
+  driftZones: DriftZoneMarker[];
+  billboardJumps: FairhavenBillboardJump[];
+  serviceStations: FairhavenServiceStation[];
   tunnelEdgeIds: Set<string>;
   basementEdgeIds: Set<string>;
   industrialEdgeIds: Set<string>;
@@ -187,6 +232,8 @@ export interface RockportWorld {
   getGroundHeight: (x: number, z: number) => number;
   getDistrictAt: (x: number, z: number) => DistrictId;
   getDetailedDistrictName: (x: number, z: number) => string;
+  updateSteamVents: (dt: number) => void;
+  updateCityNightLighting: (nightGlow: number) => void;
 }
 
 export function getDistrictAt(x: number, z: number): DistrictId {
@@ -200,8 +247,8 @@ export function getDetailedDistrictName(x: number, z: number): string {
   return getBiomeDisplayName(getBiomeAt(x, z));
 }
 
-// Ground elevation including the iconic West Rosewood Old Rockport Broken Bridge
-// and every elevated arch/suspension river & harbor bridge across Rockport!
+// Ground elevation combining Fairhaven's continuous 3D vertical NYC topography (hills, crests,
+// sunken expressway trench), elevated Brooklyn/Manhattan-style suspension bridges, and the Escape Bridge!
 export function getRockportGroundHeight(x: number, z: number): number {
   const b = getEscapeBridgeProgress(x, z);
   if (b.onBridge) {
@@ -213,9 +260,7 @@ export function getRockportGroundHeight(x: number, z: number): number {
     if (b.progress < 1.24) return -13; // Broken chasm drop
     return 4.5; // Landing deck across the broken span!
   }
-  const bridgeH = getElevatedBridgeHeight(x, z);
-  if (bridgeH > 0) return bridgeH;
-  return 0;
+  return getFairhavenTerrainElevation(x, z) + getElevatedBridgeHeight(x, z);
 }
 
 function seededRand(seed: number) {
@@ -379,16 +424,17 @@ function createOffsetStripGeometry(
     const rxp = p.x + f.rx * latRight;
     const rzp = p.z + f.rz * latRight;
 
-    // Evaluate elevation at the centerline so cross-sections stay dead-level across curved bridges
-    const baseY = (elevationFn ? elevationFn(p.x, p.z) : 0) + yOffset;
+    // Evaluate elevation per vertex so sloped road edges match junction polygons bit-for-bit with zero cracks!
+    const yL = (elevationFn ? elevationFn(lx, lz) : 0) + yOffset;
+    const yR = (elevationFn ? elevationFn(rxp, rzp) : 0) + yOffset;
 
     const vi = i * 2;
     positions[vi * 3 + 0] = lx;
-    positions[vi * 3 + 1] = baseY;
+    positions[vi * 3 + 1] = yL;
     positions[vi * 3 + 2] = lz;
 
     positions[(vi + 1) * 3 + 0] = rxp;
-    positions[(vi + 1) * 3 + 1] = baseY;
+    positions[(vi + 1) * 3 + 1] = yR;
     positions[(vi + 1) * 3 + 2] = rzp;
 
     normals[vi * 3 + 1] = 1;
@@ -458,7 +504,7 @@ function createGuardrailRibbonGeometry(
 
     const gx = p.x + f.rx * lateralOffset;
     const gz = p.z + f.rz * lateralOffset;
-    const baseY = elevationFn ? elevationFn(p.x, p.z) : 0;
+    const baseY = elevationFn ? elevationFn(gx, gz) : 0;
 
     const vi = i * 2;
     positions[vi * 3 + 0] = gx;
@@ -497,6 +543,7 @@ function createCurveWallGeometry(
   curvePts: RoadPoint[],
   yBottom: number,
   yTop: number,
+  elevationFn?: (x: number, z: number) => number,
 ): THREE.BufferGeometry {
   const n = curvePts.length;
   const positions = new Float32Array(n * 2 * 3);
@@ -507,12 +554,13 @@ function createCurveWallGeometry(
   for (let i = 0; i < n; i++) {
     const p = curvePts[i];
     if (i > 0) accDist += Math.hypot(p.x - curvePts[i - 1].x, p.z - curvePts[i - 1].z);
+    const baseY = elevationFn ? elevationFn(p.x, p.z) : 0;
     const vi = i * 2;
     positions[vi * 3 + 0] = p.x;
-    positions[vi * 3 + 1] = yBottom;
+    positions[vi * 3 + 1] = baseY + yBottom;
     positions[vi * 3 + 2] = p.z;
     positions[(vi + 1) * 3 + 0] = p.x;
-    positions[(vi + 1) * 3 + 1] = yTop;
+    positions[(vi + 1) * 3 + 1] = baseY + yTop;
     positions[(vi + 1) * 3 + 2] = p.z;
 
     uvs[vi * 2 + 0] = accDist * 0.08;
@@ -537,12 +585,13 @@ function createCurveWallGeometry(
   return geo;
 }
 
-// Build a flat UV-mapped sidewalk apron strip between an inner curve and outer curve (guaranteed +Y upward)
+// Build a UV-mapped sidewalk apron strip between an inner curve and outer curve (guaranteed +Y upward)
 function createCurveQuadStripGeometry(
   innerPts: RoadPoint[],
   outerPts: RoadPoint[],
   y: number,
   uvScale = 0.08,
+  elevationFn?: (x: number, z: number) => number,
 ): THREE.BufferGeometry {
   const n = Math.min(innerPts.length, outerPts.length);
   const positions = new Float32Array(n * 2 * 3);
@@ -555,13 +604,15 @@ function createCurveQuadStripGeometry(
     const a = innerPts[i];
     const b = outerPts[i];
     if (i > 0) accDist += Math.hypot(a.x - innerPts[i - 1].x, a.z - innerPts[i - 1].z);
+    const ya = (elevationFn ? elevationFn(a.x, a.z) : 0) + y;
+    const yb = (elevationFn ? elevationFn(b.x, b.z) : 0) + y;
 
     const vi = i * 2;
     positions[vi * 3 + 0] = a.x;
-    positions[vi * 3 + 1] = y;
+    positions[vi * 3 + 1] = ya;
     positions[vi * 3 + 2] = a.z;
     positions[(vi + 1) * 3 + 0] = b.x;
-    positions[(vi + 1) * 3 + 1] = y;
+    positions[(vi + 1) * 3 + 1] = yb;
     positions[(vi + 1) * 3 + 2] = b.z;
 
     normals[vi * 3 + 1] = 1;
@@ -593,6 +644,7 @@ function createCurveQuadStripGeometry(
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
+  if (elevationFn) geo.computeVertexNormals();
   return geo;
 }
 
@@ -601,6 +653,7 @@ function createFlatPolygonGeometry(
   ring: RoadPoint[],
   y: number,
   uvScale = 0.045,
+  elevationFn?: (x: number, z: number) => number,
 ): THREE.BufferGeometry | null {
   if (ring.length < 3) return null;
   // Deduplicate consecutive ultra-close vertices so Earcut never sees zero-length edges
@@ -629,12 +682,14 @@ function createFlatPolygonGeometry(
   const uvs = new Float32Array(n * 2);
 
   for (let i = 0; i < n; i++) {
-    positions[i * 3 + 0] = clean[i].x;
-    positions[i * 3 + 1] = y;
-    positions[i * 3 + 2] = clean[i].z;
+    const px = clean[i].x;
+    const pz = clean[i].z;
+    positions[i * 3 + 0] = px;
+    positions[i * 3 + 1] = (elevationFn ? elevationFn(px, pz) : 0) + y;
+    positions[i * 3 + 2] = pz;
     normals[i * 3 + 1] = 1;
-    uvs[i * 2 + 0] = clean[i].x * uvScale;
-    uvs[i * 2 + 1] = clean[i].z * uvScale;
+    uvs[i * 2 + 0] = px * uvScale;
+    uvs[i * 2 + 1] = pz * uvScale;
   }
 
   const indices: number[] = [];
@@ -656,19 +711,24 @@ function createFlatPolygonGeometry(
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
+  if (elevationFn) geo.computeVertexNormals();
   return geo;
 }
 
-// Build a full 3D arched highway tunnel shell extruded cleanly along a curved polyline!
-function createTunnelTubeGeometry(points: RoadPoint[], halfWidth: number): THREE.BufferGeometry {
+// Build a full 3D arched highway tunnel shell extruded cleanly along a curved 3D-elevated polyline!
+function createTunnelTubeGeometry(
+  points: RoadPoint[],
+  halfWidth: number,
+  elevationFn?: (x: number, z: number) => number,
+): THREE.BufferGeometry {
   const n = points.length;
   // 5-point concrete arch profile: left wall base -> left eave -> crown -> right eave -> right wall base
   const profile: Array<[number, number]> = [
-    [-halfWidth, 0],
+    [-halfWidth, -0.4],
     [-halfWidth, 7.6],
     [0, 11.8],
     [halfWidth, 7.6],
-    [halfWidth, 0],
+    [halfWidth, -0.4],
   ];
   const pCount = profile.length;
   const positions = new Float32Array(n * pCount * 3);
@@ -681,12 +741,13 @@ function createTunnelTubeGeometry(points: RoadPoint[], halfWidth: number): THREE
     const p = points[i];
     if (i > 0) accDist += Math.hypot(p.x - points[i - 1].x, p.z - points[i - 1].z);
     const f = frames[i];
+    const baseY = elevationFn ? elevationFn(p.x, p.z) : 0;
 
     for (let j = 0; j < pCount; j++) {
       const [lat, h] = profile[j];
       const vi = i * pCount + j;
       positions[vi * 3 + 0] = p.x + f.rx * lat;
-      positions[vi * 3 + 1] = h;
+      positions[vi * 3 + 1] = baseY + h;
       positions[vi * 3 + 2] = p.z + f.rz * lat;
       uvs[vi * 2 + 0] = j / (pCount - 1);
       uvs[vi * 2 + 1] = accDist * 0.04;
@@ -711,18 +772,19 @@ function createTunnelTubeGeometry(points: RoadPoint[], halfWidth: number): THREE
   return geo;
 }
 
-// Build a flat-ceiling reinforced-concrete underground building basement shell (clean box corridor, zero clipping!)
+// Build a flat-ceiling reinforced-concrete underground building basement shell following 3D road grade
 function createBasementShellGeometry(
   points: RoadPoint[],
   halfWidth: number,
   ceilingY: number,
+  elevationFn?: (x: number, z: number) => number,
 ): THREE.BufferGeometry {
   const n = points.length;
   const profile: Array<[number, number]> = [
-    [-halfWidth, 0],
+    [-halfWidth, -0.4],
     [-halfWidth, ceilingY],
     [halfWidth, ceilingY],
-    [halfWidth, 0],
+    [halfWidth, -0.4],
   ];
   const pCount = profile.length;
   const positions = new Float32Array(n * pCount * 3);
@@ -735,12 +797,13 @@ function createBasementShellGeometry(
     const p = points[i];
     if (i > 0) accDist += Math.hypot(p.x - points[i - 1].x, p.z - points[i - 1].z);
     const f = frames[i];
+    const baseY = elevationFn ? elevationFn(p.x, p.z) : 0;
 
     for (let j = 0; j < pCount; j++) {
       const [lat, h] = profile[j];
       const vi = i * pCount + j;
       positions[vi * 3 + 0] = p.x + f.rx * lat;
-      positions[vi * 3 + 1] = h;
+      positions[vi * 3 + 1] = baseY + h;
       positions[vi * 3 + 2] = p.z + f.rz * lat;
       uvs[vi * 2 + 0] = j / (pCount - 1);
       uvs[vi * 2 + 1] = accDist * 0.05;
@@ -765,21 +828,33 @@ function createBasementShellGeometry(
   return geo;
 }
 
-// Helper to place a ground slab covering UV rectangle [u0..u1, v0..v1]
+// Helper to place a subdivided 3D undulating ground terrain mesh covering UV rectangle [u0..u1, v0..v1]
 function makeUvGroundSlab(
   u0: number,
   u1: number,
   v0: number,
   v1: number,
-  y: number,
+  yOffset: number,
   mat: THREE.Material,
 ): THREE.Mesh {
   const w = (u1 - u0) * WORLD_SIZE;
   const h = (v1 - v0) * WORLD_SIZE;
   const center = uvToWorld((u0 + u1) * 0.5, (v0 + v1) * 0.5);
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.set(center.x, y, center.z);
+  const segX = Math.max(24, Math.min(68, Math.round(w / 115)));
+  const segZ = Math.max(24, Math.min(68, Math.round(h / 115)));
+  const geo = new THREE.PlaneGeometry(w, h, segX, segZ);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const wx = center.x + pos.getX(i);
+    const wz = center.z + pos.getZ(i);
+    const elev = getFairhavenTerrainElevation(wx, wz);
+    pos.setY(i, elev + yOffset);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(center.x, 0, center.z);
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -1197,58 +1272,65 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   const curbTex = getCurbStripeTexture(maxAniso);
   const curbStripeMat = new THREE.MeshStandardMaterial({
     map: curbTex,
-    roughness: 0.36,
-    metalness: 0.14,
-    emissive: 0x6b0b26,
-    emissiveIntensity: 0.42,
+    roughness: 0.78,
+    metalness: 0.08,
     side: THREE.DoubleSide,
   });
   const metalRailMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa8cc,
-    roughness: 0.28,
-    metalness: 0.82,
+    color: 0x7c8694,
+    roughness: 0.38,
+    metalness: 0.78,
     side: THREE.DoubleSide,
   });
   const bridgeSteelMat = new THREE.MeshStandardMaterial({
-    color: 0x1d2345,
-    roughness: 0.34,
+    color: 0x262e3d,
+    roughness: 0.36,
     metalness: 0.82,
     side: THREE.DoubleSide,
   });
   const cableSteelMat = new THREE.MeshStandardMaterial({
-    color: 0xcbe4ff,
-    roughness: 0.25,
+    color: 0xd0d8e4,
+    roughness: 0.28,
     metalness: 0.88,
   });
   const rustSteelMat = new THREE.MeshStandardMaterial({
-    color: 0x6f3940,
-    roughness: 0.62,
-    metalness: 0.52,
+    color: 0x5c3a32,
+    roughness: 0.68,
+    metalness: 0.48,
   });
 
+  // Grounded metallic highway guardrail reflector strips (subtle amber/titanium, zero synthwave neon)
   const biomeTrimMats: Record<BiomeId, THREE.MeshStandardMaterial> = {
     rosewood: new THREE.MeshStandardMaterial({
-      color: 0xffbe0b,
-      emissive: 0xff9f1c,
-      emissiveIntensity: 1.85,
+      color: 0xd69e2e,
+      emissive: 0x744210,
+      emissiveIntensity: 0.38,
+      roughness: 0.42,
+      metalness: 0.6,
       side: THREE.DoubleSide,
     }),
     downtown: new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 1.9,
+      color: 0xcbd5e1,
+      emissive: 0x475569,
+      emissiveIntensity: 0.28,
+      roughness: 0.35,
+      metalness: 0.72,
       side: THREE.DoubleSide,
     }),
     graypoint: new THREE.MeshStandardMaterial({
-      color: 0xff6b3d,
-      emissive: 0xf94144,
-      emissiveIntensity: 1.8,
+      color: 0xd97706,
+      emissive: 0x78350f,
+      emissiveIntensity: 0.34,
+      roughness: 0.42,
+      metalness: 0.58,
       side: THREE.DoubleSide,
     }),
     camden: new THREE.MeshStandardMaterial({
-      color: 0xff2e88,
-      emissive: 0xec4899,
-      emissiveIntensity: 1.85,
+      color: 0xeab308,
+      emissive: 0x713f12,
+      emissiveIntensity: 0.36,
+      roughness: 0.44,
+      metalness: 0.55,
       side: THREE.DoubleSide,
     }),
   };
@@ -1476,9 +1558,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
     const elevFn = edge.isEscapeBridge
       ? (x: number, z: number) => Math.max(0, getRockportGroundHeight(x, z))
-      : edge.isBridge
-        ? getElevatedBridgeHeight
-        : undefined;
+      : getRockportGroundHeight;
 
     const midPt = edge.points[Math.floor(edge.points.length / 2)];
     const edgeBiome = getBiomeAt(midPt.x, midPt.z);
@@ -1571,11 +1651,9 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         const rotY = Math.atan2(fr.tx, fr.tz);
         for (const side of [-1, 1]) {
           const postG = new THREE.Group();
-          postG.position.set(
-            pt.x + fr.rx * side * (roadHalfW + 1.45),
-            0,
-            pt.z + fr.rz * side * (roadHalfW + 1.45),
-          );
+          const pxS = pt.x + fr.rx * side * (roadHalfW + 1.45);
+          const pzS = pt.z + fr.rz * side * (roadHalfW + 1.45);
+          postG.position.set(pxS, elevFn(pxS, pzS), pzS);
           postG.rotation.y = rotY;
           const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.8, 0.45), shortcutPostMat);
           post.position.y = 1.4;
@@ -1655,24 +1733,24 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           const CEIL_Y = 10.8;
           const MEZZ_Y = 5.35;
           const shellHalfW = roadHalfW + 5.6;
-          const baseShellGeo = createBasementShellGeometry(basePts, shellHalfW, CEIL_Y);
+          const baseShellGeo = createBasementShellGeometry(basePts, shellHalfW, CEIL_Y, elevFn);
           root.add(new THREE.Mesh(baseShellGeo, basementConcreteMat));
 
           // Solid exterior rooftop deck above multi-level garage ceiling (supports towering skyscrapers!)
-          const roofDeckGeo = createRoadRibbonGeometry(basePts, shellHalfW + 3.2, CEIL_Y + 0.9, 0.03);
+          const roofDeckGeo = createRoadRibbonGeometry(basePts, shellHalfW + 3.2, CEIL_Y + 0.9, 0.03, elevFn);
           root.add(new THREE.Mesh(roofDeckGeo, basementRoofSlabMat));
 
           // Open B2 Upper Parking Mezzanine Balconies cantilevered on both flanks + safety parapets & guide strips!
           for (const side of [-1, 1]) {
-            const extWall = createGuardrailRibbonGeometry(basePts, side * (shellHalfW + 3.0), -0.5, CEIL_Y + 0.95);
+            const extWall = createGuardrailRibbonGeometry(basePts, side * (shellHalfW + 3.0), -0.5, CEIL_Y + 0.95, elevFn);
             root.add(new THREE.Mesh(extWall, basementRoofSlabMat));
 
             // B2 Mezzanine concrete deck floor (strictly outside road lanes: from roadHalfW + 1.45 to shellHalfW)
             const innerOff = side < 0 ? -shellHalfW : roadHalfW + 1.45;
             const outerOff = side < 0 ? -(roadHalfW + 1.45) : shellHalfW;
-            const mezzFloor = createOffsetStripGeometry(basePts, innerOff, outerOff, MEZZ_Y, 0.08);
+            const mezzFloor = createOffsetStripGeometry(basePts, innerOff, outerOff, MEZZ_Y, 0.08, elevFn);
             root.add(new THREE.Mesh(mezzFloor, basementRoofSlabMat));
-            const mezzSoffit = createOffsetStripGeometry(basePts, innerOff, outerOff, MEZZ_Y - 0.35, 0.08);
+            const mezzSoffit = createOffsetStripGeometry(basePts, innerOff, outerOff, MEZZ_Y - 0.35, 0.08, elevFn);
             root.add(new THREE.Mesh(mezzSoffit, basementConcreteMat));
 
             // B2 Safety concrete parapet wall facing the central driving concourse
@@ -1681,6 +1759,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
               side * (roadHalfW + 1.48),
               MEZZ_Y,
               MEZZ_Y + 1.15,
+              elevFn,
             );
             root.add(new THREE.Mesh(parapet, basementPillarMat));
 
@@ -1690,6 +1769,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
               side * (roadHalfW + 1.25),
               1.12,
               1.42,
+              elevFn,
             );
             root.add(new THREE.Mesh(b1Strip, side < 0 ? basementCyanStripMat : basementExitGlowMat));
 
@@ -1736,7 +1816,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
               colAcc = 0;
               bayIdx++;
               const bayG = new THREE.Group();
-              bayG.position.set(pt.x, 0, pt.z);
+              bayG.position.set(pt.x, elevFn(pt.x, pt.z), pt.z);
               bayG.rotation.y = rotY;
               for (const side of [-1, 1]) {
                 const colX = side * (roadHalfW + 1.55);
@@ -1814,7 +1894,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
               const td = 36 + seededRand(i * 19 + pt.x * 0.01) * 18;
               const th = 58 + seededRand(i * 31 + pt.z * 0.01) * 84;
               const towerG = new THREE.Group();
-              towerG.position.set(pt.x, CEIL_Y + 0.9, pt.z);
+              towerG.position.set(pt.x, elevFn(pt.x, pt.z) + CEIL_Y + 0.9, pt.z);
               towerG.rotation.y = rotY;
 
               const mainBlock = new THREE.Mesh(new THREE.BoxGeometry(tw, th, td), [
@@ -1847,7 +1927,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
             const fr = bFrames[pi];
             const pRot = Math.atan2(fr.tx, fr.tz);
             const portal = new THREE.Group();
-            portal.position.set(pt.x, 0, pt.z);
+            portal.position.set(pt.x, elevFn(pt.x, pt.z), pt.z);
             portal.rotation.y = pRot;
 
             for (const side of [-1, 1]) {
@@ -1872,26 +1952,55 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           Math.max(throats.end + 16, 30),
         );
         if (tunnelPts.length >= 2) {
-          // --- REAL-WORLD DRIVABLE ILLUMINATED 3D HIGHWAY TUNNEL (Matched to exact roadHalfW, ZERO roof clipping!) ---
+          // --- REAL-WORLD DRIVABLE ILLUMINATED 3D HIGHWAY TUNNEL (3D-elevated + concrete wall ribs + sodium lights!) ---
           const tunHalfW = roadHalfW + 1.45;
-          const tunnelTubeGeo = createTunnelTubeGeometry(tunnelPts, tunHalfW);
+          const tunnelTubeGeo = createTunnelTubeGeometry(tunnelPts, tunHalfW, elevFn);
           root.add(new THREE.Mesh(tunnelTubeGeo, tunnelWallMat));
 
-          // Glowing warm-orange & cyan sidewall hazard reflector strips inside tunnel!
+          // Glowing warm-amber & cyan sidewall hazard reflector strips inside tunnel!
           for (const side of [-1, 1]) {
             const stripGeo = createGuardrailRibbonGeometry(
               tunnelPts,
               side * (tunHalfW - 0.25),
               1.15,
               1.5,
+              elevFn,
             );
             root.add(new THREE.Mesh(stripGeo, side < 0 ? tunnelSideGlowMat : tunnelSideCyanMat));
+          }
+
+          // Structural NYC/Holland-Tunnel-style Concrete Wall & Arch Ribs every 28m inside tunnels!
+          const ribFrames = computeMiterFrames(tunnelPts);
+          let ribAcc = 0;
+          for (let ri = 1; ri < tunnelPts.length - 1; ri++) {
+            const rpt = tunnelPts[ri];
+            const rprev = tunnelPts[ri - 1];
+            ribAcc += Math.hypot(rpt.x - rprev.x, rpt.z - rprev.z);
+            if (ribAcc < 28) continue;
+            ribAcc = 0;
+            const rfr = ribFrames[ri];
+            const rBaseY = elevFn(rpt.x, rpt.z);
+            const ribG = new THREE.Group();
+            ribG.position.set(rpt.x, rBaseY, rpt.z);
+            ribG.rotation.y = Math.atan2(rfr.tx, rfr.tz);
+            for (const side of [-1, 1]) {
+              const wallRib = new THREE.Mesh(new THREE.BoxGeometry(0.65, 7.8, 0.72), tunnelPortalMat);
+              wallRib.position.set(side * (tunHalfW - 0.35), 3.9, 0);
+              const eaveHaunch = new THREE.Mesh(new THREE.BoxGeometry(0.65, 3.8, 0.72), tunnelPortalMat);
+              eaveHaunch.position.set(side * (tunHalfW * 0.62), 9.4, 0);
+              eaveHaunch.rotation.z = side * 0.72;
+              ribG.add(wallRib, eaveHaunch);
+            }
+            const crownRib = new THREE.Mesh(new THREE.BoxGeometry(tunHalfW * 0.72, 0.58, 0.72), tunnelPortalMat);
+            crownRib.position.set(0, 11.4, 0);
+            ribG.add(crownRib);
+            root.add(ribG);
           }
 
           // Exterior Terrain Cover: Sculpted Mountain/Rock Ridges STRICTLY ABOVE tunnel crown (y >= 12.6m) OR Concrete Urban Overpass Deck!
           const isUrbanOverpass = edgeBiome === 'downtown' || edgeBiome === 'camden';
           if (isUrbanOverpass) {
-            const deckGeo = createRoadRibbonGeometry(tunnelPts, tunHalfW + 5.5, 12.6, 0.03);
+            const deckGeo = createRoadRibbonGeometry(tunnelPts, tunHalfW + 5.5, 12.6, 0.03, elevFn);
             root.add(new THREE.Mesh(deckGeo, tunnelOverpassMat));
             for (const side of [-1, 1]) {
               const retWall = createGuardrailRibbonGeometry(
@@ -1899,6 +2008,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
                 side * (tunHalfW + 5.4),
                 -0.5,
                 13.8,
+                elevFn,
               );
               root.add(new THREE.Mesh(retWall, tunnelOverpassMat));
             }
@@ -1916,6 +2026,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
               const mRot = Math.atan2(next.x - prev.x, next.z - prev.z);
               const rScale = 1.0 + seededRand(i * 17 + pt.x * 0.01) * 0.35;
               const rockMat = edgeBiome === 'graypoint' ? mesaMat : tunnelMountainMat;
+              const ptBaseY = elevFn(pt.x, pt.z);
 
               // Upper rock ridge dome sitting cleanly ON TOP of y = 12.2m (bottom plane at y = 12.2, NEVER enters tunnel!)
               const crownH = 16 * rScale;
@@ -1923,7 +2034,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
                 new THREE.CylinderGeometry(tunHalfW + 6, tunHalfW + 22 * rScale, crownH, 7),
                 rockMat,
               );
-              ridgeCap.position.set(pt.x, 12.25 + crownH * 0.5, pt.z);
+              ridgeCap.position.set(pt.x, ptBaseY + 12.25 + crownH * 0.5, pt.z);
               ridgeCap.rotation.y = mRot;
               ridgeCap.scale.set(1.15, 1.0, 1.45);
               root.add(ridgeCap);
@@ -1941,7 +2052,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
                   new THREE.CylinderGeometry(7.5, 14.5, 15.5, 6),
                   rockMat,
                 );
-                flank.position.set(fx, 7.2, fz);
+                flank.position.set(fx, elevFn(fx, fz) + 7.2, fz);
                 root.add(flank);
               }
             }
@@ -1956,7 +2067,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
             const pRot = Math.atan2(pB.x - pA.x, pB.z - pA.z);
 
             const portal = new THREE.Group();
-            portal.position.set(pt.x, 0, pt.z);
+            portal.position.set(pt.x, elevFn(pt.x, pt.z), pt.z);
             portal.rotation.y = pRot;
 
             for (const side of [-1, 1]) {
@@ -2439,12 +2550,13 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     );
     for (let i = 0; i < tunnelLightPositions.length; i++) {
       const tl = tunnelLightPositions[i];
-      dummy.position.set(tl.x, 11.15, tl.z);
+      const tlBaseY = getRockportGroundHeight(tl.x, tl.z);
+      dummy.position.set(tl.x, tlBaseY + 11.15, tl.z);
       dummy.scale.set(1, 1, 1);
       dummy.rotation.set(0, tl.yaw, 0);
       dummy.updateMatrix();
       tLightInst.setMatrixAt(i, dummy.matrix);
-      tempColor.setHex(tl.warm ? 0xffa94d : 0x67e8f9);
+      tempColor.setHex(tl.warm ? 0xffb347 : 0xffd180);
       tLightInst.setColorAt(i, tempColor);
     }
     tLightInst.instanceMatrix.needsUpdate = true;
@@ -2464,11 +2576,12 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     let bIdx = 0;
     for (let i = 0; i < basementLightPositions.length; i++) {
       const bl = basementLightPositions[i];
+      const blBaseY = getRockportGroundHeight(bl.x, bl.z);
       const rx = Math.cos(bl.yaw);
       const rz = -Math.sin(bl.yaw);
       for (const side of [-1, 1]) {
         const lat = side * Math.max(3.5, bl.halfW * 0.42);
-        dummy.position.set(bl.x + rx * lat, 10.22, bl.z + rz * lat);
+        dummy.position.set(bl.x + rx * lat, blBaseY + 10.22, bl.z + rz * lat);
         dummy.scale.set(1, 1, 1);
         dummy.rotation.set(0, bl.yaw, 0);
         dummy.updateMatrix();
@@ -2633,16 +2746,21 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         outerArc.push({ x: ox, z: oz });
         if (s > 0 && s < capSteps) capAsphaltRing.push({ x: ax, z: az });
       }
-      const capGeo = createFlatPolygonGeometry(capAsphaltRing, ROAD_Y, 0.045);
+      const capGeo = createFlatPolygonGeometry(capAsphaltRing, ROAD_Y, 0.045, getRockportGroundHeight);
       if (capGeo) {
         const capMesh = new THREE.Mesh(capGeo, interMat);
         capMesh.receiveShadow = true;
         root.add(capMesh);
       }
-      const swCap = new THREE.Mesh(createCurveQuadStripGeometry(innerArc, outerArc, SIDEWALK_Y, 0.06), concreteMat);
+      const swCap = new THREE.Mesh(
+        createCurveQuadStripGeometry(innerArc, outerArc, SIDEWALK_Y, 0.06, getRockportGroundHeight),
+        concreteMat,
+      );
       swCap.receiveShadow = true;
       root.add(swCap);
-      root.add(new THREE.Mesh(createCurveWallGeometry(innerArc, 0.02, 0.4), curbStripeMat));
+      root.add(
+        new THREE.Mesh(createCurveWallGeometry(innerArc, 0.02, 0.4, getRockportGroundHeight), curbStripeMat),
+      );
     } else if (seams.length === 2 && !node.hasTrafficSignal) {
       // --- 2-WAY CONTINUOUS CURVED ROAD BEND (Unbroken lanes, sidewalks, curbs & guardrails!) ---
       const a0 = seams[0];
@@ -2681,18 +2799,32 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         const bendHalfW = a0.halfW;
         const bendBiome = a0.biome;
         const bendRoad = new THREE.Mesh(
-          createRoadRibbonGeometry(bendPts, bendHalfW, ROAD_Y, 0.042),
+          createRoadRibbonGeometry(bendPts, bendHalfW, ROAD_Y, 0.042, getRockportGroundHeight),
           roadMat,
         );
         bendRoad.receiveShadow = true;
         root.add(bendRoad);
 
         const bendSwL = new THREE.Mesh(
-          createOffsetStripGeometry(bendPts, -(bendHalfW + SIDEWALK_WIDTH), -bendHalfW, SIDEWALK_Y, 0.06),
+          createOffsetStripGeometry(
+            bendPts,
+            -(bendHalfW + SIDEWALK_WIDTH),
+            -bendHalfW,
+            SIDEWALK_Y,
+            0.06,
+            getRockportGroundHeight,
+          ),
           concreteMat,
         );
         const bendSwR = new THREE.Mesh(
-          createOffsetStripGeometry(bendPts, bendHalfW, bendHalfW + SIDEWALK_WIDTH, SIDEWALK_Y, 0.06),
+          createOffsetStripGeometry(
+            bendPts,
+            bendHalfW,
+            bendHalfW + SIDEWALK_WIDTH,
+            SIDEWALK_Y,
+            0.06,
+            getRockportGroundHeight,
+          ),
           concreteMat,
         );
         bendSwL.receiveShadow = true;
@@ -2703,19 +2835,37 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           for (const side of [-1, 1]) {
             root.add(
               new THREE.Mesh(
-                createGuardrailRibbonGeometry(bendPts, side * (bendHalfW + 0.06), 0.02, 0.4),
+                createGuardrailRibbonGeometry(
+                  bendPts,
+                  side * (bendHalfW + 0.06),
+                  0.02,
+                  0.4,
+                  getRockportGroundHeight,
+                ),
                 curbStripeMat,
               ),
             );
             root.add(
               new THREE.Mesh(
-                createGuardrailRibbonGeometry(bendPts, side * (bendHalfW + 0.44), 0.4, 1.12),
+                createGuardrailRibbonGeometry(
+                  bendPts,
+                  side * (bendHalfW + 0.44),
+                  0.4,
+                  1.12,
+                  getRockportGroundHeight,
+                ),
                 metalRailMat,
               ),
             );
             root.add(
               new THREE.Mesh(
-                createGuardrailRibbonGeometry(bendPts, side * (bendHalfW + 0.18), 0.72, 0.9),
+                createGuardrailRibbonGeometry(
+                  bendPts,
+                  side * (bendHalfW + 0.18),
+                  0.72,
+                  0.9,
+                  getRockportGroundHeight,
+                ),
                 biomeTrimMats[bendBiome],
               ),
             );
@@ -2777,13 +2927,18 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
             }
           }
           const swMesh = new THREE.Mesh(
-            createCurveQuadStripGeometry(innerArc, outerArc, SIDEWALK_Y, 0.06),
+            createCurveQuadStripGeometry(innerArc, outerArc, SIDEWALK_Y, 0.06, getRockportGroundHeight),
             concreteMat,
           );
           swMesh.receiveShadow = true;
           root.add(swMesh);
           if (!cur.isTunnel && !nxt.isTunnel) {
-            root.add(new THREE.Mesh(createCurveWallGeometry(innerArc, 0.03, 0.38), curbStripeMat));
+            root.add(
+              new THREE.Mesh(
+                createCurveWallGeometry(innerArc, 0.03, 0.38, getRockportGroundHeight),
+                curbStripeMat,
+              ),
+            );
             const railArc = innerArc.map((pt, idx) => {
               const ot = outerArc[idx];
               const vx = ot.x - pt.x;
@@ -2798,11 +2953,18 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
               const vl = Math.hypot(vx, vz) || 1;
               return { x: pt.x + (vx / vl) * 0.2, z: pt.z + (vz / vl) * 0.2 };
             });
-            root.add(new THREE.Mesh(createCurveWallGeometry(railArc, 0.38, 1.08), metalRailMat));
-            root.add(new THREE.Mesh(createCurveWallGeometry(trimArc, 0.72, 0.88), biomeTrimMats[nodeBiome]));
+            root.add(
+              new THREE.Mesh(createCurveWallGeometry(railArc, 0.38, 1.08, getRockportGroundHeight), metalRailMat),
+            );
+            root.add(
+              new THREE.Mesh(
+                createCurveWallGeometry(trimArc, 0.72, 0.88, getRockportGroundHeight),
+                biomeTrimMats[nodeBiome],
+              ),
+            );
           }
         }
-        const jGeo = createFlatPolygonGeometry(ring, ROAD_Y, 0.045);
+        const jGeo = createFlatPolygonGeometry(ring, ROAD_Y, 0.045, getRockportGroundHeight);
         if (jGeo) {
           const jMesh = new THREE.Mesh(jGeo, interMat);
           jMesh.receiveShadow = true;
@@ -2872,7 +3034,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
         // Seamless curved sidewalk apron connecting right sidewalk of arm k to left sidewalk of arm k+1
         const swMesh = new THREE.Mesh(
-          createCurveQuadStripGeometry(innerArc, outerArc, SIDEWALK_Y, 0.06),
+          createCurveQuadStripGeometry(innerArc, outerArc, SIDEWALK_Y, 0.06, getRockportGroundHeight),
           concreteMat,
         );
         swMesh.receiveShadow = true;
@@ -2880,7 +3042,9 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
         // Seamless curved corner curb & low corner guardrail accent around the junction fillet!
         if (!cur.isTunnel && !nxt.isTunnel) {
-          root.add(new THREE.Mesh(createCurveWallGeometry(innerArc, 0.03, 0.38), curbStripeMat));
+          root.add(
+            new THREE.Mesh(createCurveWallGeometry(innerArc, 0.03, 0.38, getRockportGroundHeight), curbStripeMat),
+          );
           const railArc = innerArc.map((pt, idx) => {
             const ot = outerArc[idx];
             const vx = ot.x - pt.x;
@@ -2895,12 +3059,19 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
             const vl = Math.hypot(vx, vz) || 1;
             return { x: pt.x + (vx / vl) * 0.2, z: pt.z + (vz / vl) * 0.2 };
           });
-          root.add(new THREE.Mesh(createCurveWallGeometry(railArc, 0.38, 1.08), metalRailMat));
-          root.add(new THREE.Mesh(createCurveWallGeometry(trimArc, 0.72, 0.88), biomeTrimMats[nodeBiome]));
+          root.add(
+            new THREE.Mesh(createCurveWallGeometry(railArc, 0.38, 1.08, getRockportGroundHeight), metalRailMat),
+          );
+          root.add(
+            new THREE.Mesh(
+              createCurveWallGeometry(trimArc, 0.72, 0.88, getRockportGroundHeight),
+              biomeTrimMats[nodeBiome],
+            ),
+          );
         }
       }
 
-      const jGeo = createFlatPolygonGeometry(ring, ROAD_Y, 0.045);
+      const jGeo = createFlatPolygonGeometry(ring, ROAD_Y, 0.045, getRockportGroundHeight);
       if (jGeo) {
         const jMesh = new THREE.Mesh(jGeo, interMat);
         jMesh.receiveShadow = true;
@@ -2953,7 +3124,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       });
 
       const sigGroup = new THREE.Group();
-      sigGroup.position.set(node.x, 0, node.z);
+      sigGroup.position.set(node.x, getRockportGroundHeight(node.x, node.z), node.z);
 
       const activeArms = seams.filter((s) => !s.isBridge && !s.isTunnel).slice(0, 4);
       for (const app of activeArms) {
@@ -3183,11 +3354,11 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
   // 5. FIVE UNMISTAKABLE ICONIC 3D LANDMARKS (Scaled cleanly for 10 km visibility!)
 
-  // LANDMARK A: ROSEWOOD UNIVERSITY CLOCKTOWER
+  // LANDMARK A: FAIRHAVEN HILLSIDE CLOCKTOWER
   {
     const pt = LANDMARK_BY_ID.rosewood_clocktower;
     const tower = new THREE.Group();
-    tower.position.set(pt.x, 0, pt.z);
+    tower.position.set(pt.x, getRockportGroundHeight(pt.x, pt.z) - 0.8, pt.z);
     const brickMat = new THREE.MeshStandardMaterial({ color: 0x8f3a2b, roughness: 0.8 });
     const copperMat = new THREE.MeshStandardMaterial({ color: 0x2f6d5d, roughness: 0.45, metalness: 0.55 });
     const clockGlow = new THREE.MeshBasicMaterial({ color: 0xfef08a });
@@ -3211,11 +3382,11 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     root.add(tower);
   }
 
-  // LANDMARK B: ROSEWOOD BOWL STADIUM
+  // LANDMARK B: FAIRHAVEN BOWL STADIUM
   {
     const pt = LANDMARK_BY_ID.rosewood_stadium;
     const stad = new THREE.Group();
-    stad.position.set(pt.x, 0, pt.z);
+    stad.position.set(pt.x, getRockportGroundHeight(pt.x, pt.z) - 1.2, pt.z);
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xc2b8a8, roughness: 0.72 });
     const rimMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.55 });
     const bowl = new THREE.Mesh(new THREE.CylinderGeometry(86, 72, 34, 22, 1, true), wallMat);
@@ -3243,11 +3414,12 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     root.add(stad);
   }
 
-  // LANDMARK C: GRAY POINT COASTAL LIGHTHOUSE WITH LIVE ROTATING BEAM
+  // LANDMARK C: COASTAL LIGHTHOUSE WITH LIVE ROTATING BEAM
   {
     const pt = LANDMARK_BY_ID.graypoint_lighthouse;
+    const lhY = getRockportGroundHeight(pt.x, pt.z) - 0.6;
     const lh = new THREE.Group();
-    lh.position.set(pt.x, 0, pt.z);
+    lh.position.set(pt.x, lhY, pt.z);
     const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 });
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
     for (let s = 0; s < 5; s++) {
@@ -3269,7 +3441,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     cap.position.y = 107;
     lh.add(lantern, cap);
 
-    lighthouseBeam.position.set(pt.x, 96, pt.z);
+    lighthouseBeam.position.set(pt.x, lhY + 96, pt.z);
     const beamMat = new THREE.MeshBasicMaterial({
       color: 0xfef08a,
       transparent: true,
@@ -3302,7 +3474,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       const cProj = projectOntoRoadNetwork(pt.x, pt.z, true);
       if (cProj.dist < getRoadEdgeHalfWidth(cProj.edgeId) + 26) continue;
       const crane = new THREE.Group();
-      crane.position.set(pt.x, 0, pt.z);
+      crane.position.set(pt.x, getRockportGroundHeight(pt.x, pt.z) - 0.4, pt.z);
       crane.rotation.y = rot;
       for (const lx of [-10, 10]) {
         for (const lz of [-7, 7]) {
@@ -3330,10 +3502,11 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       const pt = uvToWorld(u, v);
       const ctProj = projectOntoRoadNetwork(pt.x, pt.z, true);
       if (ctProj.dist < getRoadEdgeHalfWidth(ctProj.edgeId) + 18 || isPointInRockportWater(pt.x, pt.z)) continue;
+      const ctGroundY = getRockportGroundHeight(pt.x, pt.z);
       const stackH = 1 + (i % 3);
       for (let s = 0; s < stackH; s++) {
         const box = new THREE.Mesh(cBoxGeo, containerMats[(i + s) % containerMats.length]);
-        box.position.set(pt.x, 2.4 + s * 4.9, pt.z);
+        box.position.set(pt.x, ctGroundY + 2.4 + s * 4.9, pt.z);
         box.rotation.y = (i % 2) * (Math.PI / 2);
         root.add(box);
       }
@@ -3392,13 +3565,13 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // LANDMARK E: DOWNTOWN ROCKPORT ARENA DOME & 245m NEON FINANCIAL SPIRE!
+  // LANDMARK E: DOWNTOWN FAIRHAVEN ARENA DOME & 245m NEON FINANCIAL SPIRE!
   {
     const aPt = LANDMARK_BY_ID.rockport_arena;
     const aProj = projectOntoRoadNetwork(aPt.x, aPt.z, true);
     if (aProj.dist > getRoadEdgeHalfWidth(aProj.edgeId) + 28) {
       const arena = new THREE.Group();
-      arena.position.set(aPt.x, 0, aPt.z);
+      arena.position.set(aPt.x, getRockportGroundHeight(aPt.x, aPt.z) - 1.2, aPt.z);
       const dome = new THREE.Mesh(
         new THREE.SphereGeometry(76, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
         new THREE.MeshStandardMaterial({ color: 0xdbe4ee, roughness: 0.32, metalness: 0.55 }),
@@ -3418,7 +3591,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     const sProj = projectOntoRoadNetwork(sPt.x, sPt.z, true);
     if (sProj.dist > getRoadEdgeHalfWidth(sProj.edgeId) + 32) {
       const spire = new THREE.Group();
-      spire.position.set(sPt.x, 0, sPt.z);
+      spire.position.set(sPt.x, getRockportGroundHeight(sPt.x, sPt.z) - 1.5, sPt.z);
       const glassMat = new THREE.MeshStandardMaterial({
         map: getBuildingFacadeTexture('downtown', 0, maxAniso),
         roughness: 0.22,
@@ -3687,42 +3860,50 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           const bGroup = new THREE.Group();
 
           if (biome === 'rosewood' && isVillageCottage) {
-            // --- COZY VILLAGE COTTAGE (Pitched Roof, Chimney, Stone Garden Wall, Warm Porch Lamp) ---
-            const ch = 7.4 + r1 * 4.4;
-            const cWallMat = cottageFacadeMats[plotSeed % cottageFacadeMats.length];
-            const cRoofMat = cottageRoofMats[plotSeed % cottageRoofMats.length];
+            // --- FAIRHAVEN HILLSIDE MODERN TERRACED RESIDENCE / STUDIO LOFT (Zero Rural Cottages) ---
+            const ch = 13.5 + r1 * 12.5;
+            const matPool = facadeMats.downtown;
+            const modernWallMat = matPool[plotSeed % matPool.length];
 
-            // Deep grounded foundation plinth so cottage never floats
-            const plinth = new THREE.Mesh(new THREE.BoxGeometry(bw + 1.4, 2.2, bd + 1.4), plinthMat);
-            plinth.position.y = -0.85;
+            const plinth = new THREE.Mesh(new THREE.BoxGeometry(bw + 1.8, 2.4, bd + 1.8), plinthMat);
+            plinth.position.y = -0.9;
             bGroup.add(plinth);
 
-            const body = new THREE.Mesh(new THREE.BoxGeometry(bw, ch, bd), cWallMat);
+            const body = new THREE.Mesh(new THREE.BoxGeometry(bw, ch, bd), [
+              modernWallMat,
+              modernWallMat,
+              roofMat,
+              roofMat,
+              modernWallMat,
+              modernWallMat,
+            ]);
             body.position.y = ch * 0.5;
             body.castShadow = true;
             body.receiveShadow = true;
             bGroup.add(body);
 
-            // Pitched 4-sided hip/gable roof overhanging walls
-            const roofH = 4.6 + r2 * 2.4;
-            const roofRadius = Math.hypot(bw * 0.58, bd * 0.58);
-            const pitchedRoof = new THREE.Mesh(new THREE.ConeGeometry(roofRadius, roofH, 4), cRoofMat);
-            pitchedRoof.position.y = ch + roofH * 0.5 - 0.15;
-            pitchedRoof.rotation.y = Math.PI / 4;
-            pitchedRoof.scale.set(bw / (roofRadius * 1.32), 1, bd / (roofRadius * 1.32));
-            bGroup.add(pitchedRoof);
+            // Cantilevered glass penthouse deck & architectural steel overhang
+            const penthouse = new THREE.Mesh(
+              new THREE.BoxGeometry(bw * 0.72, 4.2, bd * 0.68),
+              modernWallMat,
+            );
+            penthouse.position.set(side * bw * 0.08, ch + 2.1, 0);
+            bGroup.add(penthouse);
 
-            // Brick fireplace chimney
-            const chim = new THREE.Mesh(new THREE.BoxGeometry(1.8, roofH + 2.6, 1.8), chimneyRedMat);
-            chim.position.set(-side * bw * 0.22, ch + roofH * 0.55, bd * 0.22);
-            bGroup.add(chim);
+            const overhang = new THREE.Mesh(
+              new THREE.BoxGeometry(bw + 2.0, 0.55, bd + 1.4),
+              roofNeonMats[plotSeed % 2 === 0 ? 1 : 2],
+            );
+            overhang.position.y = ch - 0.35;
+            bGroup.add(overhang);
 
-            // Low rustic stone garden wall facing the road + glowing warm porch lamp!
-            const gardenWall = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.45, bd + 4.4), stoneWallMat);
-            gardenWall.position.set(side * (bw * 0.5 + 2.8), 0.65, 0);
-            const porchLight = new THREE.Mesh(new THREE.SphereGeometry(0.42, 6, 6), warmPorchMat);
-            porchLight.position.set(side * (bw * 0.5 + 0.5), 3.4, 0);
-            bGroup.add(gardenWall, porchLight);
+            // Architectural concrete hillside retaining curb facing the switchback road
+            const retainingWall = new THREE.Mesh(
+              new THREE.BoxGeometry(1.1, 1.8, bd + 4.8),
+              plinthMat,
+            );
+            retainingWall.position.set(side * (bw * 0.5 + 2.8), 0.75, 0);
+            bGroup.add(retainingWall);
           } else {
             // --- DOWNTOWN SKYSCRAPER / CAMDEN & ROSEWOOD TOWNHOUSE ---
             const bh =
@@ -3818,13 +3999,16 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
             }
           }
 
-          bGroup.position.set(px, 0, pz);
+          const bGroundY = getRockportGroundHeight(px, pz);
+          bGroup.position.set(px, bGroundY - 1.4, pz);
           bGroup.rotation.y = Math.atan2(tx, tz);
           root.add(bGroup);
 
           if (r2 < 0.22 && biome === 'camden') {
             const fence = new THREE.Mesh(new THREE.PlaneGeometry(bw * 1.1, 3.6), fenceMat);
-            fence.position.set(px - rx * side * (bw * 0.55), 1.8, pz - rz * side * (bw * 0.55));
+            const fxC = px - rx * side * (bw * 0.55);
+            const fzC = pz - rz * side * (bw * 0.55);
+            fence.position.set(fxC, getRockportGroundHeight(fxC, fzC) + 1.8, fzC);
             fence.rotation.y = Math.atan2(tx, tz);
             root.add(fence);
           }
@@ -3833,17 +4017,20 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // 6B. COUNTRYSIDE FARMS, RED BARNS, SILOS, WHEAT FIELDS & DENSE ROSEWOOD WOODLANDS!
+  // 6B. FAIRHAVEN HILLSIDE OBSERVATORY TERRACES, URBAN TECH TOWERS & HILLSIDE GREENBELT!
   {
-    const barnRedMat = new THREE.MeshStandardMaterial({ color: 0x9b2226, roughness: 0.8 });
-    const barnTrimMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.7 });
-    const siloMetalMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.38, metalness: 0.78 });
-    const cropFieldMat = new THREE.MeshStandardMaterial({ color: 0x9a7b32, roughness: 0.94 });
-    const pastureFieldMat = new THREE.MeshStandardMaterial({ color: 0x3b6b3a, roughness: 0.94 });
-    const hayMat = new THREE.MeshStandardMaterial({ color: 0xd4a348, roughness: 0.92 });
-    const woodFenceMat = new THREE.MeshStandardMaterial({ color: 0x6b4f35, roughness: 0.88 });
+    const terraceDeckMat = new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.72, metalness: 0.28 });
+    const glassPavilionMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0f172a,
+      roughness: 0.14,
+      metalness: 0.75,
+      clearcoat: 0.9,
+      envMapIntensity: 1.4,
+    });
+    const steelAccentMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.34, metalness: 0.85 });
+    const amberEdgeMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
 
-    const farmCandidates: Array<[number, number, number]> = [
+    const overlookCandidates: Array<[number, number, number]> = [
       [0.14, 0.22, 0.3],
       [0.24, 0.16, -0.4],
       [0.37, 0.19, 0.6],
@@ -3852,70 +4039,46 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       [0.38, 0.48, 0.5],
       [0.11, 0.35, 0.8],
       [0.46, 0.14, -0.6],
-      [0.31, 0.28, 0.2],
-      [0.21, 0.33, -0.5],
     ];
 
-    for (let fi = 0; fi < farmCandidates.length; fi++) {
-      const [fu, fv, fRot] = farmCandidates[fi];
+    for (let fi = 0; fi < overlookCandidates.length; fi++) {
+      const [fu, fv, fRot] = overlookCandidates[fi];
       const fPt = uvToWorld(fu, fv);
       const fProj = projectOntoRoadNetwork(fPt.x, fPt.z, true);
       if (fProj.dist < getRoadEdgeHalfWidth(fProj.edgeId) + 74) continue;
       if (getDistanceToRailway(fPt.x, fPt.z) < 62) continue;
       if (Math.hypot(fPt.x - RAILWAY_STATION_POS.x, fPt.z - RAILWAY_STATION_POS.z) < 118) continue;
 
-      const farmG = new THREE.Group();
-      farmG.position.set(fPt.x, 0, fPt.z);
-      farmG.rotation.y = fRot;
+      const plazaG = new THREE.Group();
+      plazaG.position.set(fPt.x, getRockportGroundHeight(fPt.x, fPt.z) - 0.8, fPt.z);
+      plazaG.rotation.y = fRot;
 
-      // Golden wheat / green pasture field patch
-      const field = new THREE.Mesh(
-        new THREE.PlaneGeometry(78, 56),
-        fi % 2 === 0 ? cropFieldMat : pastureFieldMat,
-      );
-      field.rotation.x = -Math.PI / 2;
-      field.position.set(22, -0.14, 0);
-      farmG.add(field);
+      // Terraced concrete Fairhaven Heights plaza pad
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(52, 2.2, 38), terraceDeckMat);
+      pad.position.set(0, -0.5, 0);
+      plazaG.add(pad);
 
-      // Grounded Red Countryside Barn with white trim & pitched roof
-      const barnPlinth = new THREE.Mesh(new THREE.BoxGeometry(19, 1.8, 26), plinthMat);
-      barnPlinth.position.set(-16, -0.7, 0);
-      const barnBody = new THREE.Mesh(new THREE.BoxGeometry(18, 10.5, 24), barnRedMat);
-      barnBody.position.set(-16, 5.25, 0);
-      const barnRoof = new THREE.Mesh(new THREE.ConeGeometry(16, 6.2, 4), cottageRoofMats[1]);
-      barnRoof.position.set(-16, 13.4, 0);
-      barnRoof.rotation.y = Math.PI / 4;
-      barnRoof.scale.set(0.86, 1, 1.12);
-      const barnDoor = new THREE.Mesh(new THREE.BoxGeometry(0.4, 6.2, 7.2), barnTrimMat);
-      barnDoor.position.set(-6.9, 3.1, 0);
-      farmG.add(barnPlinth, barnBody, barnRoof, barnDoor);
+      // Modern Glass & Steel Architectural Hillside Tower
+      const towerH = 26 + (fi % 3) * 14;
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(20, towerH, 18), glassPavilionMat);
+      tower.position.set(-10, towerH * 0.5, -4);
+      const towerCrown = new THREE.Mesh(new THREE.BoxGeometry(21, 0.8, 19), amberEdgeMat);
+      towerCrown.position.set(-10, towerH - 0.6, -4);
+      plazaG.add(tower, towerCrown);
 
-      // Tall Cylindrical Steel Grain Silo beside the barn
-      const silo = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.4, 20, 14), siloMetalMat);
-      silo.position.set(-22, 10, -16);
-      const siloDome = new THREE.Mesh(
-        new THREE.SphereGeometry(4.4, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
-        siloMetalMat,
-      );
-      siloDome.position.set(-22, 20, -16);
-      farmG.add(silo, siloDome);
-
-      // Round Golden Hay Bales & Wooden Ranch Fence Rails
-      for (let hb = 0; hb < 4; hb++) {
-        const bale = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.55, 2.2, 10), hayMat);
-        bale.rotation.z = Math.PI / 2;
-        bale.position.set(4 + hb * 7.5, 1.5, -14 + (hb % 2) * 8);
-        farmG.add(bale);
+      // Cantilevered Steel Skyline Overlook Canopy
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(18, 1.1, 14), steelAccentMat);
+      canopy.position.set(12, 8.2, 4);
+      for (const sx of [5, 19]) {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 8.2, 8), steelAccentMat);
+        col.position.set(sx, 4.1, 4);
+        plazaG.add(col);
       }
-      for (const zf of [-27, 27]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(76, 1.35, 0.35), woodFenceMat);
-        rail.position.set(22, 0.85, zf);
-        farmG.add(rail);
-      }
-      root.add(farmG);
+      plazaG.add(canopy);
+      root.add(plazaG);
     }
 
-    // Dense Organic Rosewood Valley & Countryside Woodland Clusters (strict road/water/building clearance!)
+    // Fairhaven Hillside Scenic Pine & Urban Boulevard Tree Clusters (strict road/water/building clearance!)
     for (let wi = 0; wi < 340; wi++) {
       const wu = 0.045 + seededRand(wi * 29 + 1) * 0.48;
       const wv = 0.045 + seededRand(wi * 43 + 7) * 0.48;
@@ -3986,11 +4149,12 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     let cIdx = 0;
     for (let i = 0; i < autumnTrees.length; i++) {
       const tp = autumnTrees[i];
+      const tBaseY = getRockportGroundHeight(tp.x, tp.z) - 0.35;
       const yaw = seededRand(i * 19 + 3) * Math.PI * 2;
       const cosY = Math.cos(yaw);
       const sinY = Math.sin(yaw);
 
-      dummy.position.set(tp.x, 0, tp.z);
+      dummy.position.set(tp.x, tBaseY, tp.z);
       dummy.scale.setScalar(tp.scale);
       dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
@@ -3999,7 +4163,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       // Two forked upper wooden branches supporting the outer canopy lobes
       for (let bi = 0; bi < 2; bi++) {
         const bAng = yaw + bi * Math.PI + 0.5;
-        dummy.position.set(tp.x, 4.4 * tp.scale, tp.z);
+        dummy.position.set(tp.x, tBaseY + 4.4 * tp.scale, tp.z);
         dummy.rotation.set(0.58, bAng, 0);
         dummy.scale.setScalar(tp.scale);
         dummy.updateMatrix();
@@ -4011,7 +4175,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         const [ox, oy, oz, sx, sy, sz] = clusterOffsets[ci];
         const rx = ox * cosY - oz * sinY;
         const rz = ox * sinY + oz * cosY;
-        dummy.position.set(tp.x + rx * tp.scale, oy * tp.scale, tp.z + rz * tp.scale);
+        dummy.position.set(tp.x + rx * tp.scale, tBaseY + oy * tp.scale, tp.z + rz * tp.scale);
         dummy.scale.set(tp.scale * sx, tp.scale * sy, tp.scale * sz);
         dummy.rotation.set(ci * 0.4, yaw + ci * 1.9, ci * 0.25);
         dummy.updateMatrix();
@@ -4057,30 +4221,31 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
     for (let i = 0; i < pineTrees.length; i++) {
       const tp = pineTrees[i];
+      const tBaseY = getRockportGroundHeight(tp.x, tp.z) - 0.35;
       const yaw = seededRand(i * 13 + 7) * Math.PI * 2;
       const baseHex = pinePalette[i % pinePalette.length];
 
-      dummy.position.set(tp.x, 0, tp.z);
+      dummy.position.set(tp.x, tBaseY, tp.z);
       dummy.scale.setScalar(tp.scale);
       dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
       trunkInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(tp.x, 4.6 * tp.scale, tp.z);
+      dummy.position.set(tp.x, tBaseY + 4.6 * tp.scale, tp.z);
       dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
       lowInst.setMatrixAt(i, dummy.matrix);
       tempColor.setHex(baseHex).offsetHSL(0, 0, -0.03);
       lowInst.setColorAt(i, tempColor);
 
-      dummy.position.set(tp.x, 7.8 * tp.scale, tp.z);
+      dummy.position.set(tp.x, tBaseY + 7.8 * tp.scale, tp.z);
       dummy.rotation.set(0, yaw + 0.4, 0);
       dummy.updateMatrix();
       midInst.setMatrixAt(i, dummy.matrix);
       tempColor.setHex(baseHex);
       midInst.setColorAt(i, tempColor);
 
-      dummy.position.set(tp.x, 10.7 * tp.scale, tp.z);
+      dummy.position.set(tp.x, tBaseY + 10.7 * tp.scale, tp.z);
       dummy.rotation.set(0, yaw + 0.8, 0);
       dummy.updateMatrix();
       topInst.setMatrixAt(i, dummy.matrix);
@@ -4205,10 +4370,11 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     let cocoIdx = 0;
     for (let i = 0; i < palmTrees.length; i++) {
       const tp = palmTrees[i];
+      const tBaseY = getRockportGroundHeight(tp.x, tp.z) - 0.35;
       const cosY = Math.cos(tp.yaw);
       const sinY = Math.sin(tp.yaw);
 
-      dummy.position.set(tp.x, 0, tp.z);
+      dummy.position.set(tp.x, tBaseY, tp.z);
       dummy.scale.setScalar(tp.scale);
       dummy.rotation.set(0, tp.yaw, 0);
       dummy.updateMatrix();
@@ -4216,7 +4382,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
       // Exact crown apex transformed by the EXACT same rotation.y = tp.yaw!
       const apexX = tp.x + sinY * PALM_APEX_Z * tp.scale;
-      const apexY = PALM_APEX_Y * tp.scale;
+      const apexY = tBaseY + PALM_APEX_Y * tp.scale;
       const apexZ = tp.z + cosY * PALM_APEX_Z * tp.scale;
 
       // 8 lush fronds arranged in 2 slightly staggered vertical tiers radiating right out of the crown
@@ -4261,6 +4427,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   }
 
   // Instanced Boulevard & Bridge Street Lamps seated cleanly at road/bridge elevation with Cobra-Head Fixtures!
+  let streetLampBulbMat: THREE.MeshBasicMaterial | null = null;
   if (streetLampPositions.length > 0) {
     const lampCount = streetLampPositions.length;
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a3248, roughness: 0.4, metalness: 0.8 });
@@ -4272,9 +4439,10 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     );
     const armInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.3, 0.2, 0.2), poleMat, lampCount);
     const headInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.15, 0.26, 0.56), fixtureMat, lampCount);
+    streetLampBulbMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const bulbInst = new THREE.InstancedMesh(
       new THREE.BoxGeometry(0.92, 0.14, 0.42),
-      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      streetLampBulbMat,
       lampCount,
     );
     for (let i = 0; i < lampCount; i++) {
@@ -4301,16 +4469,14 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       bulbInst.setMatrixAt(i, dummy.matrix);
       tempColor.setHex(
         lp.biome === 'downtown'
-          ? i % 2 === 0
-            ? 0x7dd3fc
-            : 0xf472b6
+          ? i % 3 === 0
+            ? 0xfff0d4
+            : 0xffe4b5
           : lp.biome === 'camden'
-            ? i % 2 === 0
-              ? 0xff7aa8
-              : 0x5eead4
+            ? 0xffc971
             : lp.biome === 'graypoint'
-              ? 0xffb35c
-              : 0xffe08a,
+              ? 0xffd28a
+              : 0xffd68a,
       );
       bulbInst.setColorAt(i, tempColor);
     }
@@ -4360,7 +4526,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     const node = NODE_BY_ID[nodeId];
     if (!node) continue;
     const pbGroup = new THREE.Group();
-    pbGroup.position.set(node.x, 0, node.z);
+    pbGroup.position.set(node.x, getRockportGroundHeight(node.x, node.z), node.z);
 
     const fallPivot = new THREE.Group();
     // Wide drive-through portal span (±7.6m) so cars pass cleanly underneath without clipping steel columns!
@@ -4421,7 +4587,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     if (!node) continue;
     const ringMesh = new THREE.Mesh(new THREE.RingGeometry(10, 12, 32), hideRingMat);
     ringMesh.rotation.x = -Math.PI / 2;
-    ringMesh.position.set(node.x, 0.14, node.z);
+    ringMesh.position.set(node.x, getRockportGroundHeight(node.x, node.z) + 0.14, node.z);
     ringMesh.visible = false;
     root.add(ringMesh);
     hidingSpots.push({
@@ -4446,7 +4612,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     {
       id: 'safehouse',
       type: 'safehouse',
-      title: 'Rosewood Safehouse',
+      title: 'Fairhaven Hillside Safehouse',
       subtitle: 'Press E to open Garage, Blacklist & Career',
       x: SAFEHOUSE_POS.x,
       z: SAFEHOUSE_POS.z,
@@ -4455,7 +4621,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     {
       id: 'dealership',
       type: 'shop',
-      title: 'Downtown Car Lot',
+      title: 'Fairhaven Downtown Car Lot',
       subtitle: 'Press E to buy unlocked street & exotic cars',
       x: DEALERSHIP_POS.x,
       z: DEALERSHIP_POS.z,
@@ -4464,7 +4630,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     {
       id: 'performance',
       type: 'shop',
-      title: 'Gray Point Performance Shop',
+      title: 'Coastal Highway Performance Shop',
       subtitle: 'Press E to install Engine, Turbo & Nitrous parts',
       x: PERF_SHOP_POS.x,
       z: PERF_SHOP_POS.z,
@@ -4473,17 +4639,17 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     {
       id: 'bodyshop',
       type: 'shop',
-      title: 'Point Camden Body & Visual Shop',
+      title: 'Freight Yard Body & Visual Shop',
       subtitle: 'Press E to customize Paint, Vinyls, Spoilers & Kits',
       x: BODY_SHOP_POS.x,
       z: BODY_SHOP_POS.z,
-      color: 0xe879f9,
+      color: 0xe62e2d,
     },
   ];
 
   for (const bs of beaconSpecs) {
     const bGroup = new THREE.Group();
-    bGroup.position.set(bs.x, 0, bs.z);
+    bGroup.position.set(bs.x, getRockportGroundHeight(bs.x, bs.z), bs.z);
 
     const beamMat = new THREE.MeshBasicMaterial({
       color: bs.color,
@@ -4516,15 +4682,15 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     });
   }
 
-  // 10. Illuminated 80s/90s Retro Street-Racing Roadside Billboards (24 vibrant signs across all 10 km!)
+  // 10. Commercial Fairhaven City Automotive & District Billboards (24 signs across Fairhaven!)
   const billboardDesigns: Array<[string, string, string]> = [
-    ['REDLINE: ROCKPORT', 'BLACKLIST TOP 15 · NO LIMITS', '#ff2e4c'],
-    ['TURBO NITROUS 88', 'MAX BOOST INJECTION LAB', '#22d3ee'],
-    ['NEON DOWNTOWN', 'MIDNIGHT APEX CIRCUIT', '#a855f7'],
-    ['CAMDEN PALM STRIP', 'GOLDEN SANDS SUNSET CRUISE', '#ff5c93'],
-    ['SUNSET CANYON', 'GRAY POINT TUNNEL RUN', '#ff8a5b'],
-    ['REDLINE HEAT 6', 'OUTRUN ROCKPORT PD', '#ff2e63'],
-    ['ROSEWOOD DRIVE-IN', 'HIGHWAY 99 EXPRESS', '#ffbe0b'],
+    ['FAIRHAVEN GRAND', 'BLACKLIST TOP 15 · NO LIMITS', '#e62e2d'],
+    ['APEX MOTORSPORT', 'TWIN-TURBO DYNO & NITROUS LAB', '#f59e0b'],
+    ['DOWNTOWN PLAZA', 'FINANCIAL DISTRICT · GRAND AVE', '#38bdf8'],
+    ['HARBORFRONT PORT', 'FREIGHT YARD · INDUSTRIAL LOOP', '#f59e0b'],
+    ['BAY SUSPENSION', 'INTERSTATE 95 · COASTAL EXPRESS', '#e62e2d'],
+    ['OBSERVATORY HILLS', 'SCENIC CANYON SWITCHBACKS', '#f59e0b'],
+    ['FAIRHAVEN GT', 'CUSTOM TUNING & BODYWORKS', '#e62e2d'],
   ];
   const bbStride = Math.max(1, Math.floor(billboardCandidates.length / 24));
   let bbCount = 0;
@@ -4534,7 +4700,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     bbCount++;
 
     const bbGroup = new THREE.Group();
-    bbGroup.position.set(bc.x, 0, bc.z);
+    bbGroup.position.set(bc.x, getRockportGroundHeight(bc.x, bc.z) - 0.5, bc.z);
     bbGroup.rotation.y = bc.rotY;
 
     for (const px of [-5.2, 5.2]) {
@@ -4656,7 +4822,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
         mesh.add(plank, legL, legR);
       }
 
-      const cy = getElevatedBridgeHeight(cx, cz);
+      const cy = getRockportGroundHeight(cx, cz);
       mesh.position.set(cx, cy, cz);
       mesh.rotation.y = rotY;
       root.add(mesh);
@@ -4908,7 +5074,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
               }
               const wallH = 12 + ((i + scIndex + (side > 0 ? 3 : 0)) % 3) * 4.5;
               const alleyG = new THREE.Group();
-              alleyG.position.set(wx, 0, wz);
+              alleyG.position.set(wx, getRockportGroundHeight(wx, wz) - 0.5, wz);
               alleyG.rotation.y = rotY;
               const wallBox = new THREE.Mesh(
                 new THREE.BoxGeometry(2.6, wallH, 22),
@@ -4954,7 +5120,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
               tx,
               tz,
               roadHalfW,
-              getElevatedBridgeHeight(pt.x, pt.z),
+              getRockportGroundHeight(pt.x, pt.z),
               edge.streetName,
             );
           }
@@ -4978,7 +5144,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
               pt.z,
               tx,
               tz,
-              getElevatedBridgeHeight(pt.x, pt.z),
+              getRockportGroundHeight(pt.x, pt.z),
               `${edge.streetName} Ramp`,
             );
           }
@@ -5003,7 +5169,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
             rz,
             tx,
             tz,
-            getElevatedBridgeHeight(rx, rz),
+            getRockportGroundHeight(rx, rz),
             `${edge.streetName} Dock Ramp`,
           );
         }
@@ -5011,9 +5177,291 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // 12. ROCKPORT CENTRAL RAILWAY STATION, CONTINUOUS RAILROAD LOOP, BRIDGES, CROSSINGS & LIVE TRAINS!
-  const railway = buildRailwaySystem(maxAniso);
+  // 12. FAIRHAVEN GRAND CENTRAL, ELEVATED NYC METRO VIADUCT ("THE EL") & LIVE TRAINS!
+  const railway = buildRailwaySystem(maxAniso, getRockportGroundHeight);
   root.add(railway.group);
+  for (const fr of railway.freightJumpRamps) {
+    stuntRamps.push(fr);
+  }
+
+  // 13. FAIRHAVEN SPEED TRAP RADAR GANTRIES, DRIFT ZONE MARKERS & SUSPENSION BRIDGE TOWERS
+  const speedTrapGates: SpeedTrapGate[] = [];
+  const driftZones: DriftZoneMarker[] = [];
+
+  {
+    const gantrySteelMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2530,
+      roughness: 0.42,
+      metalness: 0.82,
+    });
+    const cameraHousingMat = new THREE.MeshStandardMaterial({
+      color: 0x0b0c0e,
+      roughness: 0.35,
+      metalness: 0.65,
+    });
+    const crimsonAccentMat = new THREE.MeshBasicMaterial({ color: 0xe62e2d });
+
+    for (const trap of FAIRHAVEN_SPEED_TRAPS) {
+      const baseY = getRockportGroundHeight(trap.x, trap.z);
+      const heading = getOutgoingHeadingFromNode(trap.nodeId);
+      const g = new THREE.Group();
+      g.position.set(trap.x, baseY, trap.z);
+      g.rotation.y = heading;
+
+      const spanW = ROAD_WIDTH + 5.2;
+      const halfSpan = spanW * 0.5;
+      const gantryH = 8.4;
+
+      // Twin tapered steel gantry pillars on outer road shoulders
+      for (const side of [-1, 1]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.95, gantryH, 1.15), gantrySteelMat);
+        pillar.position.set(side * halfSpan, gantryH * 0.5, 0);
+        g.add(pillar);
+
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.55, 1.22), crimsonAccentMat);
+        stripe.position.set(side * halfSpan, 2.6, 0);
+        g.add(stripe);
+      }
+
+      // Overhead truss beam + twin radar camera pods
+      const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(spanW + 1.2, 0.9, 1.1), gantrySteelMat);
+      crossBeam.position.set(0, gantryH, 0);
+      g.add(crossBeam);
+
+      const flashMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+      for (const cx of [-4.5, 4.5]) {
+        const pod = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.72, 1.6), cameraHousingMat);
+        pod.position.set(cx, gantryH - 0.75, 0);
+        g.add(pod);
+        const strobe = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.24, 1.68), flashMat);
+        strobe.position.set(cx, gantryH - 0.75, 0);
+        g.add(strobe);
+      }
+
+      // Subtle glowing asphalt speed sensor strip
+      const sensorStrip = new THREE.Mesh(
+        new THREE.PlaneGeometry(ROAD_WIDTH - 2, 0.65),
+        new THREE.MeshBasicMaterial({
+          color: 0xe62e2d,
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false,
+        }),
+      );
+      sensorStrip.rotation.x = -Math.PI / 2;
+      sensorStrip.position.y = 0.08;
+      g.add(sensorStrip);
+
+      root.add(g);
+      speedTrapGates.push({
+        id: trap.id,
+        name: trap.name,
+        districtLabel: trap.districtLabel,
+        x: trap.x,
+        z: trap.z,
+        targetMph: trap.targetMph,
+        cashReward: trap.cashReward,
+        bountyReward: trap.bountyReward,
+        cooldownSec: 0,
+        flashMat,
+        bestMph: 0,
+      });
+    }
+
+    // Drift Zones: illuminated apex boundary ring & corner pylons
+    for (const dz of FAIRHAVEN_DRIFT_ZONES) {
+      const baseY = getRockportGroundHeight(dz.x, dz.z);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const markerRing = new THREE.Mesh(new THREE.RingGeometry(11.5, 13.4, 36), ringMat);
+      markerRing.rotation.x = -Math.PI / 2;
+      markerRing.position.set(dz.x, baseY + 0.1, dz.z);
+      root.add(markerRing);
+
+      driftZones.push({
+        id: dz.id,
+        name: dz.name,
+        districtLabel: dz.districtLabel,
+        x: dz.x,
+        z: dz.z,
+        radius: dz.radius,
+        targetScore: dz.targetScore,
+        cashReward: dz.cashReward,
+        bountyReward: dz.bountyReward,
+        cooldownSec: 0,
+        ringMat,
+      });
+    }
+
+    // Iconic Fairhaven Coastal Suspension Bridge Twin Cable Towers
+    const towerMat = new THREE.MeshStandardMaterial({
+      color: 0xc8232c,
+      roughness: 0.42,
+      metalness: 0.58,
+    });
+    const cableMat = new THREE.MeshStandardMaterial({
+      color: 0xd4dae4,
+      roughness: 0.3,
+      metalness: 0.85,
+    });
+    for (const bridgeNodeId of ['pc_bridge_bay', 'gp_central']) {
+      const bn = NODE_BY_ID[bridgeNodeId];
+      if (!bn) continue;
+      const bHeading = getOutgoingHeadingFromNode(bridgeNodeId);
+      const by = getRockportGroundHeight(bn.x, bn.z);
+      const bridgeTowerG = new THREE.Group();
+      bridgeTowerG.position.set(bn.x, by, bn.z);
+      bridgeTowerG.rotation.y = bHeading;
+
+      const towerH = 66;
+      const halfW = ROAD_HALF_WIDTH + 3.2;
+      for (const side of [-1, 1]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(2.6, towerH, 3.2), towerMat);
+        leg.position.set(side * halfW, towerH * 0.5 - 4, 0);
+        bridgeTowerG.add(leg);
+
+        // Stay cables sweeping forward & back from tower peak
+        for (const dir of [-1, 1]) {
+          for (let ci = 1; ci <= 4; ci++) {
+            const cableLen = Math.hypot(ci * 22, towerH - 12);
+            const cable = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.14, 0.14, cableLen, 6),
+              cableMat,
+            );
+            cable.position.set(side * halfW, (towerH - 12) * 0.5 + 4, dir * ci * 11);
+            cable.rotation.x = dir * Math.atan2(ci * 22, towerH - 12);
+            bridgeTowerG.add(cable);
+          }
+        }
+      }
+      // Twin horizontal cross-braces high above road deck
+      for (const cy of [18, 42, 58]) {
+        const strut = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 2.4, 2.2, 2.4), towerMat);
+        strut.position.set(0, cy, 0);
+        bridgeTowerG.add(strut);
+      }
+      root.add(bridgeTowerG);
+    }
+  }
+
+  // 14. Modular AAA Fairhaven NYC Upgrades: Two-Tier Steel-Girder Expressways, Brooklyn/Manhattan Bay Bridge,
+  // NYC Subway Entrances, Rising Manhole Steam Vents, Fairhaven Observatory, Freight Warehouses & Billboard Jumps!
+  const { billboardJumps, updateSteamVents } = buildFairhavenCityUpgrades(
+    root,
+    getRockportGroundHeight,
+    getElevatedBridgeHeight,
+    getDistrictAt,
+    isPointInRockportWater,
+    maxAniso,
+  );
+  for (const bj of billboardJumps) {
+    stuntRamps.push({
+      id: `ramp_${bj.id}`,
+      x: bj.rampX,
+      z: bj.rampZ,
+      dirX: Math.sin(bj.yaw),
+      dirZ: Math.cos(bj.yaw),
+      width: 5.6,
+      length: 12.2,
+      height: 3.1,
+      baseY: getRockportGroundHeight(bj.rampX, bj.rampZ),
+      label: bj.label,
+    });
+  }
+
+  // 15. Complete Fairhaven Metropolis Landmarks: Times Square Art Deco Towers, Civic Center,
+  // Hospital, FPD HQ, 4-Story Parking Garages, Brownstone Rows, Interactive 24/7 Gas & Repair Bays,
+  // Waterfront Piers/Cargo Ships/Gantry Cranes, Highway Construction Zone & Cloverleaf Interchanges!
+  const { serviceStations, extraRamps } = buildFairhavenMetropolisLandmarks(
+    root,
+    getRockportGroundHeight,
+    getDistrictAt,
+    isPointInRockportWater,
+    maxAniso,
+  );
+  for (const er of extraRamps) {
+    stuntRamps.push(er);
+  }
+
+  // Smooth real-time Day-to-Night city emissive lighting controller (zero allocations per frame)
+  const lampDayCol = new THREE.Color(0x5b6472);
+  const lampNightCol = new THREE.Color(0xffffff);
+  const porchDayCol = new THREE.Color(0x645c4c);
+  const porchNightCol = new THREE.Color(0xffd166);
+  const indDayCol = new THREE.Color(0x6e5932);
+  const indNightCol = new THREE.Color(0xffb703);
+
+  // Collect extra landmark emissive materials from Fairhaven upgrades & metropolis landmarks once at build time
+  const landmarkEmissives: Array<{ mat: THREE.MeshStandardMaterial; base: number }> = [];
+  const seenMats = new Set<THREE.Material>([
+    ...facadeMats.rosewood,
+    ...facadeMats.downtown,
+    ...facadeMats.camden,
+    ...facadeMats.graypoint,
+    ...cottageFacadeMats,
+    basementTowerFacadeMat,
+    skybridgeGlassMat,
+    biomeTrimMats.rosewood,
+    biomeTrimMats.downtown,
+    biomeTrimMats.graypoint,
+    biomeTrimMats.camden,
+  ]);
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const m of mats) {
+      if (
+        m instanceof THREE.MeshStandardMaterial &&
+        m.emissiveIntensity > 0.15 &&
+        !seenMats.has(m)
+      ) {
+        seenMats.add(m);
+        landmarkEmissives.push({ mat: m, base: m.emissiveIntensity });
+      }
+    }
+  });
+
+  let lastNightGlow = -1;
+  const updateCityNightLighting = (nightGlow: number) => {
+    const g = THREE.MathUtils.clamp(nightGlow, 0, 1);
+    if (Math.abs(g - lastNightGlow) < 0.004) return;
+    lastNightGlow = g;
+
+    // Streetlamps & warm fixtures smoothly switch ON as sunset deepens into dusk and midnight
+    if (streetLampBulbMat) {
+      streetLampBulbMat.color.copy(lampDayCol).lerp(lampNightCol, g);
+    }
+    warmPorchMat.color.copy(porchDayCol).lerp(porchNightCol, g);
+    industrialAmberLightMat.color.copy(indDayCol).lerp(indNightCol, g);
+
+    // Skyscraper & neighborhood windows brighten smoothly at dusk/night, dim subtly under high noon sun
+    for (const m of facadeMats.downtown) m.emissiveIntensity = THREE.MathUtils.lerp(0.10, 0.96, g);
+    for (const m of facadeMats.rosewood) m.emissiveIntensity = THREE.MathUtils.lerp(0.06, 0.66, g);
+    for (const m of facadeMats.camden) m.emissiveIntensity = THREE.MathUtils.lerp(0.08, 0.68, g);
+    for (const m of facadeMats.graypoint) m.emissiveIntensity = THREE.MathUtils.lerp(0.08, 0.72, g);
+    for (const m of cottageFacadeMats) m.emissiveIntensity = THREE.MathUtils.lerp(0.05, 0.62, g);
+    basementTowerFacadeMat.emissiveIntensity = THREE.MathUtils.lerp(0.12, 0.88, g);
+    skybridgeGlassMat.emissiveIntensity = THREE.MathUtils.lerp(0.14, 0.92, g);
+
+    // Guardrail reflectors catch light softly at night
+    biomeTrimMats.rosewood.emissiveIntensity = THREE.MathUtils.lerp(0.12, 0.56, g);
+    biomeTrimMats.downtown.emissiveIntensity = THREE.MathUtils.lerp(0.10, 0.52, g);
+    biomeTrimMats.graypoint.emissiveIntensity = THREE.MathUtils.lerp(0.12, 0.54, g);
+    biomeTrimMats.camden.emissiveIntensity = THREE.MathUtils.lerp(0.12, 0.56, g);
+
+    // Fairhaven landmarks (Times Square signs, Grand Central arches, bridge lights, hospital/PD signs, garages)
+    const landmarkScale = THREE.MathUtils.lerp(0.28, 1.38, g);
+    for (let i = 0; i < landmarkEmissives.length; i++) {
+      const entry = landmarkEmissives[i];
+      entry.mat.emissiveIntensity = entry.base * landmarkScale;
+    }
+  };
 
   return {
     root,
@@ -5024,6 +5472,10 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     beacons,
     chaosProps,
     trafficSignals,
+    speedTrapGates,
+    driftZones,
+    billboardJumps,
+    serviceStations,
     tunnelEdgeIds,
     basementEdgeIds,
     industrialEdgeIds,
@@ -5044,5 +5496,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     getGroundHeight: getRockportGroundHeight,
     getDistrictAt,
     getDetailedDistrictName,
+    updateSteamVents,
+    updateCityNightLighting,
   };
 }

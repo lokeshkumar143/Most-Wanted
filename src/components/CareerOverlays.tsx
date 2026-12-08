@@ -18,11 +18,13 @@ import {
 import type {
   BlacklistRival,
   CarSpec,
+  DifficultyMode,
   PursuitEndResult,
   RaceFinishResult,
   RewardMarkerOption,
   StoryBeat,
 } from '../game/types';
+import { DIFFICULTY_CONFIGS } from '../game/career';
 import { CAR_SPECS, getCarSpec } from '../game/data';
 import { CAST_PORTRAITS } from '../game/castPortraits';
 import { BrandLogo } from './BrandLogo';
@@ -125,7 +127,7 @@ export function StoryBeatModal({
       {/* 2.39:1 Bottom Cinema Letterbox Bar + Hold-to-Skip */}
       <div className="h-[max(7vh,48px)] w-full bg-[#0B0C0E] border-t border-white/10 px-6 flex items-center justify-between shrink-0">
         <span className="font-mono-num text-[10px] uppercase tracking-[0.18em] text-[#8A909E]">
-          ROCKPORT CAREER BRIEFING
+          FAIRHAVEN CAREER BRIEFING
         </span>
         {onSkipToFreeRoam && (
           <HoldToSkipRing onSkip={onSkipToFreeRoam} label="SKIP PROLOGUE" />
@@ -191,7 +193,7 @@ export function StarterCarPickerModal({
       <header className="pointer-events-auto h-12 glass-strip px-6 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <span className="font-mono-num text-[10px] uppercase tracking-[0.22em] text-[#E62E2D]">
-            ACT 3 · ROSEWOOD CAR LOT
+            ACT 3 · FAIRHAVEN CAR LOT
           </span>
           <span className="text-white/15">|</span>
           <span className="font-display font-bold text-base uppercase tracking-[0.08em] text-[#F4F5F7]">
@@ -557,7 +559,7 @@ export function PursuitSummaryModal({
                 evaded ? 'text-[#10B981]' : 'text-[#E62E2D]'
               }`}
             >
-              ROCKPORT POLICE DEPARTMENT
+              FAIRHAVEN POLICE DEPARTMENT
             </div>
             <h2 className="mt-1 font-display font-bold text-4xl uppercase tracking-[0.04em] text-[#F4F5F7]">
               {evaded ? 'PURSUIT EVADED' : 'BUSTED'}
@@ -631,7 +633,7 @@ export function PursuitSummaryModal({
             onClick={onContinue}
             className="px-6 py-2.5 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.14em] chamfer-4 cursor-pointer"
           >
-            RETURN TO ROCKPORT
+            RETURN TO FAIRHAVEN
           </button>
         </div>
       </div>
@@ -644,6 +646,8 @@ export function PursuitSummaryModal({
 /* ========================================================================== */
 export function PauseModal({
   muted,
+  difficulty = 'cruiser',
+  onSetDifficulty,
   onResume,
   onToggleMute,
   onOpenSafehouse,
@@ -651,6 +655,8 @@ export function PauseModal({
   onResetCareer,
 }: {
   muted: boolean;
+  difficulty?: DifficultyMode;
+  onSetDifficulty?: (mode: DifficultyMode) => void;
   onResume: () => void;
   onToggleMute: () => void;
   onOpenSafehouse: () => void;
@@ -663,7 +669,7 @@ export function PauseModal({
         <div className="flex items-center justify-between pb-4 border-b border-white/10">
           <div>
             <div className="font-mono-num text-[10px] uppercase tracking-[0.22em] text-[#E62E2D]">
-              SESSION PAUSED
+              SESSION PAUSED · FAIRHAVEN
             </div>
             <h2 className="font-display font-bold text-3xl uppercase tracking-[0.06em] text-[#F4F5F7]">
               REDLINE
@@ -681,6 +687,36 @@ export function PauseModal({
             <span>RESUME DRIVING</span>
             <Play className="w-4 h-4 fill-current" />
           </button>
+
+          {onSetDifficulty && (
+            <div className="py-2.5 px-3 bg-white/[0.03] border border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between font-mono-num text-[9px] uppercase tracking-[0.18em] text-[#8A909E]">
+                <span>DIFFICULTY MODE</span>
+                <span className="text-[#F59E0B]">
+                  {DIFFICULTY_CONFIGS[difficulty].rewardMult.toFixed(2)}× PAYOUT
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(['cruiser', 'pro', 'hardcore'] as DifficultyMode[]).map((mode) => {
+                  const active = difficulty === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => onSetDifficulty(mode)}
+                      className={`py-1.5 text-[10px] font-display font-bold uppercase tracking-[0.1em] border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#E62E2D] border-[#E62E2D] text-[#F4F5F7]'
+                          : 'bg-transparent border-white/10 text-[#8A909E] hover:text-[#F4F5F7]'
+                      }`}
+                    >
+                      {DIFFICULTY_CONFIGS[mode].shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <button
             type="button"

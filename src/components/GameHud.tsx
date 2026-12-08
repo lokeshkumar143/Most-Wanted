@@ -81,8 +81,10 @@ interface GameHudProps {
 
 const CAMERA_TOGGLE_OPTIONS: Array<{ mode: CameraMode; label: string }> = [
   { mode: 'chase', label: 'Chase' },
+  { mode: 'close', label: 'Close' },
   { mode: 'hood', label: 'Hood' },
-  { mode: 'cinematic', label: 'Cinematic' },
+  { mode: 'bumper', label: 'Bumper' },
+  { mode: 'wheel', label: 'Wheel' },
 ];
 
 function formatTime(sec: number): string {
@@ -754,6 +756,70 @@ export function GameHud({
           ctx.fillStyle = '#fbbf24';
           ctx.fillRect(-2.4, -2.4, 4.8, 4.8);
           ctx.restore();
+        } else if (m.kind === 'speedtrap') {
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = '#0B0C0E';
+          ctx.strokeStyle = '#E62E2D';
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(-3.8, -3.8, 7.6, 7.6);
+          ctx.strokeRect(-3.8, -3.8, 7.6, 7.6);
+          ctx.fillStyle = '#F4F5F7';
+          ctx.fillRect(-1.3, -1.3, 2.6, 2.6);
+          ctx.restore();
+        } else if (m.kind === 'driftzone') {
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.beginPath();
+          ctx.arc(0, 0, 5.4, 0, Math.PI * 2);
+          ctx.strokeStyle = '#F59E0B';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([2.5, 2]);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(0, 0, 2.0, 0, Math.PI * 2);
+          ctx.fillStyle = '#F59E0B';
+          ctx.fill();
+          ctx.restore();
+        } else if (m.kind === 'ramp') {
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.beginPath();
+          ctx.moveTo(0, -4.6);
+          ctx.lineTo(4.2, 3.4);
+          ctx.lineTo(0, 1.4);
+          ctx.lineTo(-4.2, 3.4);
+          ctx.closePath();
+          ctx.fillStyle = '#00f0ff';
+          ctx.fill();
+          ctx.restore();
+        } else if (m.kind === 'billboard') {
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.fillStyle = '#E62E2D';
+          ctx.strokeStyle = '#F59E0B';
+          ctx.lineWidth = 1.4;
+          ctx.fillRect(-4.6, -3.2, 9.2, 6.4);
+          ctx.strokeRect(-4.6, -3.2, 9.2, 6.4);
+          ctx.fillStyle = '#F4F5F7';
+          ctx.fillRect(-2.4, -1.0, 4.8, 2.0);
+          ctx.restore();
+        } else if (m.kind === 'gas') {
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.beginPath();
+          ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+          ctx.fillStyle = '#062c22';
+          ctx.fill();
+          ctx.strokeStyle = '#10b981';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.fillStyle = '#34d399';
+          ctx.fillRect(-2.1, -2.5, 4.2, 5.0);
+          ctx.fillStyle = '#062c22';
+          ctx.fillRect(-1.2, -1.6, 2.4, 1.8);
+          ctx.restore();
         } else {
           ctx.beginPath();
           ctx.arc(mx, my, 3.6, 0, Math.PI * 2);
@@ -912,6 +978,107 @@ export function GameHud({
         />
       )}
 
+      {/* Radial Nitrous (N2O) Speed-Streak & Tunnel-Vision Vignette Overlay */}
+      {hud.nitrousActive && hud.speedKmh > 45 && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none overflow-hidden transition-opacity duration-100"
+          style={{ opacity: Math.min(0.92, 0.48 + highSpeedRatio * 0.44) }}
+        >
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse at 50% 50%, rgba(0,240,255,0) 44%, rgba(0,210,255,0.16) 76%, rgba(245,158,11,0.34) 100%)',
+            }}
+          />
+          <div
+            className="absolute inset-[-12%]"
+            style={{
+              background:
+                'repeating-conic-gradient(from 0deg at 50% 50%, rgba(125,249,255,0.22) 0deg 0.8deg, transparent 0.8deg 5.6deg, rgba(251,191,36,0.16) 5.6deg 6.2deg, transparent 6.2deg 11deg)',
+              maskImage:
+                'radial-gradient(ellipse at 50% 50%, transparent 46%, rgba(0,0,0,0.45) 70%, black 96%)',
+              WebkitMaskImage:
+                'radial-gradient(ellipse at 50% 50%, transparent 46%, rgba(0,0,0,0.45) 70%, black 96%)',
+            }}
+          />
+        </div>
+      )}
+
+      {/* Tactical Speedbreaker ([X] / [CTRL]) Amber-Tinted Radial Focus Vignette Overlay */}
+      {hud.speedbreakerActive && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none transition-opacity duration-150"
+          style={{
+            background:
+              'radial-gradient(ellipse at 50% 50%, rgba(245,158,11,0) 40%, rgba(217,119,6,0.22) 76%, rgba(180,83,9,0.48) 100%)',
+            boxShadow: 'inset 0 0 90px rgba(245, 158, 11, 0.34)',
+          }}
+        >
+          <div className="absolute top-20 left-1/2 -translate-x-1/2 bg-[#140d04]/90 border border-[#F59E0B]/75 px-4 py-1 flex items-center gap-2.5">
+            <span className="w-1.5 h-1.5 bg-[#F59E0B]" />
+            <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.22em] text-[#F59E0B]">
+              SPEEDBREAKER · {((hud.timeScale ?? 0.3) * 100).toFixed(0)}% TIME
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Context-Sensitive Slow-Motion Cinematic Cutaway Letterbox & Lower-Third Callout */}
+      {hud.cinematicCut?.active && !hud.standoff?.active && (
+        <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between">
+          {hud.cinematicCut.letterbox ? (
+            <div className="h-[max(6.5vh,42px)] w-full bg-[#07080A] border-b border-white/12 px-6 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="w-2 h-2"
+                  style={{
+                    backgroundColor:
+                      hud.cinematicCut.kind === 'police_spot' ? '#E62E2D' : '#F59E0B',
+                  }}
+                />
+                <span
+                  className="font-mono-num text-[11px] font-bold uppercase tracking-[0.22em]"
+                  style={{
+                    color: hud.cinematicCut.kind === 'police_spot' ? '#E62E2D' : '#F59E0B',
+                  }}
+                >
+                  {hud.cinematicCut.label}
+                </span>
+              </div>
+              <span className="font-mono-num text-[10px] uppercase tracking-[0.2em] text-[#8A909E]">
+                FAIRHAVEN LIVE CAM · {Math.round((hud.timeScale ?? 0.35) * 100)}%
+              </span>
+            </div>
+          ) : (
+            <div />
+          )}
+
+          {hud.cinematicCut.letterbox ? (
+            <div className="h-[max(6.5vh,42px)] w-full bg-[#07080A] border-t border-white/12 px-6 flex items-center justify-center">
+              {hud.cinematicCut.subtitle && (
+                <span className="font-display font-bold text-sm sm:text-base uppercase tracking-[0.14em] text-[#F4F5F7] truncate">
+                  {hud.cinematicCut.subtitle}
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="mb-24 self-center bg-[#090d15]/92 border-l-4 border-l-[#00f0ff] border-y border-r border-white/15 px-4 py-1.5 flex items-center gap-3">
+              <span className="font-display font-bold text-sm uppercase tracking-[0.14em] text-[#00f0ff]">
+                {hud.cinematicCut.label}
+              </span>
+              {hud.cinematicCut.subtitle && (
+                <span className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#F4F5F7]">
+                  {hud.cinematicCut.subtitle}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* TOP BAR: Minimal Hairline Utility Strip (Left) | Weather + Zone Banner (Center) | Camera + Pause (Right) */}
       <div className="relative flex items-start justify-between gap-2">
         {/* Top-Left Stack: Minimal Action Bar + Optional Opening Shakedown Objective Card */}
@@ -931,7 +1098,7 @@ export function GameHud({
           <button
             onClick={onOpenMap}
             className="flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#f8fafc] hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
-            title="Open Rockport Route Map (M / Tab)"
+            title="Open Fairhaven City Map (M / Tab)"
           >
             <MapIcon className="w-3.5 h-3.5 text-[#00f0ff]" />
             <span>Map</span>
@@ -1156,6 +1323,18 @@ export function GameHud({
                   </span>
                 </>
               )}
+              {hud.difficulty && hud.difficulty !== 'cruiser' && (
+                <>
+                  <span className="text-white/20">/</span>
+                  <span
+                    className={`text-[10px] font-mono-num font-bold uppercase tracking-[0.14em] ${
+                      hud.difficulty === 'hardcore' ? 'text-[#E62E2D]' : 'text-[#F59E0B]'
+                    }`}
+                  >
+                    {hud.difficulty === 'hardcore' ? 'HARDCORE' : 'STREET PRO'}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -1192,7 +1371,7 @@ export function GameHud({
               <div className="mt-1.5 flex items-center justify-between gap-4 text-[11px] font-mono-num text-[#8A909E]">
                 {hud.race.isFinalEscape ? (
                   <>
-                    <span className="text-[#E62E2D] font-bold">FINAL ESCAPE · OLD ROCKPORT BRIDGE</span>
+                    <span className="text-[#E62E2D] font-bold">FINAL ESCAPE · OLD FAIRHAVEN BRIDGE</span>
                     <span className="text-[#F59E0B]">{formatDist(hud.race.distanceToGoalM)}</span>
                   </>
                 ) : hud.race.isChallenge && hud.race.challengeObjectiveText ? (
@@ -1331,6 +1510,36 @@ export function GameHud({
             </div>
           )}
 
+          {/* Active Fairhaven Drift Zone Live Telemetry Bar */}
+          {hud.activeDriftZoneLabel && (
+            <div className="w-full max-w-[380px] glass-panel chamfer-4 border-[#F59E0B]/55 px-4 py-2">
+              <div className="flex items-center justify-between gap-3 text-[11px] font-mono-num">
+                <span className="font-display font-bold text-xs uppercase tracking-[0.14em] text-[#F59E0B] truncate">
+                  DRIFT ZONE · {hud.activeDriftZoneLabel}
+                </span>
+                <span className="font-bold text-[#F4F5F7] shrink-0">
+                  {(hud.activeDriftZoneScore ?? 0).toLocaleString()} /{' '}
+                  {(hud.activeDriftZoneTarget ?? 1500).toLocaleString()} PTS
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-[#F59E0B] transition-all duration-100"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        ((hud.activeDriftZoneScore ?? 0) /
+                          Math.max(1, hud.activeDriftZoneTarget ?? 1500)) *
+                          100,
+                      ),
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
           {/* Crisp Motorsport Event Notification Banner */}
           {hud.bannerText && (
             <div
@@ -1345,6 +1554,36 @@ export function GameHud({
               }`}
             >
               {hud.bannerText}
+            </div>
+          )}
+
+          {/* Floating Diegetic NFS Distance-to-Turn Callout (200M / 120M / 50M) */}
+          {upcomingTurn && upcomingTurn.distanceM <= 360 && !hud.standoff?.active && (
+            <div
+              className={`mt-1 flex items-center gap-3 px-4 py-1.5 chamfer-4 border transition-colors ${
+                upcomingTurn.isBrakingZone
+                  ? 'bg-[#1a080f]/92 border-[#E62E2D]/80 shadow-[0_0_24px_rgba(230,46,45,0.32)]'
+                  : 'bg-[#0b0e14]/88 border-[#F59E0B]/55 shadow-[0_0_20px_rgba(245,158,11,0.18)]'
+              }`}
+            >
+              <TurnDirectionIcon guidance={upcomingTurn} size={24} />
+              <div className="flex items-baseline gap-2.5">
+                <span
+                  className={`font-mono-num font-black text-xl sm:text-2xl leading-none tracking-tight ${
+                    upcomingTurn.isBrakingZone ? 'text-[#E62E2D]' : 'text-[#F59E0B]'
+                  }`}
+                >
+                  {upcomingTurn.distanceM}M
+                </span>
+                <span className="font-display font-bold text-xs sm:text-sm uppercase tracking-[0.14em] text-[#F4F5F7]">
+                  {upcomingTurn.label}
+                </span>
+                {upcomingTurn.isBrakingZone && (
+                  <span className="font-mono-num text-[10px] font-black uppercase tracking-[0.16em] text-[#E62E2D]">
+                    BRAKE
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -1537,7 +1776,7 @@ export function GameHud({
           <div className="relative" style={{ width: mapDiameter, height: mapDiameter }}>
             <button
               onClick={onOpenMap}
-              title="Open Rockport World Map (M / Tab)"
+              title="Open Fairhaven City Map (M / Tab)"
               className="radar-25d corner-brackets relative w-full h-full rounded-full overflow-hidden bg-[#0B0C0E]/92 border border-white/18 hover:border-[#E62E2D]/80 transition-colors cursor-pointer shadow-[0_14px_34px_rgba(0,0,0,0.75)]"
             >
               <div className="absolute inset-0 flex items-center justify-center overflow-hidden pointer-events-none">
@@ -1810,7 +2049,9 @@ export function GameHud({
                       >
                         <span>{speedUnit === 'kmh' ? 'KM/H' : 'MPH'}</span>
                         <span className="text-white/20">·</span>
-                        <span className="text-[#F59E0B]">FOCUS {focusPct}%</span>
+                        <span className={hud.speedbreakerActive ? 'text-[#F59E0B] font-bold' : 'text-[#F59E0B]'}>
+                          FOCUS {focusPct}% [X]
+                        </span>
                       </button>
                     </div>
 

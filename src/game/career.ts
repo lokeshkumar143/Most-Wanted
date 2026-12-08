@@ -3,11 +3,54 @@ import type {
   BlacklistRival,
   CareerState,
   CarVisuals,
+  DifficultyConfig,
+  DifficultyMode,
   OwnedCar,
   RewardMarkerOption,
 } from './types';
 
-const STORAGE_KEY = 'nfs_mw_rockport_career_v1';
+export const DIFFICULTY_CONFIGS: Record<DifficultyMode, DifficultyConfig> = {
+  cruiser: {
+    id: 'cruiser',
+    label: 'CRUISER / STANDARD',
+    shortLabel: 'STANDARD',
+    tagline: 'Balanced street AI, forgiving patrol pursuit pressure, and 1.0x payouts.',
+    aiPaceMult: 0.88,
+    policeAggressionMult: 0.78,
+    damageSensitivityMult: 0.82,
+    rewardMult: 1.0,
+  },
+  pro: {
+    id: 'pro',
+    label: 'STREET PRO',
+    shortLabel: 'STREET PRO',
+    tagline: 'Aggressive apex-hunting rivals, tighter interceptors, and 1.35x cash & bounty.',
+    aiPaceMult: 1.03,
+    policeAggressionMult: 1.08,
+    damageSensitivityMult: 1.08,
+    rewardMult: 1.35,
+  },
+  hardcore: {
+    id: 'hardcore',
+    label: 'BLACKLIST / HARDCORE',
+    shortLabel: 'HARDCORE',
+    tagline: 'Relentless Blacklist pace, lethal pursuit heat, heavy sabotage impact, 1.75x payouts.',
+    aiPaceMult: 1.15,
+    policeAggressionMult: 1.35,
+    damageSensitivityMult: 1.32,
+    rewardMult: 1.75,
+  },
+};
+
+export function getDifficultyConfig(mode?: DifficultyMode): DifficultyConfig {
+  if (mode === 'pro' || mode === 'hardcore' || mode === 'cruiser') {
+    return DIFFICULTY_CONFIGS[mode];
+  }
+  return DIFFICULTY_CONFIGS.cruiser;
+}
+
+const STORAGE_KEY = 'nfs_mw_fairhaven_career_v2';
+const LEGACY_STORAGE_KEY = 'nfs_mw_rockport_career_v1';
 
 export function normalizeCarVisuals(visuals: CarVisuals, specId: string): CarVisuals {
   const spec = getCarSpec(specId);
@@ -61,6 +104,8 @@ export function createInitialCareer(): CareerState {
     storyIntroSeen: false,
     driverCallsign: 'PHANTOM',
     homeSafehouseId: 'rosewood_garage',
+    difficulty: 'cruiser',
+    promoSeen: false,
     openingMissionDone: false,
     storyChapter: 'ch1_arrival',
     cash: 25000,
@@ -74,6 +119,10 @@ export function createInitialCareer(): CareerState {
     completedEventIds: [],
     completedMilestoneIds: [],
     discoveredShortcuts: [],
+    speedTrapsCleared: [],
+    driftZonesCleared: [],
+    bestDriftScore: 0,
+    stuntJumpsCompleted: 0,
     topSpeedKmh: 0,
     defeatedRanks: [],
     completedChallengeIds: [],
@@ -99,12 +148,14 @@ export function createInitialCareer(): CareerState {
 
 export function loadCareer(): CareerState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return createInitialCareer();
     const parsed = JSON.parse(raw) as CareerState;
     if (!parsed || !Array.isArray(parsed.ownedCars) || parsed.ownedCars.length === 0) {
       return createInitialCareer();
     }
+    const difficulty: DifficultyMode =
+      parsed.difficulty === 'pro' || parsed.difficulty === 'hardcore' ? parsed.difficulty : 'cruiser';
     return {
       ...parsed,
       driverCallsign:
@@ -115,10 +166,16 @@ export function loadCareer(): CareerState {
         parsed.homeSafehouseId === 'downtown_vault' || parsed.homeSafehouseId === 'camden_docks'
           ? parsed.homeSafehouseId
           : 'rosewood_garage',
+      difficulty,
+      promoSeen: Boolean(parsed.promoSeen),
       openingMissionDone: Boolean(parsed.openingMissionDone),
       rep: typeof parsed.rep === 'number' ? parsed.rep : Math.round((parsed.bounty ?? 0) * 0.5),
       storyIntroSeen: Boolean(parsed.storyIntroSeen ?? parsed.started),
       discoveredShortcuts: Array.isArray(parsed.discoveredShortcuts) ? parsed.discoveredShortcuts : [],
+      speedTrapsCleared: Array.isArray(parsed.speedTrapsCleared) ? parsed.speedTrapsCleared : [],
+      driftZonesCleared: Array.isArray(parsed.driftZonesCleared) ? parsed.driftZonesCleared : [],
+      bestDriftScore: typeof parsed.bestDriftScore === 'number' ? parsed.bestDriftScore : 0,
+      stuntJumpsCompleted: typeof parsed.stuntJumpsCompleted === 'number' ? parsed.stuntJumpsCompleted : 0,
       topSpeedKmh:
         typeof parsed.topSpeedKmh === 'number'
           ? parsed.topSpeedKmh

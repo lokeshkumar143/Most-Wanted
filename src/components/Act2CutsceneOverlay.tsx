@@ -32,7 +32,7 @@ const ACT2_BEATS: CutsceneBeatDef[] = [
     durationMs: 6200,
     actTag: 'ACT 2 · 02 / 04',
     speaker: 'SERGEANT CROSS',
-    role: 'ROCKPORT PD INTERCEPTOR',
+    role: 'FAIRHAVEN PD INTERCEPTOR',
     portraitUrl: CAST_PORTRAITS.cross,
     dialogue:
       '“Hands behind your back, racer. No car, no keys, and an anonymous call placing you at an illegal highway meet. You’re coming to Precinct 04.”',
@@ -54,7 +54,7 @@ const ACT2_BEATS: CutsceneBeatDef[] = [
     durationMs: 5800,
     actTag: 'ACT 3 · 04 / 04',
     speaker: 'MIA TOWNSEND',
-    role: 'ROSEWOOD SAFEHOUSE',
+    role: 'FAIRHAVEN SAFEHOUSE',
     portraitUrl: CAST_PORTRAITS.mia,
     dialogue:
       '“This place stays off Cross’s radar. I called my car-lot contact—you still have $25,000 left to grab a starter ride and climb back up.”',

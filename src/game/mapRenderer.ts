@@ -1,5 +1,7 @@
 import {
   EDGE_POLYLINES,
+  FAIRHAVEN_DRIFT_ZONES,
+  FAIRHAVEN_SPEED_TRAPS,
   ROCKPORT_LANDMARKS,
   ROCKPORT_NODES,
   uvToWorld,
@@ -422,29 +424,55 @@ export function getCustomRockportMapUrl(): string {
   }
   ctx.restore();
 
-  // 8. Minimalist Quiet District Titles (clean dark-mode cartography)
+  // 8. Minimalist Quiet Fairhaven City District Titles (clean dark-mode cartography)
   const districtLabels = [
-    { text: 'ROSEWOOD', sub: 'VILLAGE, VALLEY & RAIL HUB', u: 0.22, v: 0.495 },
-    { text: 'DOWNTOWN', sub: 'FINANCIAL CORE & ARENA', u: 0.19, v: 0.625 },
-    { text: 'GRAY POINT', sub: 'CANYON & LIGHTHOUSE', u: 0.72, v: 0.34 },
-    { text: 'POINT CAMDEN', sub: 'BEACH & CARGO PORT', u: 0.81, v: 0.895 },
+    { text: 'HILLSIDE SWITCHBACKS', sub: 'TUNNEL CORRIDORS & METRO VIADUCT', u: 0.24, v: 0.495 },
+    { text: 'DOWNTOWN HIGH-RISES', sub: 'FINANCIAL CORE & ARENA', u: 0.21, v: 0.625 },
+    { text: 'COASTAL HIGHWAY', sub: 'SUSPENSION BRIDGE & BAY OVERLOOK', u: 0.72, v: 0.34 },
+    { text: 'INDUSTRIAL DOCKS', sub: 'FREIGHT YARD & CRANES', u: 0.79, v: 0.895 },
   ];
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const lb of districtLabels) {
-    ctx.font = '800 32px "Chakra Petch", sans-serif';
+    ctx.font = '800 28px "Rajdhani", "Chakra Petch", sans-serif';
     ctx.lineWidth = 8;
     ctx.strokeStyle = 'rgba(8, 11, 17, 0.94)';
     ctx.strokeText(lb.text, lb.u * size, lb.v * size);
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.52)';
+    ctx.fillStyle = 'rgba(244, 245, 247, 0.56)';
     ctx.fillText(lb.text, lb.u * size, lb.v * size);
 
-    ctx.font = '600 14px "JetBrains Mono", monospace';
+    ctx.font = '600 13px "JetBrains Mono", monospace';
     ctx.lineWidth = 5;
     ctx.strokeText(lb.sub, lb.u * size, lb.v * size + 22);
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
+    ctx.fillStyle = 'rgba(138, 144, 158, 0.5)';
     ctx.fillText(lb.sub, lb.u * size, lb.v * size + 22);
+  }
+  ctx.restore();
+
+  // 8B. Subtle Speed Trap & Drift Zone Vector Reticles
+  ctx.save();
+  for (const trap of FAIRHAVEN_SPEED_TRAPS) {
+    const [tx, ty] = toPx(trap.x, trap.z);
+    ctx.beginPath();
+    ctx.arc(tx, ty, 9, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(230, 46, 45, 0.22)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(230, 46, 45, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  for (const dz of FAIRHAVEN_DRIFT_ZONES) {
+    const [dx, dy] = toPx(dz.x, dz.z);
+    ctx.beginPath();
+    ctx.arc(dx, dy, 10, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.18)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
   ctx.restore();
 
@@ -490,15 +518,15 @@ export function getCustomRockportMapUrl(): string {
   ctx.lineWidth = 1.6;
   ctx.strokeRect(barX - 14, barY - 28, twoKmPx + 42, 48);
 
-  ctx.fillStyle = '#00f0ff';
+  ctx.fillStyle = '#e62e2d';
   ctx.fillRect(barX, barY + 5, twoKmPx * 0.5, 5);
-  ctx.fillStyle = '#ff007f';
+  ctx.fillStyle = '#f59e0b';
   ctx.fillRect(barX + twoKmPx * 0.5, barY + 5, twoKmPx * 0.5, 5);
 
   ctx.textAlign = 'left';
   ctx.font = '600 16px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#cbd5e1';
-  ctx.fillText('REDLINE: ROCKPORT  ·  10 × 10 KM', barX, barY - 8);
+  ctx.fillStyle = '#f4f5f7';
+  ctx.fillText('FAIRHAVEN CITY  ·  10 × 10 KM', barX, barY - 8);
   ctx.restore();
 
   cachedMapUrl = canvas.toDataURL('image/png');

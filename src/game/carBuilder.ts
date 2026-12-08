@@ -1759,50 +1759,50 @@ export function buildVehicleMesh(
     const frontBadgeGroup = new THREE.Group();
     frontBadgeGroup.name = 'frontBrandBadge';
     const frontMountBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.102, 0.112, 0.018, 24),
+      new THREE.CylinderGeometry(0.124, 0.136, 0.022, 28),
       chromeMat,
     );
     frontMountBase.rotation.x = Math.PI / 2;
     frontBadgeGroup.add(frontMountBase);
 
-    const frontFaceDisc = new THREE.Mesh(new THREE.CircleGeometry(0.095, 24), brandBadgeMat);
-    frontFaceDisc.position.z = 0.011;
+    const frontFaceDisc = new THREE.Mesh(new THREE.CircleGeometry(0.116, 28), brandBadgeMat);
+    frontFaceDisc.position.z = 0.013;
     frontBadgeGroup.add(frontFaceDisc);
 
     // Position flush on top of the front nose/hood crest with zero clipping
-    frontBadgeGroup.position.set(0, noseTopY + 0.014, noseBadgeZ);
+    frontBadgeGroup.position.set(0, noseTopY + 0.016, noseBadgeZ);
     frontBadgeGroup.rotation.x = finalPitch;
     group.add(frontBadgeGroup);
 
-    // 6B. Rear Trunk / Decklid Brand Medallion + Chrome Brand Lettering Plaque
+    // 6B. Rear Trunk / Decklid Brand Medallion + High-Contrast Chrome Brand/Model Nameplate
     const exactTailZ = sampleRearFaceZ(hullGeoForSample, rearY - 0.18, rearY + 0.16, rearZ);
-    const badgeMountZ = Math.min(exactTailZ, rearZ) - 0.032;
+    const badgeMountZ = Math.min(exactTailZ, rearZ) - 0.034;
 
     const rearBadgeGroup = new THREE.Group();
     rearBadgeGroup.name = 'rearBrandBadge';
     const rearMountBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.086, 0.094, 0.018, 24),
+      new THREE.CylinderGeometry(0.104, 0.114, 0.02, 28),
       chromeMat,
     );
     rearMountBase.rotation.x = Math.PI / 2;
     rearBadgeGroup.add(rearMountBase);
 
-    const rearFaceDisc = new THREE.Mesh(new THREE.CircleGeometry(0.08, 24), brandBadgeMat);
-    rearFaceDisc.position.z = 0.011;
+    const rearFaceDisc = new THREE.Mesh(new THREE.CircleGeometry(0.096, 28), brandBadgeMat);
+    rearFaceDisc.position.z = 0.012;
     rearBadgeGroup.add(rearFaceDisc);
 
-    rearBadgeGroup.position.set(0, rearY + 0.065, badgeMountZ);
+    rearBadgeGroup.position.set(0, rearY + 0.072, badgeMountZ);
     rearBadgeGroup.rotation.y = Math.PI;
     group.add(rearBadgeGroup);
 
     // Chrome Rear Brand Lettering & Model Plaque directly below the rear badge
     if (brandWordmarkMat) {
-      const wordmarkBacking = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.135, 0.018), darkChromeMat);
-      wordmarkBacking.position.set(0, rearY - 0.115, badgeMountZ + 0.008);
+      const wordmarkBacking = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.17, 0.02), darkChromeMat);
+      wordmarkBacking.position.set(0, rearY - 0.12, badgeMountZ + 0.008);
       group.add(wordmarkBacking);
 
-      const wordmarkFace = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.125), brandWordmarkMat);
-      wordmarkFace.position.set(0, rearY - 0.115, badgeMountZ - 0.004);
+      const wordmarkFace = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.155), brandWordmarkMat);
+      wordmarkFace.position.set(0, rearY - 0.12, badgeMountZ - 0.005);
       wordmarkFace.rotation.y = Math.PI;
       group.add(wordmarkFace);
     }
@@ -2413,3 +2413,260 @@ export function buildPoliceHelicopter(): {
 
   return { group, mainRotor, tailRotor, spotlightCone };
 }
+
+/**
+ * Builds realistic metropolitan Fairhaven Freight box trucks and Fairhaven Transit city buses
+ * compatible with the TrafficCar rig interface (rotating wheels, headlights, glowing brake lights).
+ */
+export function buildCommercialTrafficRig(
+  kind: 'taxi' | 'suv' | 'van' | 'truck' | 'bus',
+  accentHex = '#1d4ed8',
+): BuiltCarRig {
+  const group = new THREE.Group();
+  const isBus = kind === 'bus';
+  const isTruck = kind === 'truck';
+  const isVan = kind === 'van';
+  const isSuv = kind === 'suv';
+  const isTaxi = kind === 'taxi';
+  const wheelRadius = isBus ? 0.54 : isTruck ? 0.48 : isSuv ? 0.41 : isVan ? 0.4 : 0.36;
+  const halfTrack = isBus ? 1.24 : isTruck ? 1.12 : isVan ? 1.02 : isSuv ? 0.98 : 0.92;
+  const frontZ = isBus ? 3.1 : isTruck ? 2.35 : isVan ? 1.85 : isSuv ? 1.56 : 1.48;
+  const rearZ = isBus ? -3.0 : isTruck ? -2.15 : isVan ? -1.85 : isSuv ? -1.52 : -1.45;
+
+  const cabMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(isTaxi ? '#f5b800' : accentHex),
+    roughness: isTaxi || isSuv ? 0.24 : 0.34,
+    metalness: isTaxi || isSuv ? 0.42 : 0.32,
+    clearcoat: isTaxi || isSuv ? 0.85 : 0.55,
+  });
+  const cargoMat = new THREE.MeshStandardMaterial({
+    color: isBus ? 0xe8edf3 : isVan ? 0xf1f5f9 : 0xdbe1e8,
+    roughness: 0.46,
+    metalness: 0.18,
+  });
+  const trimMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1b2029,
+    roughness: 0.52,
+    metalness: 0.55,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x111926,
+    roughness: 0.14,
+    metalness: 0.8,
+  });
+  const interiorGlowMat = new THREE.MeshBasicMaterial({ color: 0xf7e3b2 });
+  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+  const brakeLights = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0xef4444,
+    emissiveIntensity: 0.65,
+    roughness: 0.3,
+  });
+  const reverseLights = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.0,
+    roughness: 0.3,
+  });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.35, metalness: 0.78 });
+  const caliperMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.5 });
+  const brakeDiscMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.4, metalness: 0.7 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x16181d, roughness: 0.86, metalness: 0.08 });
+
+  if (isBus) {
+    // Fairhaven Transit Metropolitan City Bus (9.4m low-floor articulated-style body)
+    const bodyLower = new THREE.Mesh(new THREE.BoxGeometry(2.62, 1.35, 9.4), cabMat);
+    bodyLower.position.set(0, 1.15, 0);
+    const bodyUpper = new THREE.Mesh(new THREE.BoxGeometry(2.56, 1.55, 9.2), cargoMat);
+    bodyUpper.position.set(0, 2.55, 0);
+    const sideWindows = new THREE.Mesh(new THREE.BoxGeometry(2.61, 1.05, 8.2), glassMat);
+    sideWindows.position.set(0, 2.48, -0.1);
+    const interiorStrip = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.24, 7.6), interiorGlowMat);
+    interiorStrip.position.set(0, 2.86, -0.1);
+    const frontWindshield = new THREE.Mesh(new THREE.BoxGeometry(2.38, 1.45, 0.12), glassMat);
+    frontWindshield.position.set(0, 2.25, 4.66);
+    const destBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(1.7, 0.34, 0.14),
+      new THREE.MeshBasicMaterial({ color: 0xf59e0b }),
+    );
+    destBoard.position.set(0, 3.12, 4.66);
+    const hvacPod = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.36, 4.6), trimMat);
+    hvacPod.position.set(0, 3.48, -0.3);
+    const bumperF = new THREE.Mesh(new THREE.BoxGeometry(2.66, 0.42, 0.3), trimMat);
+    bumperF.position.set(0, 0.56, 4.68);
+    const bumperR = bumperF.clone();
+    bumperR.position.set(0, 0.56, -4.68);
+    group.add(bodyLower, bodyUpper, sideWindows, interiorStrip, frontWindshield, destBoard, hvacPod, bumperF, bumperR);
+  } else if (isTruck) {
+    // Fairhaven Freight Commercial Box Delivery Truck
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.48, 6.7), trimMat);
+    chassis.position.set(0, 0.62, 0);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.85, 2.15), cabMat);
+    cab.position.set(0, 1.62, 2.38);
+    const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.85, 0.12), glassMat);
+    cabGlass.position.set(0, 1.98, 3.44);
+    const cargoBox = new THREE.Mesh(new THREE.BoxGeometry(2.42, 2.55, 4.75), cargoMat);
+    cargoBox.position.set(0, 2.16, -1.18);
+    const cargoBand = new THREE.Mesh(new THREE.BoxGeometry(2.46, 0.32, 4.78), cabMat);
+    cargoBand.position.set(0, 1.35, -1.18);
+    const aeroDeflector = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.52, 1.15), cargoMat);
+    aeroDeflector.position.set(0, 2.75, 2.05);
+    aeroDeflector.rotation.x = 0.35;
+    group.add(chassis, cab, cabGlass, cargoBox, cargoBand, aeroDeflector);
+  } else if (isVan) {
+    // Express Commercial City Delivery Van
+    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(2.06, 1.05, 5.45), cargoMat);
+    lowerBody.position.set(0, 0.96, 0);
+    const upperCargo = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.12, 4.35), cargoMat);
+    upperCargo.position.set(0, 1.92, -0.45);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.24, 5.35), cabMat);
+    stripe.position.set(0, 1.18, 0);
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.82, 0.14), glassMat);
+    windshield.position.set(0, 1.82, 1.95);
+    windshield.rotation.x = -0.35;
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.42, 0.12), trimMat);
+    grille.position.set(0, 0.92, 2.72);
+    const bumperF = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.32, 0.24), trimMat);
+    bumperF.position.set(0, 0.52, 2.68);
+    const bumperR = bumperF.clone();
+    bumperR.position.set(0, 0.52, -2.68);
+    group.add(lowerBody, upperCargo, stripe, windshield, grille, bumperF, bumperR);
+  } else if (isSuv) {
+    // Metropolitan Full-Size 5-Door Urban SUV
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.82, 4.92), cabMat);
+    lower.position.set(0, 0.86, 0);
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.72, 3.1), cabMat);
+    cabin.position.set(0, 1.56, -0.32);
+    const glassWrap = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.54, 2.86), glassMat);
+    glassWrap.position.set(0, 1.54, -0.28);
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.36, 0.12), rimMat);
+    grille.position.set(0, 0.88, 2.46);
+    const bumperF = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.28, 0.22), trimMat);
+    bumperF.position.set(0, 0.48, 2.42);
+    const bumperR = bumperF.clone();
+    bumperR.position.set(0, 0.48, -2.42);
+    for (const rx of [-0.68, 0.68]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 2.4), trimMat);
+      rail.position.set(rx, 1.98, -0.35);
+      group.add(rail);
+    }
+    group.add(lower, cabin, glassWrap, grille, bumperF, bumperR);
+  } else {
+    // Iconic NYC Yellow Medallion Cab Sedan with Glowing Rooftop TAXI Light Sign!
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.68, 4.68), cabMat);
+    body.position.set(0, 0.74, 0);
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.58, 2.28), cabMat);
+    cabin.position.set(0, 1.32, -0.12);
+    const glassWrap = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.44, 2.08), glassMat);
+    glassWrap.position.set(0, 1.3, -0.1);
+    const checkerStripe = new THREE.Mesh(new THREE.BoxGeometry(1.91, 0.12, 3.85), trimMat);
+    checkerStripe.position.set(0, 0.86, 0);
+    const taxiSignBase = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.32), trimMat);
+    taxiSignBase.position.set(0, 1.66, 0.05);
+    const taxiSignGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.68, 0.22, 0.26),
+      new THREE.MeshBasicMaterial({ color: 0xffdf59 }),
+    );
+    taxiSignGlow.position.set(0, 1.78, 0.05);
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.28, 0.1), trimMat);
+    grille.position.set(0, 0.72, 2.34);
+    const bumperF = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.24, 0.18), trimMat);
+    bumperF.position.set(0, 0.42, 2.32);
+    const bumperR = bumperF.clone();
+    bumperR.position.set(0, 0.42, -2.32);
+    group.add(body, cabin, glassWrap, checkerStripe, taxiSignBase, taxiSignGlow, grille, bumperF, bumperR);
+  }
+
+  // Headlights & Taillights
+  const lightZFront = isBus ? 4.72 : isTruck ? 3.46 : isVan ? 2.74 : isSuv ? 2.48 : 2.36;
+  const lightZRear = isBus ? -4.72 : isTruck ? -3.56 : isVan ? -2.74 : isSuv ? -2.48 : -2.36;
+  const lightX = isBus || isTruck ? 0.88 : isVan ? 0.78 : 0.7;
+  const lightY = isBus || isTruck ? 0.96 : isVan ? 0.94 : isSuv ? 0.9 : 0.76;
+  for (const sx of [-lightX, lightX]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.2, 0.08), headlightMat);
+    hl.position.set(sx, lightY, lightZFront);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.22, 0.08), brakeLights);
+    tl.position.set(sx, lightY + 0.05, lightZRear);
+    group.add(hl, tl);
+  }
+
+  // Contact shadow
+  const shadowPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(
+      isBus ? 3.2 : isTruck ? 2.9 : isVan ? 2.6 : 2.45,
+      isBus ? 10.2 : isTruck ? 7.8 : isVan ? 6.1 : 5.3,
+    ),
+    new THREE.MeshBasicMaterial({
+      map: getContactShadowTexture(),
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    }),
+  );
+  shadowPlane.rotation.x = -Math.PI / 2;
+  shadowPlane.position.y = 0.03;
+  group.add(shadowPlane);
+
+  // 4 rotating heavy commercial wheels
+  const wheels: THREE.Object3D[] = [];
+  const frontWheelPivots: THREE.Object3D[] = [];
+  const makeWheel = (x: number, z: number, isFront: boolean): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, wheelRadius, z);
+    const wheelG = new THREE.Group();
+    const tire = new THREE.Mesh(new THREE.CylinderGeometry(wheelRadius, wheelRadius, 0.36, 14), tireMat);
+    tire.rotation.z = Math.PI / 2;
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(wheelRadius * 0.56, wheelRadius * 0.56, 0.38, 10), rimMat);
+    hub.rotation.z = Math.PI / 2;
+    wheelG.add(tire, hub);
+    pivot.add(wheelG);
+    group.add(pivot);
+    wheels.push(wheelG);
+    if (isFront) frontWheelPivots.push(pivot);
+    return wheelG;
+  };
+
+  const frontLeftWheel = makeWheel(-halfTrack, frontZ, true);
+  const frontRightWheel = makeWheel(halfTrack, frontZ, true);
+  const rearLeftWheel = makeWheel(-halfTrack, rearZ, false);
+  const rearRightWheel = makeWheel(halfTrack, rearZ, false);
+
+  const headlightBeams = new THREE.Group();
+  group.add(headlightBeams);
+
+  const driverDoorPivot = new THREE.Group();
+  const passengerDoorPivot = new THREE.Group();
+  const steeringWheel = new THREE.Group();
+
+  return {
+    group,
+    frontLeftWheel,
+    frontRightWheel,
+    rearLeftWheel,
+    rearRightWheel,
+    wheelRadius,
+    wheels,
+    frontWheelPivots,
+    brakeLights,
+    reverseLights,
+    headlightBeams,
+    nitroFlames: [],
+    bodyMaterials: [cabMat],
+    baseBodyEmissive: new THREE.Color(0x000000),
+    baseBodyEmissiveIntensity: 0,
+    aeroMat: trimMat,
+    rimMat,
+    caliperMat,
+    brakeDiscMat,
+    driverDoorPivot,
+    passengerDoorPivot,
+    steeringWheel,
+    driverSeatLocal: new THREE.Vector3(-0.6, 1.3, frontZ),
+    passengerSeatLocal: new THREE.Vector3(0.6, 1.3, frontZ),
+    driverStandLocal: new THREE.Vector3(-1.8, 0, frontZ),
+    passengerStandLocal: new THREE.Vector3(1.8, 0, frontZ),
+    hoodFrontLocal: new THREE.Vector3(0, 1.1, lightZFront + 1.0),
+    setDoorOpen: () => {},
+  };
+}
+

@@ -1379,7 +1379,7 @@ export function SafehouseModal({
                         THE OLD BRIDGE ESCAPE
                       </h3>
                       <p className="text-xs text-[#8A909E] mt-1 max-w-lg">
-                        Mia returned your M3 GTR keys. Outrun Sgt. Cross across Rockport and jump
+                        Mia returned your M3 GTR keys. Outrun Sgt. Cross across Fairhaven City and jump
                         the Old Broken Bridge.
                       </p>
                     </div>

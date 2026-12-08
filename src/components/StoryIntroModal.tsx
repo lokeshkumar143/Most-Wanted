@@ -67,7 +67,7 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
           </span>
           <span className="text-white/20">/</span>
           <span className="font-display font-bold text-base uppercase tracking-[0.1em] text-[#F4F5F7]">
-            CAMDEN DOCKS PINK-SLIP STAGING
+            FAIRHAVEN DOCKS PINK-SLIP STAGING
           </span>
         </div>
         <span className="hidden sm:inline font-mono-num text-[10px] font-bold uppercase tracking-[0.2em] text-[#F59E0B]">
@@ -98,7 +98,7 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
                 </div>
               </div>
               <p className="text-xs text-[#8A909E] leading-relaxed">
-                &ldquo;Nice race-spec M3. Put the pink slip on the hood and show Rockport if you
+                &ldquo;Nice race-spec M3. Put the pink slip on the hood and show Fairhaven if you
                 can actually drive it.&rdquo;
               </p>
             </div>

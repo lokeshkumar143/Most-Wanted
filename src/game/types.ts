@@ -1,5 +1,18 @@
 export type DistrictId = 'rosewood' | 'camden' | 'downtown';
 
+export type DifficultyMode = 'cruiser' | 'pro' | 'hardcore';
+
+export interface DifficultyConfig {
+  id: DifficultyMode;
+  label: string;
+  shortLabel: string;
+  tagline: string;
+  aiPaceMult: number;
+  policeAggressionMult: number;
+  damageSensitivityMult: number;
+  rewardMult: number;
+}
+
 export type RaceEventType =
   | 'circuit'
   | 'sprint'
@@ -111,7 +124,9 @@ export interface MilestoneRequirement {
     | 'roadblocks'
     | 'infractions'
     | 'spikeStrips'
-    | 'speedCamera';
+    | 'speedCamera'
+    | 'driftZone'
+    | 'stuntJump';
   target: number;
   bountyReward: number;
 }
@@ -236,6 +251,8 @@ export interface CareerState {
   storyIntroSeen?: boolean;
   driverCallsign: string;
   homeSafehouseId: SafehouseId;
+  difficulty: DifficultyMode;
+  promoSeen?: boolean;
   openingMissionDone: boolean;
   storyChapter: StoryChapterId;
   cash: number;
@@ -249,6 +266,11 @@ export interface CareerState {
   completedEventIds: string[];
   completedMilestoneIds: string[];
   discoveredShortcuts: string[];
+  speedTrapsCleared: string[];
+  driftZonesCleared: string[];
+  billboardsSmashed?: string[];
+  bestDriftScore: number;
+  stuntJumpsCompleted: number;
   topSpeedKmh: number;
   defeatedRanks: number[];
   completedChallengeIds: string[];
@@ -329,7 +351,12 @@ export interface MinimapEntity {
     | 'accident'
     | 'gps'
     | 'train'
-    | 'station';
+    | 'station'
+    | 'speedtrap'
+    | 'driftzone'
+    | 'ramp'
+    | 'billboard'
+    | 'gas';
   label?: string;
   rank?: number;
 }
@@ -351,11 +378,39 @@ export interface RivalStandoffHud {
   territory: string;
   quote: string;
   stakesLabel?: string;
+  eventName?: string;
+  eventTypeLabel?: string;
+  isBossShowdown?: boolean;
+  shotIndex?: 1 | 2 | 3;
   countdownText: string;
   progress: number; // 0..1
 }
 
-export type CameraMode = 'chase' | 'hood' | 'cinematic' | 'far' | 'drift';
+export type CinematicCutKind =
+  | 'police_spot'
+  | 'roadblock'
+  | 'breaker'
+  | 'jump'
+  | 'nearmiss'
+  | 'billboard';
+
+export interface CinematicCutHud {
+  active: boolean;
+  kind: CinematicCutKind;
+  label: string;
+  subtitle?: string;
+  letterbox: boolean;
+}
+
+export type CameraMode =
+  | 'chase'
+  | 'close'
+  | 'hood'
+  | 'bumper'
+  | 'wheel'
+  | 'cinematic'
+  | 'far'
+  | 'drift';
 
 export type WeatherMode = 'auto' | 'day' | 'night' | 'rain';
 export type ActiveWeatherPhase = 'day' | 'sunset' | 'night';
@@ -380,8 +435,10 @@ export interface HudSnapshot {
   airflowIntensity: number; // 0..1 high-speed aerodynamic wind rush
   aeroForceKn: number; // aerodynamic downforce/drag load in kN
   nitrous: number; // 0..1
+  nitrousActive: boolean;
   speedbreaker: number; // 0..1
   speedbreakerActive: boolean;
+  timeScale?: number; // 0.25..1.0 live time-dilation factor
   drifting: boolean;
   driftScore: number;
   driftMultiplier: number;
@@ -389,6 +446,10 @@ export interface HudSnapshot {
   stuntCallout: string | null;
   stuntCalloutPoints: number;
   totalStuntScore: number;
+  activeDriftZoneLabel?: string | null;
+  activeDriftZoneScore?: number;
+  activeDriftZoneTarget?: number;
+  difficulty?: DifficultyMode;
   onShoulder: boolean;
   district: DistrictId;
   districtName: string;
@@ -409,6 +470,7 @@ export interface HudSnapshot {
     rivalRank?: number;
   } | null;
   standoff?: RivalStandoffHud | null;
+  cinematicCut?: CinematicCutHud | null;
   pursuit: ActivePursuitHud;
   race: ActiveRaceHud | null;
   minimap: MinimapEntity[];

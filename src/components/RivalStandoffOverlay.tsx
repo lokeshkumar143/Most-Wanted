@@ -12,21 +12,36 @@ export const RivalStandoffOverlay: React.FC<RivalStandoffOverlayProps> = ({
   onSkip,
 }) => {
   const isGo = standoff.countdownText === 'GO!';
+  const isNumericCountdown =
+    standoff.countdownText === '3' ||
+    standoff.countdownText === '2' ||
+    standoff.countdownText === '1' ||
+    isGo;
+  const isBoss = standoff.isBossShowdown ?? true;
+  const shot = standoff.shotIndex ?? 2;
+  const shotCaption =
+    shot === 1
+      ? 'STARTING GRID · EXHAUST & BRAKES HOT'
+      : shot === 2
+        ? 'HEAD-TO-HEAD · FAIRHAVEN STREET SHOWDOWN'
+        : 'LAUNCH SEQUENCE · FULL THROTTLE';
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between select-none">
       {/* 2.39:1 Top Cinema Letterbox Bar */}
-      <div className="h-[max(7vh,48px)] w-full bg-[#0B0C0E] border-b border-white/10 px-6 flex items-center justify-between shrink-0">
+      <div className="h-[max(9vh,54px)] w-full bg-[#07080A] border-b border-white/12 px-6 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <span className="font-mono-num text-xs font-bold tracking-[0.2em] text-[#E62E2D] shrink-0">
-            BLACKLIST #{String(standoff.rivalRank).padStart(2, '0')}
+            {isBoss
+              ? `BLACKLIST #${String(standoff.rivalRank).padStart(2, '0')}`
+              : standoff.eventTypeLabel || 'FAIRHAVEN EVENT'}
           </span>
           <span className="text-white/20">/</span>
-          <span className="font-display font-bold text-lg uppercase tracking-[0.08em] text-[#F4F5F7] truncate">
-            VS {standoff.rivalName}
+          <span className="font-display font-bold text-lg sm:text-xl uppercase tracking-[0.08em] text-[#F4F5F7] truncate">
+            {standoff.eventName ? standoff.eventName : `VS ${standoff.rivalName}`}
           </span>
-          <span className="hidden sm:inline font-mono-num text-[10px] uppercase tracking-[0.16em] text-[#8A909E] truncate">
-            {standoff.carLabel} · {standoff.territory}
+          <span className="hidden lg:inline font-mono-num text-[10px] uppercase tracking-[0.16em] text-[#8A909E] truncate">
+            {standoff.territory}
           </span>
         </div>
 
@@ -37,43 +52,69 @@ export const RivalStandoffOverlay: React.FC<RivalStandoffOverlayProps> = ({
         )}
       </div>
 
-      {/* Center Minimal Launch Countdown & Bottom-Center Subtitle */}
+      {/* Center Minimal Launch Countdown & Sleek Motorsport Face-Off Banner */}
       <div className="relative flex-1 flex flex-col items-center justify-between py-6 px-6">
         <div className="mt-auto mb-auto text-center">
-          {standoff.stakesLabel && (
-            <div className="md:hidden mb-2 font-mono-num text-[10px] font-bold uppercase tracking-[0.2em] text-[#F59E0B]">
-              {standoff.stakesLabel}
+          {isNumericCountdown && (
+            <div
+              className={`font-display font-bold tracking-[0.06em] leading-none transition-transform duration-150 ${
+                isGo
+                  ? 'text-7xl sm:text-8xl text-[#10B981] scale-110'
+                  : 'text-7xl sm:text-8xl text-[#F4F5F7]'
+              }`}
+              style={{ textShadow: '0 6px 32px rgba(0, 0, 0, 0.92)' }}
+            >
+              {standoff.countdownText}
             </div>
           )}
-          <div
-            className={`font-display font-bold tracking-[0.06em] leading-none transition-transform duration-150 ${
-              isGo
-                ? 'text-7xl sm:text-8xl text-[#10B981] scale-110'
-                : 'text-6xl sm:text-7xl text-[#F4F5F7]'
-            }`}
-            style={{ textShadow: '0 4px 28px rgba(0, 0, 0, 0.85)' }}
-          >
-            {standoff.countdownText}
-          </div>
         </div>
 
-        {/* Clean Bottom-Center Cinema Subtitle */}
-        <div className="max-w-2xl w-full text-center">
-          <div className="font-mono-num text-[10px] font-bold uppercase tracking-[0.22em] text-[#E62E2D] mb-1">
-            {standoff.rivalName}
+        {/* Sleek Motorsport Lower-Third Event & Opponent Banner (Highlighted during Shot 2 Face-Off) */}
+        <div className="max-w-3xl w-full flex flex-col items-center gap-2.5">
+          <div className="w-full max-w-2xl bg-[#0B0C0E]/88 border-l-4 border-l-[#E62E2D] border-y border-r border-white/12 px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 text-left">
+              <div className="flex items-center gap-2 font-mono-num text-[10px] font-bold uppercase tracking-[0.2em]">
+                <span className="text-[#E62E2D]">
+                  {isBoss
+                    ? `RIVAL #${String(standoff.rivalRank).padStart(2, '0')}`
+                    : standoff.eventTypeLabel || 'STREET RACE'}
+                </span>
+                <span className="text-white/25">·</span>
+                <span className="text-[#8A909E] truncate">{standoff.carLabel}</span>
+              </div>
+              <div className="font-display font-bold text-xl sm:text-2xl uppercase tracking-[0.06em] text-[#F4F5F7] leading-tight truncate mt-0.5">
+                {isBoss ? `VS ${standoff.rivalName}` : standoff.rivalName}
+              </div>
+            </div>
+            {standoff.stakesLabel && (
+              <div className="text-right shrink-0">
+                <div className="font-mono-num text-[9px] uppercase tracking-[0.18em] text-[#8A909E]">
+                  STAKES
+                </div>
+                <div className="font-mono-num text-xs font-bold uppercase tracking-[0.14em] text-[#F59E0B]">
+                  {standoff.stakesLabel}
+                </div>
+              </div>
+            )}
           </div>
-          <p className="inline-block bg-[#0B0C0E]/72 backdrop-blur-md border border-white/10 px-5 py-2 text-sm sm:text-base text-[#F4F5F7]">
-            &ldquo;{standoff.quote}&rdquo;
-          </p>
+
+          {standoff.quote && (
+            <p className="max-w-2xl bg-[#0B0C0E]/82 border border-white/10 px-4 py-1.5 text-xs sm:text-sm text-[#E2E8F0] text-center">
+              &ldquo;{standoff.quote}&rdquo;
+            </p>
+          )}
         </div>
       </div>
 
-      {/* 2.39:1 Bottom Cinema Letterbox Bar + Discreet Hold-to-Skip Ring */}
-      <div className="h-[max(7vh,48px)] w-full bg-[#0B0C0E] border-t border-white/10 px-6 flex items-center justify-between shrink-0">
-        <span className="font-mono-num text-[10px] uppercase tracking-[0.2em] text-[#8A909E]">
-          STARTING LINE · ENGINES LIVE
-        </span>
-        <HoldToSkipRing onSkip={onSkip} label="TO SKIP" />
+      {/* 2.39:1 Bottom Cinema Letterbox Bar + Hold [SPACE] to Skip Ring */}
+      <div className="h-[max(9vh,54px)] w-full bg-[#07080A] border-t border-white/12 px-6 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="w-2 h-2 bg-[#E62E2D] shrink-0" />
+          <span className="font-mono-num text-[10px] uppercase tracking-[0.2em] text-[#8A909E] truncate">
+            {shotCaption}
+          </span>
+        </div>
+        <HoldToSkipRing onSkip={onSkip} label="TO SKIP" keyLabel="SPACE" />
       </div>
     </div>
   );

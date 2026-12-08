@@ -6,9 +6,9 @@ export interface LoadingScreenProps {
 }
 
 const LOAD_STAGES = [
-  'INITIALIZING WEBGL SHOWROOM',
-  'STREAMING ROCKPORT COUNTY ROADWAYS',
-  'CALIBRATING CHASSIS TELEMETRY',
+  'INITIALIZING FAIRHAVEN SHOWROOM',
+  'STREAMING FAIRHAVEN CITY DISTRICTS',
+  'CALIBRATING CHASSIS & TELEMETRY',
   'ARMING BLACKLIST 15 DOSSIERS',
   'IGNITION READY',
 ];
@@ -104,7 +104,7 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
 
       {/* Top Hairline Bar */}
       <header className="relative z-10 h-12 px-6 sm:px-10 border-b border-white/10 flex items-center justify-between text-[10px] font-mono-num uppercase tracking-[0.22em] text-[#8A909E]">
-        <span>ROCKPORT COUNTY CIRCUIT</span>
+        <span>FAIRHAVEN CITY CIRCUIT</span>
         <span className="text-[#F4F5F7]">{pct < 100 ? 'LOADING' : 'READY'}</span>
       </header>
 
@@ -118,11 +118,11 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
         </div>
         <h1 className="font-display font-bold text-6xl sm:text-7xl md:text-8xl leading-[0.86] tracking-[0.06em] uppercase text-[#F4F5F7]">
           REDLINE
-          <span className="block sm:inline sm:ml-4 text-[#E62E2D]">ROCKPORT</span>
+          <span className="block sm:inline sm:ml-4 text-[#E62E2D]">FAIRHAVEN</span>
         </h1>
         <p className="mt-4 max-w-md text-xs sm:text-sm text-[#8A909E] leading-relaxed">
-          Open-world street circuit, custom showroom tuning, and high-stakes Heat 6 pursuits across
-          Rockport County.
+          Open-world street racing, Speed Traps, Drift Zones, and high-stakes Heat 6 pursuits across
+          Fairhaven City.
         </p>
       </main>
 

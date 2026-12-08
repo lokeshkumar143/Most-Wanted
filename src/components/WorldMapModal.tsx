@@ -34,10 +34,18 @@ import {
   RACE_EVENTS,
   SAFEHOUSE_POS,
 } from '../game/data';
+import {
+  getFairhavenCartographyData,
+  projectWorldTo25D,
+  screenToWorld25D,
+  type Perspective25DParams,
+} from '../game/fairhavenMapCartography';
 import { RAILWAY_STATION_POS, RAILWAY_TRACK_POINTS } from '../game/railwaySystem';
 import {
   computeExactRoadRoute,
   EDGE_POLYLINES,
+  FAIRHAVEN_DRIFT_ZONES,
+  FAIRHAVEN_SPEED_TRAPS,
   getBiomeAt,
   getStreetNameForEdge,
   NODE_BY_ID,
@@ -83,7 +91,7 @@ type SelectedPlace = {
   id: string;
   name: string;
   subtitle: string;
-  category: 'shop' | 'landmark' | 'bridge';
+  category: 'shop' | 'landmark' | 'bridge' | 'speedtrap' | 'driftzone' | 'billboard';
   district: string;
   x: number;
   z: number;
@@ -191,12 +199,12 @@ export function WorldMapModal({
   const allStreets = useMemo(() => {
     const biomeLabel = (b: string) =>
       b === 'rosewood'
-        ? 'Rosewood'
+        ? 'Hillside Switchbacks'
         : b === 'graypoint'
-          ? 'Gray Point'
+          ? 'Coastal Highway'
           : b === 'camden'
-            ? 'Point Camden'
-            : 'Downtown';
+            ? 'Industrial Docks'
+            : 'Downtown High-Rises';
 
     const byName = new Map<
       string,
@@ -396,10 +404,10 @@ export function WorldMapModal({
     () => [
       {
         id: 'safehouse',
-        name: 'Rosewood Safehouse',
+        name: 'Fairhaven Hillside Safehouse',
         subtitle: 'Garage, Blacklist & Career Hub',
         category: 'shop',
-        district: 'Rosewood',
+        district: 'Hillside Switchbacks',
         x: SAFEHOUSE_POS.x,
         z: SAFEHOUSE_POS.z,
         roadX: SAFEHOUSE_POS.x,
@@ -409,10 +417,10 @@ export function WorldMapModal({
       },
       {
         id: 'dealership',
-        name: 'Rockport Car Lot',
+        name: 'Fairhaven Car Lot',
         subtitle: 'Vehicle Showroom & Purchases',
         category: 'shop',
-        district: 'Downtown Rockport',
+        district: 'Downtown High-Rises',
         x: DEALERSHIP_POS.x,
         z: DEALERSHIP_POS.z,
         roadX: DEALERSHIP_POS.x,
@@ -422,10 +430,10 @@ export function WorldMapModal({
       },
       {
         id: 'performance',
-        name: 'Gray Point Tuning',
+        name: 'Coastal Performance Lab',
         subtitle: 'Engine, Turbo, Nitrous & Tires',
         category: 'shop',
-        district: 'Gray Point',
+        district: 'Coastal Highway',
         x: PERF_SHOP_POS.x,
         z: PERF_SHOP_POS.z,
         roadX: PERF_SHOP_POS.x,
@@ -435,10 +443,10 @@ export function WorldMapModal({
       },
       {
         id: 'bodyshop',
-        name: 'Camden Body Shop',
+        name: 'Freight Yard Body Shop',
         subtitle: 'Paint, Vinyls, Rims & Heat Reduction',
         category: 'shop',
-        district: 'Point Camden',
+        district: 'Industrial Docks',
         x: BODY_SHOP_POS.x,
         z: BODY_SHOP_POS.z,
         roadX: BODY_SHOP_POS.x,
@@ -470,13 +478,77 @@ export function WorldMapModal({
     [],
   );
 
+  const speedTrapPlaces: SelectedPlace[] = useMemo(
+    () =>
+      FAIRHAVEN_SPEED_TRAPS.map((st) => ({
+        id: st.id,
+        name: st.name,
+        subtitle: `Speed Trap · Target ${st.targetMph} MPH · +$${st.cashReward.toLocaleString()}`,
+        category: 'speedtrap',
+        district: st.districtLabel,
+        x: st.x,
+        z: st.z,
+        roadX: st.x,
+        roadZ: st.z,
+        color: '#E62E2D',
+      })),
+    [],
+  );
+
+  const driftZonePlaces: SelectedPlace[] = useMemo(
+    () =>
+      FAIRHAVEN_DRIFT_ZONES.map((dz) => ({
+        id: dz.id,
+        name: dz.name,
+        subtitle: `Drift Zone · Target ${dz.targetScore.toLocaleString()} PTS · +$${dz.cashReward.toLocaleString()}`,
+        category: 'driftzone',
+        district: dz.districtLabel,
+        x: dz.x,
+        z: dz.z,
+        roadX: dz.x,
+        roadZ: dz.z,
+        color: '#F59E0B',
+      })),
+    [],
+  );
+
+  const billboardPlaces: SelectedPlace[] = useMemo(() => {
+    const specs: Array<{ id: string; nodeId: string; name: string; district: string }> = [
+      { id: 'bb_grand_ave', nodeId: 'dt_skyline_w', name: 'Grand Ave Construction Jump', district: 'Downtown High-Rises' },
+      { id: 'bb_beltway_east', nodeId: 'dt_se_corner', name: 'I-95 Beltway Overpass Jump', district: 'Interstate 95 Beltway' },
+      { id: 'bb_harbor_crane', nodeId: 'pc_harbor_w', name: 'Harborfront Freight Jump', district: 'Industrial Docks' },
+      { id: 'bb_coastal_bay', nodeId: 'pc_coast_e', name: 'Bayfront Promenade Jump', district: 'Coastal Highway' },
+      { id: 'bb_observatory', nodeId: 'rw_north_ring', name: 'Observatory Overlook Jump', district: 'Observatory Hills' },
+      { id: 'bb_canyon_ridge', nodeId: 'gp_cliff_loop', name: 'Canyon Switchback Jump', district: 'Canyon Switchbacks' },
+      { id: 'bb_midtown_deck', nodeId: 'rw_east_hwy', name: 'Midtown Parking Deck Jump', district: 'Observatory Hills' },
+      { id: 'bb_stadium_plaza', nodeId: 'dt_south_stadium', name: 'Financial Plaza Jump', district: 'Downtown High-Rises' },
+    ];
+    return specs
+      .filter((s) => !!NODE_BY_ID[s.nodeId])
+      .map((s) => {
+        const n = NODE_BY_ID[s.nodeId];
+        return {
+          id: s.id,
+          name: s.name,
+          subtitle: 'Smashable Fairhaven Billboard Jump · +$3,500 · +2,500 BTY',
+          category: 'billboard' as const,
+          district: s.district,
+          x: n.x,
+          z: n.z,
+          roadX: n.x,
+          roadZ: n.z,
+          color: '#E62E2D',
+        };
+      });
+  }, []);
+
   const brokenBridgePlace: SelectedPlace = useMemo(
     () => ({
       id: 'old_broken_bridge',
-      name: 'Old Rockport Bridge',
+      name: 'Old Fairhaven Bridge',
       subtitle: 'Final Escape Jump · Opens After Defeating Razor',
       category: 'bridge',
-      district: 'Rosewood',
+      district: 'Hillside Switchbacks',
       x: BROKEN_BRIDGE_POS.x,
       z: BROKEN_BRIDGE_POS.z,
       roadX: NODE_BY_ID.rw_west_jct.x,
@@ -489,50 +561,50 @@ export function WorldMapModal({
   const districts = useMemo(
     () => [
       {
-        name: 'Rosewood Hills',
-        sub: 'Safehouse & College Ave',
+        name: 'Hillside Switchbacks',
+        sub: 'Safehouse & Skyline Terrace',
         x: NODE_BY_ID.rw_safehouse.x,
         z: NODE_BY_ID.rw_safehouse.z,
       },
       {
-        name: 'Rosewood Stadium',
-        sub: 'Highway 99 & Stadium Loop',
+        name: 'Metro Rail Viaduct',
+        sub: 'Fairhaven Metro & Overpasses',
         x: NODE_BY_ID.rw_ne_loop.x,
         z: NODE_BY_ID.rw_ne_loop.z,
       },
       {
-        name: 'Gray Point Cliffs',
-        sub: 'Lighthouse & Coastal Bend',
+        name: 'Coastal Cliffside',
+        sub: 'Oceanfront Sweep & Lighthouse',
         x: NODE_BY_ID.gp_lighthouse_ne.x,
         z: NODE_BY_ID.gp_lighthouse_ne.z,
       },
       {
-        name: 'Canyon Tunnel',
-        sub: 'Gray Point Cliff Bore',
+        name: 'Summit Tunnel Bore',
+        sub: 'Hillside Canyon Tunnel',
         x: NODE_BY_ID.gp_canyon_n.x,
         z: NODE_BY_ID.gp_canyon_n.z,
       },
       {
-        name: 'Camden Beach',
-        sub: 'Ocean Blvd & Pier',
+        name: 'Bayfront Causeway',
+        sub: 'Suspension Bridge & Promenade',
         x: NODE_BY_ID.pc_beach_e.x,
         z: NODE_BY_ID.pc_beach_e.z,
       },
       {
-        name: 'Camden Port',
-        sub: 'Dockyard Way & Harbor Tunnel',
+        name: 'Industrial Docks',
+        sub: 'Freight Yard & Harbor Tunnel',
         x: NODE_BY_ID.pc_port_se.x,
         z: NODE_BY_ID.pc_port_se.z,
       },
       {
-        name: 'Downtown Core',
-        sub: 'Rockport Blvd & Spire',
+        name: 'Downtown Financial',
+        sub: 'High-Rise Towers & Chicanes',
         x: NODE_BY_ID.dt_center.x,
         z: NODE_BY_ID.dt_center.z,
       },
       {
-        name: 'Rockport Arena',
-        sub: 'South Expressway & Arena',
+        name: 'South Harbor Marina',
+        sub: 'Expressway & Underground Vault',
         x: NODE_BY_ID.dt_south_stadium.x,
         z: NODE_BY_ID.dt_south_stadium.z,
       },
@@ -647,16 +719,50 @@ export function WorldMapModal({
     setCamZoom(1.04);
   }, []);
 
-  // Compute exact 2D Overhead world <-> canvas transform
-  const getTop2DTransform = useCallback(
+  // Cached real-world Fairhaven cartography (water, bathymetry, piers, parks, contours, city blocks, 2.5D buildings, highway shields)
+  const cartography = useMemo(() => getFairhavenCartographyData(), []);
+
+  // Compute exact 2D Overhead OR 45° Tilted Street View 2.5D world <-> canvas transform
+  const getMapTransform = useCallback(
     (w: number, h: number) => {
       const basePxPerMeter = (Math.min(w, h) * 0.94) / WORLD_SIZE;
+      const isStreet25D = cameraView === 'street' && !customTrack;
+      if (isStreet25D) {
+        const streetZoom = Math.max(1.85, camZoom);
+        const pxPerMeter = basePxPerMeter * streetZoom;
+        const persp: Perspective25DParams = {
+          w,
+          h,
+          camX: camCenter.x,
+          camZ: camCenter.z,
+          rotRad: 0,
+          pxPerMeter,
+          anchorYRatio: 0.56,
+          tiltCompression: 0.68,
+          perspStrength: 0.42,
+        };
+        return {
+          is25D: true,
+          pxPerMeter,
+          persp,
+          worldToScreen: (wx: number, wz: number, elevM = 0) => {
+            const pt = projectWorldTo25D(wx, wz, elevM, persp);
+            return { sx: pt.sx, sy: pt.sy, scale: pt.scale, visible: pt.visible };
+          },
+          screenToWorld: (sx: number, sy: number) => screenToWorld25D(sx, sy, persp),
+        };
+      }
+
       const pxPerMeter = basePxPerMeter * camZoom;
       return {
+        is25D: false,
         pxPerMeter,
+        persp: null as Perspective25DParams | null,
         worldToScreen: (wx: number, wz: number) => ({
           sx: w * 0.5 + (wx - camCenter.x) * pxPerMeter,
           sy: h * 0.5 + (wz - camCenter.z) * pxPerMeter,
+          scale: 1,
+          visible: true,
         }),
         screenToWorld: (sx: number, sy: number) => ({
           x: camCenter.x + (sx - w * 0.5) / pxPerMeter,
@@ -664,10 +770,10 @@ export function WorldMapModal({
         }),
       };
     },
-    [camCenter, camZoom],
+    [camCenter, camZoom, cameraView, customTrack],
   );
 
-  // Main real-time HTML5 <canvas> map render loop (supports both 2D Overhead & Forward-Facing Nav)
+  // Main real-time HTML5 <canvas> tactical cartography & 2.5D navigation renderer
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -678,101 +784,206 @@ export function WorldMapModal({
     let lastTime = performance.now();
     let lastGuidancePush = 0;
 
-    const drawCheckeredFlag = (cx: number, cy: number, label: string, accent: string) => {
+    type ScreenBox = { x0: number; y0: number; x1: number; y1: number };
+
+    const boxesOverlap = (a: ScreenBox, b: ScreenBox) =>
+      a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+
+    const canPlaceBox = (placed: ScreenBox[], candidate: ScreenBox) => {
+      for (let i = 0; i < placed.length; i++) {
+        if (boxesOverlap(candidate, placed[i])) return false;
+      }
+      return true;
+    };
+
+    // Crisp, spacious START (emerald #10B981) & FINISH (crimson #E62E2D) telemetry badges (fixes cramped STAPT clipping)
+    const drawRouteGateBadge = (
+      cx: number,
+      cy: number,
+      label: 'START' | 'FINISH',
+      variant: 'start' | 'finish',
+    ): ScreenBox => {
+      const accent = variant === 'start' ? '#10B981' : '#E62E2D';
+      const fillBg = variant === 'start' ? 'rgba(6, 28, 21, 0.96)' : 'rgba(32, 9, 12, 0.96)';
+      const textCol = variant === 'start' ? '#ECFDF5' : '#FEF2F2';
+
       ctx.save();
-      ctx.translate(cx, cy);
-      ctx.fillStyle = '#060a12';
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 2;
+      ctx.font = '800 10px ui-sans-serif, system-ui, -apple-system, sans-serif';
+      const tw = ctx.measureText(label).width;
+      const badgeW = Math.max(72, Math.ceil(tw + 30));
+      const badgeH = 22;
+      const halfW = badgeW * 0.5;
+      const halfH = badgeH * 0.5;
+
+      // Subtle anchor stem pointing to the gate position
       ctx.beginPath();
-      ctx.roundRect(-24, -12, 48, 20, 4);
+      ctx.moveTo(cx, cy + halfH + 6);
+      ctx.lineTo(cx - 4.5, cy + halfH - 0.5);
+      ctx.lineTo(cx + 4.5, cy + halfH - 0.5);
+      ctx.closePath();
+      ctx.fillStyle = accent;
       ctx.fill();
+
+      // Badge container with subtle glow shadow
+      ctx.shadowColor = variant === 'start' ? 'rgba(16, 185, 129, 0.45)' : 'rgba(230, 46, 45, 0.45)';
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = fillBg;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(cx - halfW, cy - halfH, badgeW, badgeH, 5);
+      ctx.fill();
+      ctx.shadowBlur = 0;
       ctx.stroke();
 
-      // Tiny checkered square icon
-      const sq = 3;
+      // Crisp 3x2 checkered flag emblem on left
+      const sq = 3.2;
+      const flagX = cx - halfW + 7;
+      const flagY = cy - sq;
       for (let r = 0; r < 2; r++) {
-        for (let c = 0; c < 2; c++) {
-          ctx.fillStyle = (r + c) % 2 === 0 ? '#ffffff' : '#0f172a';
-          ctx.fillRect(-20 + c * sq, -5 + r * sq, sq, sq);
+        for (let c = 0; c < 3; c++) {
+          ctx.fillStyle = (r + c) % 2 === 0 ? '#F8FAFC' : '#0F172A';
+          ctx.fillRect(flagX + c * sq, flagY + r * sq, sq, sq);
         }
       }
 
-      ctx.fillStyle = accent;
-      ctx.font = '800 8.5px ui-monospace, SFMono-Regular, monospace';
+      // Clean, legible START / FINISH label
+      ctx.fillStyle = textCol;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, -11, -1.5);
+      ctx.fillText(label, flagX + sq * 3 + 6, cy + 0.5);
+      ctx.restore();
+
+      return {
+        x0: cx - halfW - 4,
+        y0: cy - halfH - 4,
+        x1: cx + halfW + 4,
+        y1: cy + halfH + 8,
+      };
+    };
+
+    // Authentic Interstate / State Highway Route Shield Badges (I-95, HWY 1, HWY 99)
+    const drawHighwayShield = (
+      sx: number,
+      sy: number,
+      code: string,
+      variant: 'interstate' | 'state',
+      placed: ScreenBox[],
+    ) => {
+      ctx.save();
+      ctx.font = '800 8.5px ui-sans-serif, system-ui, sans-serif';
+      const tw = ctx.measureText(code).width;
+      const bw = Math.max(variant === 'interstate' ? 30 : 38, Math.ceil(tw + 12));
+      const bh = 18;
+      const box: ScreenBox = {
+        x0: sx - bw * 0.5 - 3,
+        y0: sy - bh * 0.5 - 3,
+        x1: sx + bw * 0.5 + 3,
+        y1: sy + bh * 0.5 + 3,
+      };
+      if (!canPlaceBox(placed, box)) {
+        ctx.restore();
+        return;
+      }
+      placed.push(box);
+
+      const x0 = sx - bw * 0.5;
+      const y0 = sy - bh * 0.5;
+      if (variant === 'interstate') {
+        // Classic Interstate shield: crimson top bar + deep cobalt body + crisp titanium rim
+        ctx.beginPath();
+        ctx.roundRect(x0, y0, bw, bh, [4, 4, 7, 7]);
+        ctx.fillStyle = '#123A7A';
+        ctx.fill();
+        ctx.save();
+        ctx.clip();
+        ctx.fillStyle = '#C8232C';
+        ctx.fillRect(x0, y0, bw, 4.5);
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(241, 245, 249, 0.85)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.roundRect(x0, y0, bw, bh, [4, 4, 7, 7]);
+        ctx.stroke();
+
+        ctx.fillStyle = '#F8FAFC';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(code, sx, sy + 2);
+      } else {
+        // Clean State / Coastal Highway plaque (dark slate + warm amber trim)
+        ctx.beginPath();
+        ctx.roundRect(x0, y0, bw, bh, 4);
+        ctx.fillStyle = '#111827';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(217, 119, 6, 0.9)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.fillStyle = '#FDE68A';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(code, sx, sy + 0.5);
+      }
       ctx.restore();
     };
 
-    const drawPlayerArrow = (sx: number, sy: number, headingRad: number) => {
+    const drawPlayerArrow = (sx: number, sy: number, headingRad: number, is25D: boolean) => {
       ctx.save();
       ctx.translate(sx, sy);
-      // Convert engine heading (0 = +Z South, +PI/2 = +X East) -> screen angle where -Y is up
+      if (is25D) {
+        // Subtle 2.5D navigation puck tilt
+        ctx.scale(1, 0.88);
+      }
       ctx.rotate(Math.PI - headingRad);
 
-      // Pulse telemetry ring
-      const pulse = 14 + Math.sin(performance.now() * 0.006) * 2.4;
+      // Soft pulsing navigation halo
+      const pulse = 15 + Math.sin(performance.now() * 0.0055) * 2.5;
       ctx.beginPath();
       ctx.arc(0, 0, pulse, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(0, 240, 255, 0.5)';
-      ctx.lineWidth = 1.6;
+      ctx.fillStyle = 'rgba(0, 240, 255, 0.10)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.55)';
+      ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      // Dual forward LED headlight beam cones
-      for (const side of [-1, 1]) {
-        const cone = ctx.createLinearGradient(side * 3.5, -10, side * 7, -34);
-        cone.addColorStop(0, 'rgba(220, 248, 255, 0.52)');
-        cone.addColorStop(0.4, 'rgba(0, 240, 255, 0.22)');
-        cone.addColorStop(1, 'rgba(0, 240, 255, 0)');
-        ctx.fillStyle = cone;
-        ctx.beginPath();
-        ctx.moveTo(side * 2.2, -9.5);
-        ctx.lineTo(side * 5.0, -9.5);
-        ctx.lineTo(side * 14.5, -34);
-        ctx.lineTo(side * 0.5, -34);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // Sleek top-down luxury sports car body
+      // Forward directional sensor cone
+      const cone = ctx.createLinearGradient(0, -10, 0, -40);
+      cone.addColorStop(0, 'rgba(0, 240, 255, 0.42)');
+      cone.addColorStop(0.55, 'rgba(0, 240, 255, 0.14)');
+      cone.addColorStop(1, 'rgba(0, 240, 255, 0)');
+      ctx.fillStyle = cone;
       ctx.beginPath();
-      ctx.moveTo(0, -12.5);
-      ctx.bezierCurveTo(4.0, -12.2, 6.0, -9.6, 6.2, -6.0);
-      ctx.bezierCurveTo(6.3, -2.5, 5.4, -0.5, 5.5, 2.5);
-      ctx.bezierCurveTo(6.5, 5.0, 6.6, 8.8, 5.3, 11.2);
-      ctx.quadraticCurveTo(2.5, 12.0, 0, 11.8);
-      ctx.quadraticCurveTo(-2.5, 12.0, -5.3, 11.2);
-      ctx.bezierCurveTo(-6.6, 8.8, -6.5, 5.0, -5.5, 2.5);
-      ctx.bezierCurveTo(-5.4, -0.5, -6.3, -2.5, -6.2, -6.0);
-      ctx.bezierCurveTo(-6.0, -9.6, -4.0, -12.2, 0, -12.5);
+      ctx.moveTo(-4, -9);
+      ctx.lineTo(4, -9);
+      ctx.lineTo(18, -40);
+      ctx.lineTo(-18, -40);
       ctx.closePath();
-      ctx.fillStyle = '#e2e8f0';
       ctx.fill();
-      ctx.strokeStyle = '#00f0ff';
-      ctx.lineWidth = 1.6;
+
+      // Crisp tactical GPS chevron arrow
+      ctx.beginPath();
+      ctx.moveTo(0, -13);
+      ctx.lineTo(9.5, 9.5);
+      ctx.lineTo(0, 4.5);
+      ctx.lineTo(-9.5, 9.5);
+      ctx.closePath();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fill();
+      ctx.strokeStyle = '#00F0FF';
+      ctx.lineWidth = 2;
+      ctx.lineJoin = 'round';
       ctx.stroke();
 
-      // Dark tinted fastback cabin glass
+      // Inner crimson nose pip
       ctx.beginPath();
-      ctx.moveTo(0, -4.8);
-      ctx.bezierCurveTo(3.3, -4.5, 3.8, -1.6, 3.5, 3.0);
-      ctx.quadraticCurveTo(2.6, 7.0, 0, 7.4);
-      ctx.quadraticCurveTo(-2.6, 7.0, -3.5, 3.0);
-      ctx.bezierCurveTo(-3.8, -1.6, -3.3, -4.5, 0, -4.8);
+      ctx.moveTo(0, -8.5);
+      ctx.lineTo(3.4, 2.2);
+      ctx.lineTo(0, 0.2);
+      ctx.lineTo(-3.4, 2.2);
       ctx.closePath();
-      ctx.fillStyle = '#07101f';
+      ctx.fillStyle = '#00F0FF';
       ctx.fill();
-
-      // Rear GT wing, red LED taillight bar & white LED headlights
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(-5.8, 8.8, 11.6, 1.6);
-      ctx.fillStyle = '#ff1a36';
-      ctx.fillRect(-4.6, 10.5, 9.2, 1.4);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-4.8, -11.0, 2.1, 1.3);
-      ctx.fillRect(2.7, -11.0, 2.1, 1.3);
       ctx.restore();
     };
 
@@ -791,11 +1002,7 @@ export function WorldMapModal({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      // Deep dark asphalt base
-      ctx.fillStyle = '#060910';
-      ctx.fillRect(0, 0, w, h);
-
-      // Update preview marker / forward-nav camera along primary route
+      // Update animated route preview & forward-nav camera state
       const st = previewStateRef.current;
       let previewPos: { x: number; z: number; headingRad: number } | null = null;
       if (primaryAnalysis && primaryRoutePoints && primaryRoutePoints.length >= 2 && primaryAnalysis.totalLengthM > 30) {
@@ -861,47 +1068,224 @@ export function WorldMapModal({
         }
       }
 
-      // Set up world-to-canvas transform depending on mode ('top2d' | 'street' vs 'nav3d')
-      let pxPerMeter: number;
-      let screenOf: (wx: number, wz: number) => { sx: number; sy: number };
+      const halfWorld = WORLD_SIZE * 0.5;
+      const basePxPerMeter = (Math.min(w, h) * 0.94) / WORLD_SIZE;
 
-      ctx.save();
-      if (cameraView === 'top2d' || cameraView === 'street') {
-        const tf = getTop2DTransform(w, h);
-        pxPerMeter = tf.pxPerMeter;
-        screenOf = tf.worldToScreen;
-        ctx.translate(w * 0.5, h * 0.5);
-        ctx.scale(pxPerMeter, pxPerMeter);
-        ctx.translate(-camCenter.x, -camCenter.z);
+      // Determine active projection:
+      // - 'top2d' (or customTrack in 'top2d'/'street'): Crisp orthographic 2D cartography
+      // - 'street' (Fairhaven): 45° Tilted 2.5D Perspective Urban View (North-Up, drag & zoom)
+      // - 'nav3d' (Fairhaven): 45° Tilted 2.5D Forward GPS Navigation (Heading-Up, turn-by-turn)
+      const isTilted25D = !customTrack && (cameraView === 'street' || cameraView === 'nav3d');
+      let pxPerMeter = basePxPerMeter * camZoom;
+      let perspParams: Perspective25DParams | null = null;
+      let rotRad2D = 0;
+
+      if (isTilted25D) {
+        if (cameraView === 'street') {
+          const tf = getMapTransform(w, h);
+          pxPerMeter = tf.pxPerMeter;
+          perspParams = tf.persp;
+        } else {
+          const navZoom = Math.max(2.5, camZoom * 2.25);
+          pxPerMeter = basePxPerMeter * navZoom;
+          perspParams = {
+            w,
+            h,
+            camX: st.camX,
+            camZ: st.camZ,
+            rotRad: -st.camHeadingRad - Math.PI * 0.5,
+            pxPerMeter,
+            anchorYRatio: 0.72,
+            tiltCompression: 0.66,
+            perspStrength: 0.50,
+          };
+        }
+      } else if (cameraView === 'nav3d' && customTrack) {
+        pxPerMeter = basePxPerMeter * Math.max(2.4, camZoom * 2.3);
+        rotRad2D = -st.camHeadingRad - Math.PI * 0.5;
       } else {
-        // Forward-facing GPS Nav mode: vehicle positioned lower-center, heading straight UP
-        pxPerMeter = ((Math.min(w, h) * 0.94) / WORLD_SIZE) * Math.max(2.4, camZoom * 2.3);
-        const anchorX = w * 0.5;
-        const anchorY = h * 0.72;
-        const rot = -st.camHeadingRad - Math.PI * 0.5;
-        ctx.translate(anchorX, anchorY);
-        ctx.rotate(rot);
-        ctx.scale(pxPerMeter, pxPerMeter);
-        ctx.translate(-st.camX, -st.camZ);
-        const cosR = Math.cos(rot);
-        const sinR = Math.sin(rot);
-        screenOf = (wx: number, wz: number) => {
+        pxPerMeter = basePxPerMeter * camZoom;
+      }
+
+      // Unified screen projection function
+      const proj = (wx: number, wz: number, elevM = 0) => {
+        if (perspParams) {
+          return projectWorldTo25D(wx, wz, elevM, perspParams);
+        }
+        if (cameraView === 'nav3d' && customTrack) {
+          const cosR = Math.cos(rotRad2D);
+          const sinR = Math.sin(rotRad2D);
           const dx = (wx - st.camX) * pxPerMeter;
           const dz = (wz - st.camZ) * pxPerMeter;
           return {
-            sx: anchorX + dx * cosR - dz * sinR,
-            sy: anchorY + dx * sinR + dz * cosR,
+            sx: w * 0.5 + dx * cosR - dz * sinR,
+            sy: h * 0.72 + dx * sinR + dz * cosR,
+            scale: 1,
+            depth: 0,
+            visible: true,
           };
+        }
+        return {
+          sx: w * 0.5 + (wx - camCenter.x) * pxPerMeter,
+          sy: h * 0.5 + (wz - camCenter.z) * pxPerMeter,
+          scale: 1,
+          depth: 0,
+          visible: true,
         };
-      }
+      };
 
-      const halfWorld = WORLD_SIZE * 0.5;
+      const screenOf = (wx: number, wz: number) => {
+        const p = proj(wx, wz, 0);
+        return { sx: p.sx, sy: p.sy, scale: p.scale, visible: p.visible };
+      };
+
+      // Sutherland-Hodgman near-plane clip in local 2.5D camera space so polygons & polylines NEVER fold or invert!
+      const pFocal = Math.max(h * 1.15, 520);
+      const maxLocalRy = perspParams ? (pFocal - 82) / perspParams.perspStrength : 1e9;
+      const pCos = perspParams ? Math.cos(perspParams.rotRad) : 1;
+      const pSin = perspParams ? Math.sin(perspParams.rotRad) : 0;
+
+      const worldToLocal25D = (wx: number, wz: number) => {
+        const p = perspParams!;
+        const dx = (wx - p.camX) * p.pxPerMeter;
+        const dz = (wz - p.camZ) * p.pxPerMeter;
+        return {
+          rx: dx * pCos - dz * pSin,
+          ry: dx * pSin + dz * pCos,
+        };
+      };
+
+      const local25DToScreen = (rx: number, ry: number, elevM = 0) => {
+        const p = perspParams!;
+        const perspScale = pFocal / Math.max(80, pFocal - ry * p.perspStrength);
+        return {
+          sx: p.w * 0.5 + rx * perspScale,
+          sy: p.h * p.anchorYRatio + ry * p.tiltCompression * perspScale - elevM * p.pxPerMeter * 0.85 * perspScale,
+          scale: perspScale,
+        };
+      };
+
+      // Trace a closed polygon cleanly in either 2D or clipped 2.5D perspective
+      const tracePolygon = (pts: ReadonlyArray<{ x: number; z: number }>, elevM = 0): boolean => {
+        if (pts.length < 3) return false;
+        if (!perspParams) {
+          ctx.beginPath();
+          for (let i = 0; i < pts.length; i++) {
+            const p = proj(pts[i].x, pts[i].z, elevM);
+            if (i === 0) ctx.moveTo(p.sx, p.sy);
+            else ctx.lineTo(p.sx, p.sy);
+          }
+          ctx.closePath();
+          return true;
+        }
+        // Clip polygon against ry <= maxLocalRy
+        const clipped: Array<{ rx: number; ry: number }> = [];
+        let prev = worldToLocal25D(pts[pts.length - 1].x, pts[pts.length - 1].z);
+        let prevIn = prev.ry <= maxLocalRy;
+        for (let i = 0; i < pts.length; i++) {
+          const curr = worldToLocal25D(pts[i].x, pts[i].z);
+          const currIn = curr.ry <= maxLocalRy;
+          if (currIn !== prevIn) {
+            const t = (maxLocalRy - prev.ry) / (curr.ry - prev.ry || 1e-6);
+            clipped.push({
+              rx: prev.rx + (curr.rx - prev.rx) * t,
+              ry: maxLocalRy,
+            });
+          }
+          if (currIn) clipped.push(curr);
+          prev = curr;
+          prevIn = currIn;
+        }
+        if (clipped.length < 3) return false;
+        ctx.beginPath();
+        for (let i = 0; i < clipped.length; i++) {
+          const sp = local25DToScreen(clipped[i].rx, clipped[i].ry, elevM);
+          if (i === 0) ctx.moveTo(sp.sx, sp.sy);
+          else ctx.lineTo(sp.sx, sp.sy);
+        }
+        ctx.closePath();
+        return true;
+      };
+
+      // Trace an open or closed polyline cleanly in 2D or near-plane-clipped 2.5D perspective
+      const tracePolyline = (pts: ReadonlyArray<{ x: number; z: number }>, closed = false): boolean => {
+        if (pts.length < 2) return false;
+        if (!perspParams) {
+          ctx.beginPath();
+          for (let i = 0; i < pts.length; i++) {
+            const p = proj(pts[i].x, pts[i].z, 0);
+            if (i === 0) ctx.moveTo(p.sx, p.sy);
+            else ctx.lineTo(p.sx, p.sy);
+          }
+          if (closed) ctx.closePath();
+          return true;
+        }
+        const total = closed ? pts.length : pts.length - 1;
+        let hasSeg = false;
+        ctx.beginPath();
+        for (let i = 0; i < total; i++) {
+          const aW = pts[i];
+          const bW = pts[(i + 1) % pts.length];
+          const a = worldToLocal25D(aW.x, aW.z);
+          const b = worldToLocal25D(bW.x, bW.z);
+          const aIn = a.ry <= maxLocalRy;
+          const bIn = b.ry <= maxLocalRy;
+          if (!aIn && !bIn) continue;
+          let ax = a.rx;
+          let ay = a.ry;
+          let bx = b.rx;
+          let by = b.ry;
+          if (!aIn) {
+            const t = (maxLocalRy - a.ry) / (b.ry - a.ry || 1e-6);
+            ax = a.rx + (b.rx - a.rx) * t;
+            ay = maxLocalRy;
+          } else if (!bIn) {
+            const t = (maxLocalRy - a.ry) / (b.ry - a.ry || 1e-6);
+            bx = a.rx + (b.rx - a.rx) * t;
+            by = maxLocalRy;
+          }
+          const sa = local25DToScreen(ax, ay, 0);
+          const sb = local25DToScreen(bx, by, 0);
+          ctx.moveTo(sa.sx, sa.sy);
+          ctx.lineTo(sb.sx, sb.sy);
+          hasSeg = true;
+        }
+        return hasSeg;
+      };
+
+      const makeRectCorners = (x: number, z: number, bw: number, bd: number, rot: number) => {
+        const hw = bw * 0.5;
+        const hd = bd * 0.5;
+        const c = Math.cos(rot);
+        const s = Math.sin(rot);
+        return [
+          { x: x + (-hw * c - -hd * s), z: z + (-hw * s + -hd * c) },
+          { x: x + (hw * c - -hd * s), z: z + (hw * s + -hd * c) },
+          { x: x + (hw * c - hd * s), z: z + (hw * s + hd * c) },
+          { x: x + (-hw * c - hd * s), z: z + (-hw * s + hd * c) },
+        ];
+      };
+
+      // Deep oceanic slate-navy background (so edges beyond Fairhaven shoreline seamlessly merge into Fairhaven Bay / Ocean)
+      ctx.fillStyle = customTrack ? '#070B12' : '#081322';
+      ctx.fillRect(0, 0, w, h);
 
       // ────────────────────────────────────────────────────────────────────────
-      // LAYER 1: BASE MAP (Uploaded Custom Map OR Full Vector Rockport City Map)
+      // LAYER 1: BASE CARTOGRAPHY (Uploaded Custom Map OR Tactical Fairhaven Vector City)
       // ────────────────────────────────────────────────────────────────────────
       if (customTrack) {
-        // Dark world frame
+        ctx.save();
+        if (cameraView === 'nav3d') {
+          ctx.translate(w * 0.5, h * 0.72);
+          ctx.rotate(rotRad2D);
+          ctx.scale(pxPerMeter, pxPerMeter);
+          ctx.translate(-st.camX, -st.camZ);
+        } else {
+          ctx.translate(w * 0.5, h * 0.5);
+          ctx.scale(pxPerMeter, pxPerMeter);
+          ctx.translate(-camCenter.x, -camCenter.z);
+        }
+
         ctx.fillStyle = '#090e18';
         ctx.fillRect(-halfWorld, -halfWorld, WORLD_SIZE, WORLD_SIZE);
 
@@ -910,11 +1294,9 @@ export function WorldMapModal({
           ctx.globalAlpha = 0.92;
           ctx.drawImage(customImgRef.current, -halfWorld, -halfWorld, WORLD_SIZE, WORLD_SIZE);
           ctx.restore();
-          // Subtle vignette tint so neon route lines pop sharply
           ctx.fillStyle = 'rgba(5, 9, 17, 0.24)';
           ctx.fillRect(-halfWorld, -halfWorld, WORLD_SIZE, WORLD_SIZE);
         } else {
-          // Clean dark slate tactical grid for uploaded GPX/GeoJSON/JSON route files
           ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
           ctx.lineWidth = 1.2 / pxPerMeter;
           for (let g = -halfWorld; g <= halfWorld; g += 1000) {
@@ -929,14 +1311,12 @@ export function WorldMapModal({
           }
         }
 
-        // Border frame
         ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
         ctx.lineWidth = 2 / pxPerMeter;
         ctx.strokeRect(-halfWorld, -halfWorld, WORLD_SIZE, WORLD_SIZE);
 
-        // Draw exact 3D drivable track asphalt ribbon matching engine.ts 1-to-1
         if (customTrack.points.length >= 2) {
-          const drawCustomRibbon = (stroke: string, widthM: number, dash?: number[]) => {
+          const drawCustomRibbon = (stroke: string, widthM: number) => {
             ctx.save();
             ctx.beginPath();
             customTrack.points.forEach((pt, idx) => {
@@ -947,7 +1327,6 @@ export function WorldMapModal({
             ctx.lineWidth = Math.max(widthM, 2.2 / pxPerMeter);
             ctx.lineCap = 'round';
             ctx.lineJoin = 'round';
-            if (dash) ctx.setLineDash(dash);
             ctx.stroke();
             ctx.restore();
           };
@@ -955,97 +1334,209 @@ export function WorldMapModal({
           drawCustomRibbon('#334155', Math.max(ROAD_WIDTH + 10, 8 / pxPerMeter));
           drawCustomRibbon('#172033', Math.max(ROAD_WIDTH, 6 / pxPerMeter));
         }
+        ctx.restore();
       } else {
-        // FULL VECTOR ROCKPORT CITY MAP (District Zones, Coastlines, River, Grid, ALL Roads & Intersections)
-        const drawZone = (u0: number, v0: number, uw: number, vh: number, color: string) => {
-          const p0 = uvToWorld(u0, v0);
-          ctx.fillStyle = color;
-          ctx.fillRect(p0.x, p0.z, uw * WORLD_SIZE, vh * WORLD_SIZE);
-        };
-        // District tonal fills
-        drawZone(0, 0, 0.565, 0.575, '#0e1420'); // Rosewood
-        drawZone(0, 0.575, 0.575, 0.425, '#0b111c'); // Downtown Rockport
-        drawZone(0.565, 0, 0.37, 0.535, '#121622'); // Gray Point Canyon
-        drawZone(0.57, 0.535, 0.38, 0.39, '#0c141f'); // Point Camden
+        // 1A. Fairhaven Landmass Base Plate + Subtle District Tonal Zones
+        const landCorners = [
+          { x: -halfWorld, z: -halfWorld },
+          { x: halfWorld, z: -halfWorld },
+          { x: halfWorld, z: halfWorld },
+          { x: -halfWorld, z: halfWorld },
+        ];
+        if (tracePolygon(landCorners)) {
+          ctx.fillStyle = '#0B0F17';
+          ctx.fill();
+        }
 
-        // 1 km coordinate grid
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
-        ctx.lineWidth = 1 / pxPerMeter;
+        const districtRects: Array<{ u0: number; v0: number; u1: number; v1: number; fill: string }> = [
+          { u0: 0.0, v0: 0.0, u1: 0.565, v1: 0.575, fill: '#0D131D' }, // Hillside Switchbacks & Observatory
+          { u0: 0.0, v0: 0.575, u1: 0.575, v1: 1.0, fill: '#0B1019' }, // Downtown & Financial High-Rises
+          { u0: 0.565, v0: 0.0, u1: 0.935, v1: 0.535, fill: '#0E131D' }, // Canyon Summit & Coastal Hwy
+          { u0: 0.57, v0: 0.535, u1: 0.95, v1: 0.92, fill: '#0C121B' }, // Freight Docks & Industrial Yard
+        ];
+        for (const dr of districtRects) {
+          const p0 = uvToWorld(dr.u0, dr.v0);
+          const p1 = uvToWorld(dr.u1, dr.v1);
+          if (
+            tracePolygon([
+              { x: p0.x, z: p0.z },
+              { x: p1.x, z: p0.z },
+              { x: p1.x, z: p1.z },
+              { x: p0.x, z: p1.z },
+            ])
+          ) {
+            ctx.fillStyle = dr.fill;
+            ctx.fill();
+          }
+        }
+
+        // 1B. Dark-Olive / Emerald Park & Woodland Zones (#111F1B)
+        for (const park of cartography.parks) {
+          if (tracePolygon(park.points)) {
+            ctx.fillStyle = park.fill;
+            ctx.fill();
+            ctx.strokeStyle = park.stroke;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        }
+
+        // 1C. Faint Topographic Elevation Contour Lines around Hillside, Canyon Summit & Observatory Hills
+        ctx.save();
+        for (const contour of cartography.contours) {
+          if (tracePolygon(contour.points)) {
+            ctx.strokeStyle = contour.major
+              ? 'rgba(148, 163, 184, 0.13)'
+              : 'rgba(148, 163, 184, 0.07)';
+            ctx.lineWidth = contour.major ? 1.05 : 0.75;
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+
+        // Subtle 1km tactical latitude/longitude reference grid (whisper-quiet)
+        ctx.save();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.045)';
+        ctx.lineWidth = 0.8;
         for (let g = -halfWorld; g <= halfWorld; g += 1000) {
-          ctx.beginPath();
-          ctx.moveTo(g, -halfWorld);
-          ctx.lineTo(g, halfWorld);
+          if (
+            tracePolyline([
+              { x: g, z: -halfWorld },
+              { x: g, z: halfWorld },
+            ])
+          ) {
+            ctx.stroke();
+          }
+          if (
+            tracePolyline([
+              { x: -halfWorld, z: g },
+              { x: halfWorld, z: g },
+            ])
+          ) {
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+
+        // 1D. Realistic Dark Urban City Block Polygons (#12161F) filling spaces between streets
+        ctx.save();
+        ctx.fillStyle = '#12161F';
+        ctx.strokeStyle = 'rgba(38, 48, 66, 0.55)';
+        ctx.lineWidth = 0.8;
+        for (const blk of cartography.blocks) {
+          const sp = screenOf(blk.x, blk.z);
+          if (!sp.visible || sp.sx < -160 || sp.sx > w + 160 || sp.sy < -160 || sp.sy > h + 160) {
+            continue;
+          }
+          const corners = makeRectCorners(blk.x, blk.z, blk.w, blk.d, blk.rot);
+          if (tracePolygon(corners)) {
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+
+        // 1E. Bay, River, Harbor Inlet & Coastline Water Layer (#0B192C + bathymetry contours + crisp shoreline)
+        ctx.save();
+        // Primary Fairhaven Bay & East Ocean (#0B192C)
+        if (tracePolygon(cartography.coastPolygon)) {
+          ctx.fillStyle = '#0B192C';
+          ctx.fill();
+        }
+        // Subtle coastal depth contour bands (bathymetry)
+        if (tracePolygon(cartography.coastShallowPolygon)) {
+          ctx.fillStyle = '#091627';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.09)';
+          ctx.lineWidth = 1;
           ctx.stroke();
-          ctx.beginPath();
-          ctx.moveTo(-halfWorld, g);
-          ctx.lineTo(halfWorld, g);
+        }
+        if (tracePolygon(cartography.coastDeepPolygon)) {
+          ctx.fillStyle = '#071221';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.07)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        // Crisp coastline rim
+        if (tracePolygon(cartography.coastPolygon)) {
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.34)';
+          ctx.lineWidth = Math.max(1.4, Math.min(2.6, pxPerMeter * 16));
           ctx.stroke();
         }
 
-        // Coastline, Bay, Camden Harbor Inlet & Rockport River
-        ctx.save();
-        ctx.fillStyle = '#040811';
-        ctx.beginPath();
-        const coastUvs: Array<[number, number]> = [
-          [0.905, 0],
-          [1, 0],
-          [1, 1],
-          [0.495, 1],
-          [0.515, 0.935],
-          [0.545, 0.895],
-          [0.725, 0.875],
-          [0.935, 0.865],
-          [0.96, 0.64],
-          [0.945, 0.49],
-          [0.915, 0.35],
-          [0.91, 0.16],
-        ];
-        coastUvs.forEach(([u, v], idx) => {
-          const pt = uvToWorld(u, v);
-          if (idx === 0) ctx.moveTo(pt.x, pt.z);
-          else ctx.lineTo(pt.x, pt.z);
-        });
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(34, 211, 238, 0.28)';
-        ctx.lineWidth = Math.max(18, 1.8 / pxPerMeter);
-        ctx.stroke();
+        // Camden Harbor Shipping Inlet (polygon approximation so 2.5D perspective clips & tilts accurately!)
+        const harbPts: Array<{ x: number; z: number }> = [];
+        const harbCos = Math.cos(-0.16);
+        const harbSin = Math.sin(-0.16);
+        for (let i = 0; i < 28; i++) {
+          const a = (i / 28) * Math.PI * 2;
+          const lx = Math.cos(a) * 375;
+          const lz = Math.sin(a) * 955;
+          harbPts.push({
+            x: cartography.harborCenter.x + lx * harbCos - lz * harbSin,
+            z: cartography.harborCenter.z + lx * harbSin + lz * harbCos,
+          });
+        }
+        if (tracePolygon(harbPts)) {
+          ctx.fillStyle = '#0B192C';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.30)';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
+        // Inner harbor depth contour
+        const harbInnerPts: Array<{ x: number; z: number }> = [];
+        for (let i = 0; i < 24; i++) {
+          const a = (i / 24) * Math.PI * 2;
+          const lx = Math.cos(a) * 265;
+          const lz = Math.sin(a) * 760;
+          harbInnerPts.push({
+            x: cartography.harborCenter.x + lx * harbCos - lz * harbSin,
+            z: cartography.harborCenter.z + lx * harbSin + lz * harbCos,
+          });
+        }
+        if (tracePolygon(harbInnerPts)) {
+          ctx.fillStyle = '#081424';
+          ctx.fill();
+        }
 
-        // Harbor inlet
-        const harb = uvToWorld(0.706, 0.765);
-        ctx.beginPath();
-        ctx.ellipse(harb.x, harb.z, 360, 950, -0.14, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(34, 211, 238, 0.22)';
-        ctx.lineWidth = Math.max(14, 1.4 / pxPerMeter);
-        ctx.stroke();
+        // Fairhaven River Channel (spans under Downtown & Midtown suspension bridges)
+        if (tracePolyline(cartography.riverPoints, false)) {
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          const riverW = Math.max(14, pxPerMeter * 235);
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+          ctx.lineWidth = riverW + 2.8;
+          ctx.stroke();
+          ctx.strokeStyle = '#0B192C';
+          ctx.lineWidth = riverW;
+          ctx.stroke();
+          ctx.strokeStyle = '#081424';
+          ctx.lineWidth = riverW * 0.56;
+          ctx.stroke();
+        }
 
-        // Rockport River
-        const riverPts = [
-          uvToWorld(0.0, 0.575),
-          uvToWorld(0.18, 0.568),
-          uvToWorld(0.36, 0.585),
-          uvToWorld(0.49, 0.602),
-          uvToWorld(0.56, 0.645),
-          uvToWorld(0.7, 0.68),
-        ];
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        riverPts.forEach((pt, idx) => {
-          if (idx === 0) ctx.moveTo(pt.x, pt.z);
-          else ctx.lineTo(pt.x, pt.z);
-        });
-        ctx.strokeStyle = 'rgba(34, 211, 238, 0.22)';
-        ctx.lineWidth = 240;
-        ctx.stroke();
-        ctx.strokeStyle = '#050a14';
-        ctx.lineWidth = 195;
-        ctx.stroke();
+        // Concrete Harbor Shipping Piers jutting into the water
+        for (const pier of cartography.harborPiers) {
+          const corners = makeRectCorners(pier.x, pier.z, pier.w, pier.d, pier.rot);
+          if (tracePolygon(corners)) {
+            ctx.fillStyle = '#18202E';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(100, 116, 139, 0.52)';
+            ctx.lineWidth = 1.0;
+            ctx.stroke();
+          }
+        }
         ctx.restore();
 
-        // ALL Real Rockport Roads, Highways, Bridges & Tunnels from EDGE_POLYLINES
-        const strokeEdges = (
+        // ──────────────────────────────────────────────────────────────────────
+        // LAYER 2: AUTHENTIC ROAD HIERARCHY, TUNNELS, DIVIDED HIGHWAYS, RAIL & BRIDGES
+        // ──────────────────────────────────────────────────────────────────────
+        const widthPx = (worldM: number, minPx: number) =>
+          Math.max(minPx, worldM * pxPerMeter);
+
+        const strokeEdgeGroup = (
           pred: (e: (typeof EDGE_POLYLINES)[number]) => boolean,
           color: string,
           minPx: number,
@@ -1054,183 +1545,374 @@ export function WorldMapModal({
         ) => {
           ctx.save();
           ctx.strokeStyle = color;
-          ctx.lineWidth = Math.max(worldW, minPx / pxPerMeter);
+          ctx.lineWidth = widthPx(worldW, minPx);
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
-          if (dashPx) ctx.setLineDash(dashPx.map((d) => d / pxPerMeter));
+          if (dashPx) ctx.setLineDash(dashPx);
           for (const edge of EDGE_POLYLINES) {
             if (!pred(edge) || edge.points.length < 2) continue;
-            ctx.beginPath();
-            edge.points.forEach((pt, idx) => {
-              if (idx === 0) ctx.moveTo(pt.x, pt.z);
-              else ctx.lineTo(pt.x, pt.z);
-            });
-            ctx.stroke();
+            if (tracePolyline(edge.points, false)) {
+              ctx.stroke();
+            }
           }
           ctx.restore();
         };
 
-        // Road shoulders / borders (warm rust-orange trim for heavy industrial zones)
-        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement' && e.zoneType !== 'industrial', '#3b4a62', 4.6, 56);
-        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement' && e.zoneType !== 'industrial', '#586c8c', 6.8, 82);
-        strokeEdges((e) => e.zoneType === 'industrial' && !e.isHighway && !e.isTunnel && !e.isShortcut, 'rgba(251, 146, 60, 0.62)', 5.2, 62);
-        strokeEdges((e) => e.zoneType === 'industrial' && e.isHighway && !e.isTunnel && !e.isShortcut, 'rgba(251, 146, 60, 0.72)', 7.2, 86);
-        // Asphalt decks
-        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement', '#1e2839', 3.2, 40);
-        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement', '#2a374d', 5.0, 60);
-        // Crisp dashed lane centerlines
-        strokeEdges((e) => !e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement', 'rgba(148, 163, 184, 0.25)', 0.9, 6, [5, 7]);
-        strokeEdges((e) => e.isHighway && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement', 'rgba(226, 232, 240, 0.36)', 1.2, 8, [7, 6]);
-        // Map Shortcuts (amber-gold dashed cut-throughs)
-        strokeEdges((e) => !!e.isShortcut, '#161006', 5.2, 56);
-        strokeEdges((e) => !!e.isShortcut, 'rgba(245, 158, 11, 0.82)', 3.4, 36, [7, 5]);
-        strokeEdges((e) => !!e.isShortcut, '#fef08a', 1.1, 10, [5, 7]);
-        // Bridges
-        strokeEdges((e) => e.isBridge && !e.isEscapeBridge, 'rgba(56, 189, 248, 0.7)', 7.0, 80, [6, 5]);
-        strokeEdges((e) => e.isBridge && !e.isEscapeBridge, '#24344c', 4.4, 52);
-        // Tunnels + portal rings
-        strokeEdges((e) => !!e.isTunnel, '#0b1324', 6.8, 76);
-        strokeEdges((e) => !!e.isTunnel, 'rgba(34, 211, 238, 0.82)', 2.4, 24, [8, 6]);
-        for (const edge of EDGE_POLYLINES) {
-          if (!edge.isTunnel || edge.points.length < 4) continue;
-          for (const pt of [edge.points[1], edge.points[edge.points.length - 2]]) {
-            ctx.beginPath();
-            ctx.arc(pt.x, pt.z, Math.max(36, 4 / pxPerMeter), 0, Math.PI * 2);
-            ctx.fillStyle = '#070b14';
-            ctx.fill();
-            ctx.strokeStyle = '#22d3ee';
-            ctx.lineWidth = Math.max(12, 1.5 / pxPerMeter);
-            ctx.stroke();
-          }
-        }
-        // Underground Building Basements (emerald vault tunnels + B1 portal rings)
-        strokeEdges((e) => e.zoneType === 'basement' && !e.isShortcut, '#07131a', 6.6, 72);
-        strokeEdges((e) => e.zoneType === 'basement', 'rgba(52, 211, 153, 0.88)', 2.5, 24, [6, 5]);
-        for (const edge of EDGE_POLYLINES) {
-          if (edge.zoneType !== 'basement' || edge.points.length < 4) continue;
-          for (const pt of [edge.points[1], edge.points[edge.points.length - 2]]) {
-            ctx.beginPath();
-            ctx.arc(pt.x, pt.z, Math.max(34, 3.8 / pxPerMeter), 0, Math.PI * 2);
-            ctx.fillStyle = '#051118';
-            ctx.fill();
-            ctx.strokeStyle = '#34d399';
-            ctx.lineWidth = Math.max(12, 1.5 / pxPerMeter);
-            ctx.stroke();
-          }
-        }
-        // Old Escape Bridge (dashed magenta)
-        strokeEdges((e) => !!e.isEscapeBridge, 'rgba(255, 0, 127, 0.78)', 4.4, 50, [8, 6]);
+        // 2A. Tunnels & Underground Basements (rendered BENEATH surface roads with dashed casings & dark [ ] portal mouths)
+        strokeEdgeGroup((e) => !!e.isTunnel, 'rgba(6, 10, 18, 0.92)', 7.4, 78);
+        strokeEdgeGroup((e) => !!e.isTunnel, 'rgba(30, 58, 86, 0.72)', 5.2, 56, [7, 5]);
+        strokeEdgeGroup((e) => !!e.isTunnel, 'rgba(56, 189, 248, 0.65)', 1.6, 16, [6, 6]);
+        // Underground building basements
+        strokeEdgeGroup((e) => e.zoneType === 'basement' && !e.isShortcut, 'rgba(6, 16, 20, 0.9)', 6.6, 70);
+        strokeEdgeGroup((e) => e.zoneType === 'basement', 'rgba(16, 185, 129, 0.68)', 2.4, 24, [5, 5]);
 
-        // Highlight currently selected street across ALL of its segments!
-        if (selectedStreetName) {
-          strokeEdges((e) => e.streetName === selectedStreetName, 'rgba(251, 191, 36, 0.34)', 14, 130);
-          strokeEdges((e) => e.streetName === selectedStreetName, '#fbbf24', 5.2, 54);
-          strokeEdges((e) => e.streetName === selectedStreetName, '#fef3c7', 1.6, 16);
-        }
-
-        // Continuous Rockport Railway Loop (sleepers + steel rail matching live moving trains!)
-        if (RAILWAY_TRACK_POINTS.length >= 2) {
-          const drawRail = (color: string, minPx: number, worldW: number, dashPx?: number[]) => {
+        // Dark architectural tunnel entrance/exit portal mouth brackets (`[` and `]`)
+        for (const edge of EDGE_POLYLINES) {
+          if ((!edge.isTunnel && edge.zoneType !== 'basement') || edge.points.length < 4) continue;
+          const isBasement = edge.zoneType === 'basement';
+          const portals: Array<{ pt: { x: number; z: number }; inward: { x: number; z: number } }> = [
+            { pt: edge.points[1], inward: edge.points[2] },
+            { pt: edge.points[edge.points.length - 2], inward: edge.points[edge.points.length - 3] },
+          ];
+          for (const portal of portals) {
+            const sp = screenOf(portal.pt.x, portal.pt.z);
+            const spIn = screenOf(portal.inward.x, portal.inward.z);
+            if (!sp.visible || !spIn.visible) continue;
+            if (sp.sx < -24 || sp.sx > w + 24 || sp.sy < -24 || sp.sy > h + 24) continue;
+            const ang = Math.atan2(spIn.sy - sp.sy, spIn.sx - sp.sx);
             ctx.save();
-            ctx.strokeStyle = color;
-            ctx.lineWidth = Math.max(worldW, minPx / pxPerMeter);
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
-            if (dashPx) ctx.setLineDash(dashPx.map((d) => d / pxPerMeter));
+            ctx.translate(sp.sx, sp.sy);
+            ctx.rotate(ang);
+            const hw = Math.max(4.5, Math.min(8.5, widthPx(38, 4.5) * sp.scale));
+            // Dark recessed tunnel mouth arch + crisp bracket lips
+            ctx.fillStyle = '#050912';
+            ctx.fillRect(-3.5, -hw, 5.5, hw * 2);
+            ctx.strokeStyle = isBasement ? '#34D399' : '#38BDF8';
+            ctx.lineWidth = 1.6;
             ctx.beginPath();
-            RAILWAY_TRACK_POINTS.forEach((pt, idx) => {
-              if (idx === 0) ctx.moveTo(pt.x, pt.z);
-              else ctx.lineTo(pt.x, pt.z);
-            });
-            ctx.closePath();
+            ctx.moveTo(2.5, -hw);
+            ctx.lineTo(-3.5, -hw);
+            ctx.lineTo(-3.5, hw);
+            ctx.lineTo(2.5, hw);
             ctx.stroke();
             ctx.restore();
-          };
-          drawRail('rgba(8, 12, 20, 0.94)', 5.2, 56);
-          drawRail('rgba(251, 191, 36, 0.75)', 2.0, 22);
-          drawRail('rgba(248, 250, 252, 0.85)', 3.6, 36, [2, 6]);
+          }
         }
 
-        // Intersection node discs
-        for (const node of ROCKPORT_NODES) {
-          ctx.beginPath();
-          ctx.arc(node.x, node.z, Math.max(28, 3.0 / pxPerMeter), 0, Math.PI * 2);
-          ctx.fillStyle = '#243044';
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.48)';
-          ctx.lineWidth = 1 / pxPerMeter;
-          ctx.stroke();
+        // 2B. Surface City Streets & Avenues (non-highway, non-bridge, non-tunnel)
+        const isSurfaceStreet = (e: (typeof EDGE_POLYLINES)[number]) =>
+          !e.isHighway && !e.isBridge && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement';
+        strokeEdgeGroup(isSurfaceStreet, '#0A0E16', 5.2, 62);
+        strokeEdgeGroup((e) => isSurfaceStreet(e) && e.zoneType !== 'industrial', '#1E2738', 3.4, 42);
+        strokeEdgeGroup((e) => isSurfaceStreet(e) && e.zoneType === 'industrial', '#252A36', 3.6, 44);
+        strokeEdgeGroup(isSurfaceStreet, 'rgba(148, 163, 184, 0.22)', 0.85, 6, [5, 7]);
+
+        // Map Shortcuts (subtle amber-gold cut-throughs)
+        strokeEdgeGroup((e) => !!e.isShortcut, '#140F06', 4.6, 52);
+        strokeEdgeGroup((e) => !!e.isShortcut, 'rgba(217, 119, 6, 0.72)', 2.4, 28, [6, 5]);
+
+        // 2C. Divided Highways & Expressways (wide dual-carriageway with warm amber/gold center median #D97706!)
+        const isSurfaceHighway = (e: (typeof EDGE_POLYLINES)[number]) =>
+          e.isHighway && !e.isBridge && !e.isTunnel && !e.isEscapeBridge && !e.isShortcut && e.zoneType !== 'basement';
+        strokeEdgeGroup(isSurfaceHighway, '#090D16', 9.2, 108);
+        strokeEdgeGroup(isSurfaceHighway, '#3B4A62', 7.4, 88);
+        strokeEdgeGroup(isSurfaceHighway, '#263348', 6.0, 74);
+        // Warm amber/gold divided highway center median (#D97706)
+        strokeEdgeGroup(isSurfaceHighway, '#D97706', 1.75, 16);
+        strokeEdgeGroup(isSurfaceHighway, 'rgba(253, 230, 138, 0.42)', 0.6, 5);
+
+        // Old Broken Escape Bridge (dashed crimson-magenta)
+        strokeEdgeGroup((e) => !!e.isEscapeBridge, 'rgba(230, 46, 45, 0.78)', 4.2, 48, [7, 5]);
+
+        // 2D. Active Metro & Freight Rail Tracks (distinct cross-hatched steel tracks #475569!)
+        if (RAILWAY_TRACK_POINTS.length >= 2) {
+          ctx.save();
+          ctx.lineCap = 'butt';
+          ctx.lineJoin = 'round';
+          // Gravel rail ballast bed
+          if (tracePolyline(RAILWAY_TRACK_POINTS, true)) {
+            ctx.strokeStyle = 'rgba(15, 23, 36, 0.92)';
+            ctx.lineWidth = widthPx(54, 5.2);
+            ctx.stroke();
+          }
+          // Cross-hatched steel railway sleepers/ties (#475569)
+          if (tracePolyline(RAILWAY_TRACK_POINTS, true)) {
+            ctx.strokeStyle = '#475569';
+            ctx.lineWidth = widthPx(42, 4.4);
+            ctx.setLineDash([2.2, 4.8]);
+            ctx.stroke();
+          }
+          // Continuous steel twin-rail core
+          if (tracePolyline(RAILWAY_TRACK_POINTS, true)) {
+            ctx.setLineDash([]);
+            ctx.strokeStyle = '#64748B';
+            ctx.lineWidth = widthPx(16, 1.5);
+            ctx.stroke();
+          }
+          ctx.restore();
         }
 
-        // World border
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
-        ctx.lineWidth = 1.5 / pxPerMeter;
-        ctx.strokeRect(-halfWorld, -halfWorld, WORLD_SIZE, WORLD_SIZE);
+        // Intersection smooth junction connectors (only at higher zoom so overview stays ultra-clean)
+        if (pxPerMeter > 0.095) {
+          ctx.save();
+          for (const node of ROCKPORT_NODES) {
+            if (node.isEscapeBridge) continue;
+            const sp = screenOf(node.x, node.z);
+            if (!sp.visible || sp.sx < -16 || sp.sx > w + 16 || sp.sy < -16 || sp.sy > h + 16) continue;
+            ctx.beginPath();
+            ctx.arc(sp.sx, sp.sy, Math.max(2.2, 24 * pxPerMeter * sp.scale), 0, Math.PI * 2);
+            ctx.fillStyle = '#243044';
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        // 2E. Suspension Bridges & Elevated Overpasses (rendered ABOVE water, rail & lower roads with drop-shadows, water piers & steel-deck borders!)
+        const bridgeEdges = EDGE_POLYLINES.filter((e) => e.isBridge && !e.isEscapeBridge && e.points.length >= 2);
+        if (bridgeEdges.length > 0) {
+          // Drop shadow cast onto water/lower roads below bridge
+          ctx.save();
+          ctx.translate(4, 5.5);
+          ctx.strokeStyle = 'rgba(2, 6, 14, 0.72)';
+          ctx.lineWidth = widthPx(96, 8.8);
+          ctx.lineCap = 'butt';
+          ctx.lineJoin = 'round';
+          for (const edge of bridgeEdges) {
+            if (tracePolyline(edge.points, false)) ctx.stroke();
+          }
+          ctx.restore();
+
+          // Concrete bridge support piers seated along bridge spans
+          ctx.save();
+          for (const edge of bridgeEdges) {
+            const stepIdx = Math.max(1, Math.floor(edge.points.length / 4));
+            for (let i = stepIdx; i < edge.points.length - 1; i += stepIdx) {
+              const p0 = edge.points[Math.max(0, i - 1)];
+              const p1 = edge.points[Math.min(edge.points.length - 1, i + 1)];
+              const pm = edge.points[i];
+              const s0 = screenOf(p0.x, p0.z);
+              const s1 = screenOf(p1.x, p1.z);
+              const sm = screenOf(pm.x, pm.z);
+              if (!sm.visible) continue;
+              const ang = Math.atan2(s1.sy - s0.sy, s1.sx - s0.sx);
+              ctx.save();
+              ctx.translate(sm.sx, sm.sy);
+              ctx.rotate(ang);
+              const pierSpan = Math.max(5.5, widthPx(58, 5.5) * sm.scale);
+              ctx.fillStyle = '#334155';
+              ctx.strokeStyle = '#94A3B8';
+              ctx.lineWidth = 1;
+              ctx.fillRect(-2.5, -pierSpan, 5, pierSpan * 2);
+              ctx.strokeRect(-2.5, -pierSpan, 5, pierSpan * 2);
+              ctx.restore();
+            }
+          }
+          ctx.restore();
+
+          // Steel-deck outer truss border + elevated bridge asphalt deck + warm amber highway divider
+          strokeEdgeGroup((e) => e.isBridge && !e.isEscapeBridge, '#94A3B8', 8.4, 92);
+          strokeEdgeGroup((e) => e.isBridge && !e.isEscapeBridge, '#1E293B', 6.8, 76);
+          strokeEdgeGroup((e) => e.isBridge && !e.isEscapeBridge, '#2D3C54', 5.4, 62);
+          strokeEdgeGroup((e) => e.isBridge && !e.isEscapeBridge && e.isHighway, '#D97706', 1.6, 15);
+          strokeEdgeGroup((e) => e.isBridge && !e.isEscapeBridge && !e.isHighway, 'rgba(226, 232, 240, 0.35)', 0.9, 7, [5, 6]);
+        }
+
+        // Highlight currently selected street from directory across ALL segments
+        if (selectedStreetName) {
+          strokeEdgeGroup((e) => e.streetName === selectedStreetName, 'rgba(245, 158, 11, 0.32)', 13, 130);
+          strokeEdgeGroup((e) => e.streetName === selectedStreetName, '#F59E0B', 4.8, 52);
+          strokeEdgeGroup((e) => e.streetName === selectedStreetName, '#FEF3C7', 1.4, 15);
+        }
+
+        // ──────────────────────────────────────────────────────────────────────
+        // LAYER 3: 2.5D EXTRUDED BUILDING FOOTPRINTS (Architectural Relief in 2D + True 3D Prisms in 45° Street/Nav Mode!)
+        // ──────────────────────────────────────────────────────────────────────
+        if (isTilted25D && perspParams) {
+          // Gather frustum-visible buildings and depth-sort back-to-front (ascending local ry)
+          const visibleBuildings: Array<{
+            b: (typeof cartography.buildings)[number];
+            ry: number;
+          }> = [];
+          const maxHorizonRy = -Math.max(h * 2.5, 1600);
+          const maxSideRx = w * 1.35;
+          for (let i = 0; i < cartography.buildings.length; i++) {
+            const b = cartography.buildings[i];
+            const loc = worldToLocal25D(b.x, b.z);
+            if (loc.ry > maxLocalRy - 40 || loc.ry < maxHorizonRy) continue;
+            if (Math.abs(loc.rx) > maxSideRx) continue;
+            visibleBuildings.push({ b, ry: loc.ry });
+          }
+          visibleBuildings.sort((a, c) => a.ry - c.ry);
+
+          ctx.save();
+          for (let i = 0; i < visibleBuildings.length; i++) {
+            const { b } = visibleBuildings[i];
+            const cornersW = makeRectCorners(b.x, b.z, b.w, b.d, b.rot);
+            const basePts = cornersW.map((c) => projectWorldTo25D(c.x, c.z, 0, perspParams!));
+            if (basePts.some((p) => !p.visible)) continue;
+            const topPts = cornersW.map((c) => projectWorldTo25D(c.x, c.z, b.h, perspParams!));
+
+            // Draw front-facing extruded vertical walls first (edges whose midpoint faces toward viewer)
+            const centerDepth = visibleBuildings[i].ry;
+            for (let e = 0; e < 4; e++) {
+              const next = (e + 1) % 4;
+              const edgeMidDepth = (basePts[e].depth + basePts[next].depth) * 0.5;
+              if (edgeMidDepth < centerDepth - 0.5) continue;
+              ctx.beginPath();
+              ctx.moveTo(basePts[e].sx, basePts[e].sy);
+              ctx.lineTo(basePts[next].sx, basePts[next].sy);
+              ctx.lineTo(topPts[next].sx, topPts[next].sy);
+              ctx.lineTo(topPts[e].sx, topPts[e].sy);
+              ctx.closePath();
+              // Light one wall subtly brighter than the adjacent face for crisp 3D depth
+              ctx.fillStyle = basePts[next].sx >= basePts[e].sx ? b.wallColor : b.wallShadeColor;
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+              ctx.lineWidth = 0.6;
+              ctx.stroke();
+            }
+
+            // Roof polygon with subtle architectural rim highlight
+            ctx.beginPath();
+            ctx.moveTo(topPts[0].sx, topPts[0].sy);
+            ctx.lineTo(topPts[1].sx, topPts[1].sy);
+            ctx.lineTo(topPts[2].sx, topPts[2].sy);
+            ctx.lineTo(topPts[3].sx, topPts[3].sy);
+            ctx.closePath();
+            ctx.fillStyle = b.roofColor;
+            ctx.fill();
+            ctx.strokeStyle = b.rimColor;
+            ctx.lineWidth = 0.9;
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else {
+          // Crisp 2.5D architectural building footprints in 2D Overhead view (subtle extruded cast shadow + #181E2A roof + rim)
+          ctx.save();
+          const showRoofRim = camZoom >= 1.2;
+          for (let i = 0; i < cartography.buildings.length; i++) {
+            const b = cartography.buildings[i];
+            const sp = screenOf(b.x, b.z);
+            if (sp.sx < -90 || sp.sx > w + 90 || sp.sy < -90 || sp.sy > h + 90) continue;
+            const corners = makeRectCorners(b.x, b.z, b.w, b.d, b.rot);
+
+            // Subtle 2.5D south-east extruded shadow
+            const shOff = Math.min(7.5, Math.max(1.5, b.h * pxPerMeter * 0.14));
+            ctx.beginPath();
+            for (let c = 0; c < 4; c++) {
+              const p = proj(corners[c].x, corners[c].z, 0);
+              if (c === 0) ctx.moveTo(p.sx + shOff, p.sy + shOff * 1.15);
+              else ctx.lineTo(p.sx + shOff, p.sy + shOff * 1.15);
+            }
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(3, 6, 12, 0.62)';
+            ctx.fill();
+
+            // Subtle top-left extruded roof footprint (#181E2A)
+            const lift = Math.min(4.2, Math.max(0.6, b.h * pxPerMeter * 0.065));
+            ctx.beginPath();
+            for (let c = 0; c < 4; c++) {
+              const p = proj(corners[c].x, corners[c].z, 0);
+              if (c === 0) ctx.moveTo(p.sx - lift * 0.45, p.sy - lift);
+              else ctx.lineTo(p.sx - lift * 0.45, p.sy - lift);
+            }
+            ctx.closePath();
+            ctx.fillStyle = b.roofColor;
+            ctx.fill();
+            if (showRoofRim || b.kind === 'skyscraper') {
+              ctx.strokeStyle = b.rimColor;
+              ctx.lineWidth = 0.75;
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+        }
       }
 
       // ────────────────────────────────────────────────────────────────────────
-      // LAYER 2: GLOWING NEON CYAN & MAGENTA ACTIVE / SELECTED ROUTE
+      // LAYER 4: ACTIVE PREVIEWED GPS ROUTE (GLOWING CYAN/CRIMSON PATH + ANIMATED TURN ARROWS + ACTIVE BRAKING ZONES)
       // ────────────────────────────────────────────────────────────────────────
       if (primaryAnalysis && primaryRoutePoints && primaryRoutePoints.length >= 2) {
         const pts = primaryRoutePoints;
+        const routeAccent =
+          primaryRouteData?.mode === 'event' && selectedEvent?.isBossEvent
+            ? '#E62E2D'
+            : '#00F0FF';
+        const routeGlow =
+          primaryRouteData?.mode === 'event' && selectedEvent?.isBossEvent
+            ? 'rgba(230, 46, 45, 0.28)'
+            : 'rgba(0, 240, 255, 0.24)';
 
-        // Wide cyan glow halo
         ctx.save();
-        ctx.beginPath();
-        pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.z) : ctx.lineTo(p.x, p.z)));
-        ctx.strokeStyle = 'rgba(0, 240, 255, 0.24)';
-        ctx.lineWidth = Math.max(95, 11 / pxPerMeter);
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
-        ctx.stroke();
+        if (tracePolyline(pts, false)) {
+          // Outer soft tactical glow halo
+          ctx.strokeStyle = routeGlow;
+          ctx.lineWidth = Math.max(10.5, 92 * pxPerMeter);
+          ctx.stroke();
 
-        // Crisp neon cyan core
-        ctx.strokeStyle = '#00f0ff';
-        ctx.lineWidth = Math.max(38, 4.2 / pxPerMeter);
-        ctx.stroke();
+          // Dark contrast casing
+          ctx.strokeStyle = 'rgba(4, 10, 18, 0.85)';
+          ctx.lineWidth = Math.max(6.2, 54 * pxPerMeter);
+          ctx.stroke();
 
-        // Bright white centerline filament
-        ctx.strokeStyle = 'rgba(236, 254, 255, 0.85)';
-        ctx.lineWidth = Math.max(12, 1.4 / pxPerMeter);
-        ctx.stroke();
+          // Crisp primary GPS path ribbon
+          ctx.strokeStyle = routeAccent;
+          ctx.lineWidth = Math.max(4.0, 36 * pxPerMeter);
+          ctx.stroke();
+
+          // Inner luminous core filament
+          ctx.strokeStyle = 'rgba(240, 253, 255, 0.88)';
+          ctx.lineWidth = Math.max(1.3, 11 * pxPerMeter);
+          ctx.stroke();
+        }
         ctx.restore();
 
-        // Neon Magenta Braking Zones leading into sharp corners
+        // Subtle braking-zone highlights strictly along the active previewed route
         if (showBrakingZones) {
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
           for (const corner of primaryAnalysis.corners) {
             if (corner.brakingSegment.length < 2) continue;
-            ctx.save();
-            ctx.beginPath();
-            corner.brakingSegment.forEach((bp, idx) =>
-              idx === 0 ? ctx.moveTo(bp.x, bp.z) : ctx.lineTo(bp.x, bp.z),
-            );
-            ctx.strokeStyle = 'rgba(255, 0, 127, 0.35)';
-            ctx.lineWidth = Math.max(105, 11 / pxPerMeter);
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
+            if (!tracePolyline(corner.brakingSegment, false)) continue;
+            ctx.strokeStyle = 'rgba(230, 46, 45, 0.34)';
+            ctx.lineWidth = Math.max(9.5, 86 * pxPerMeter);
             ctx.stroke();
-
-            ctx.strokeStyle = '#ff007f';
-            ctx.lineWidth = Math.max(46, 5 / pxPerMeter);
-            ctx.setLineDash([7 / pxPerMeter, 5 / pxPerMeter]);
+            ctx.strokeStyle = '#E62E2D';
+            ctx.lineWidth = Math.max(3.8, 34 * pxPerMeter);
+            ctx.setLineDash([6, 4]);
             ctx.stroke();
-            ctx.restore();
+            ctx.setLineDash([]);
           }
+          ctx.restore();
         }
 
-        // Directional flow chevrons along the route
+        // Crisp directional turn-by-turn flow chevrons along active GPS path
         ctx.save();
-        for (const arrow of primaryAnalysis.arrows) {
-          const arrowLen = Math.max(46, 5.5 / pxPerMeter);
+        const chevronPhase = ((now * 0.0018) % 1);
+        for (let i = 0; i < primaryAnalysis.arrows.length; i++) {
+          const arrow = primaryAnalysis.arrows[i];
+          const p0 = screenOf(arrow.x, arrow.z);
+          if (!p0.visible || p0.sx < -20 || p0.sx > w + 20 || p0.sy < -20 || p0.sy > h + 20) continue;
+          const p1 = screenOf(
+            arrow.x + Math.cos(arrow.angleRad) * 60,
+            arrow.z + Math.sin(arrow.angleRad) * 60,
+          );
+          if (!p1.visible) continue;
+          const sAng = Math.atan2(p1.sy - p0.sy, p1.sx - p0.sx);
+          const sz = Math.max(4.2, Math.min(7.5, 5.6 * p0.scale));
+          const pulseAlpha = 0.65 + 0.35 * Math.sin((i * 0.85 - chevronPhase * Math.PI * 2));
           ctx.save();
-          ctx.translate(arrow.x, arrow.z);
-          ctx.rotate(arrow.angleRad);
+          ctx.translate(p0.sx, p0.sy);
+          ctx.rotate(sAng);
           ctx.beginPath();
-          ctx.moveTo(-arrowLen * 0.7, -arrowLen * 0.75);
-          ctx.lineTo(arrowLen * 0.75, 0);
-          ctx.lineTo(-arrowLen * 0.7, arrowLen * 0.75);
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = Math.max(14, 1.9 / pxPerMeter);
+          ctx.moveTo(-sz * 0.65, -sz * 0.72);
+          ctx.lineTo(sz * 0.72, 0);
+          ctx.lineTo(-sz * 0.65, sz * 0.72);
+          ctx.strokeStyle = `rgba(255, 255, 255, ${pulseAlpha.toFixed(2)})`;
+          ctx.lineWidth = 1.9;
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
           ctx.stroke();
@@ -1242,131 +1924,241 @@ export function WorldMapModal({
       // Live custom-trace draft polyline when Trace Route mode is enabled
       if (traceMode && tracePoints.length > 0) {
         ctx.save();
-        ctx.beginPath();
-        tracePoints.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.z) : ctx.lineTo(p.x, p.z)));
-        if (traceLoop && tracePoints.length >= 3) {
-          ctx.lineTo(tracePoints[0].x, tracePoints[0].z);
+        if (tracePolyline(tracePoints, traceLoop && tracePoints.length >= 3)) {
+          ctx.strokeStyle = '#ff007f';
+          ctx.lineWidth = Math.max(4.2, 40 * pxPerMeter);
+          ctx.setLineDash([8, 6]);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
         }
-        ctx.strokeStyle = '#ff007f';
-        ctx.lineWidth = Math.max(44, 4.5 / pxPerMeter);
-        ctx.setLineDash([8 / pxPerMeter, 6 / pxPerMeter]);
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.stroke();
         ctx.restore();
       }
 
-      ctx.restore(); // Back to crisp screen-space coordinates for labels, pins, icons & player arrow
+      // Atmospheric dark-navy horizon haze at the top of viewport in 45° 2.5D modes (Apple Maps Dark Navigation feel)
+      if (isTilted25D) {
+        const hazeH = Math.min(135, h * 0.25);
+        const haze = ctx.createLinearGradient(0, 0, 0, hazeH);
+        haze.addColorStop(0, 'rgba(6, 10, 18, 0.96)');
+        haze.addColorStop(0.45, 'rgba(7, 13, 24, 0.56)');
+        haze.addColorStop(1, 'rgba(7, 13, 24, 0)');
+        ctx.fillStyle = haze;
+        ctx.fillRect(0, 0, w, hazeH);
+      }
 
       // ────────────────────────────────────────────────────────────────────────
-      // LAYER 3: SCREEN-SPACE STREET NAMES, SIGNALS, RAILWAY, PINS & PLAYER ARROW (VISIBLE IN ALL VIEWS!)
+      // LAYER 5: UNIFIED COLLISION-FREE LOD TYPOGRAPHY, TELEMETRY PINS & PLAYER ARROW
       // ────────────────────────────────────────────────────────────────────────
-      if (!customTrack) {
-        const effectiveZoom = cameraView === 'nav3d' ? Math.max(2.4, camZoom * 2.3) : camZoom;
+      const placedBoxes: ScreenBox[] = [];
+      const effectiveZoom =
+        cameraView === 'nav3d'
+          ? Math.max(2.5, camZoom * 2.25)
+          : cameraView === 'street'
+            ? Math.max(2.1, camZoom)
+            : camZoom;
 
-        // 1. District Labels (subtle backdrop in every view)
-        const districtLabels: Array<{ name: string; sub: string; u: number; v: number; color: string }> = [
-          { name: 'ROSEWOOD', sub: 'HILLS & CAMPUS', u: 0.26, v: 0.23, color: 'rgba(148, 163, 184, 0.52)' },
-          { name: 'GRAY POINT', sub: 'CANYON & CLIFFS', u: 0.76, v: 0.23, color: 'rgba(148, 163, 184, 0.52)' },
-          { name: 'DOWNTOWN', sub: 'ROCKPORT CORE', u: 0.27, v: 0.76, color: 'rgba(148, 163, 184, 0.52)' },
-          { name: 'POINT CAMDEN', sub: 'BEACH & PORT', u: 0.77, v: 0.73, color: 'rgba(148, 163, 184, 0.52)' },
-        ];
-        ctx.save();
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        for (const dl of districtLabels) {
-          const wp = uvToWorld(dl.u, dl.v);
-          const { sx, sy } = screenOf(wp.x, wp.z);
-          if (sx < -80 || sx > w + 80 || sy < -40 || sy > h + 40) continue;
-          ctx.font = '800 12px ui-sans-serif, system-ui, sans-serif';
-          ctx.fillStyle = dl.color;
-          ctx.fillText(dl.name, sx, sy);
-          ctx.font = '600 8.5px ui-monospace, SFMono-Regular, monospace';
-          ctx.fillStyle = 'rgba(148, 163, 184, 0.36)';
-          ctx.fillText(dl.sub, sx, sy + 13);
+      // Pre-reserve Player Car screen box so NO label ever overlaps the player arrow
+      {
+        const pCar = screenOf(playerX, playerZ);
+        if (pCar.visible) {
+          placedBoxes.push({
+            x0: pCar.sx - 20,
+            y0: pCar.sy - 20,
+            x1: pCar.sx + 20,
+            y1: pCar.sy + 20,
+          });
         }
-        ctx.restore();
+      }
 
-        // 2. Traffic Signal Junction Indicators (showing every signalized intersection!)
-        if (showSignals) {
+      // Pre-reserve Start & Finish gate badge boxes + Checkpoint boxes so labels steer completely clear of route telemetry
+      const startGateScreen =
+        primaryAnalysis?.startGate ? screenOf(primaryAnalysis.startGate.x, primaryAnalysis.startGate.z) : null;
+      const finishGateScreen =
+        primaryAnalysis?.finishGate && !primaryAnalysis.isLoop
+          ? screenOf(primaryAnalysis.finishGate.x, primaryAnalysis.finishGate.z)
+          : null;
+
+      if (startGateScreen?.visible) {
+        placedBoxes.push({
+          x0: startGateScreen.sx - 42,
+          y0: startGateScreen.sy - 36,
+          x1: startGateScreen.sx + 42,
+          y1: startGateScreen.sy + 6,
+        });
+      }
+      if (finishGateScreen?.visible) {
+        placedBoxes.push({
+          x0: finishGateScreen.sx - 44,
+          y0: finishGateScreen.sy - 36,
+          x1: finishGateScreen.sx + 44,
+          y1: finishGateScreen.sy + 6,
+        });
+      }
+
+      if (primaryAnalysis && showCheckpoints) {
+        for (const cp of primaryAnalysis.checkpoints) {
+          const sp = screenOf(cp.x, cp.z);
+          if (!sp.visible || sp.sx < -20 || sp.sx > w + 20 || sp.sy < -20 || sp.sy > h + 20) continue;
+          placedBoxes.push({ x0: sp.sx - 12, y0: sp.sy - 12, x1: sp.sx + 12, y1: sp.sy + 12 });
+        }
+      }
+
+      if (!customTrack) {
+        // Pre-reserve Shop icons & Metro station icon boxes
+        for (const sh of shops) {
+          const sp = screenOf(sh.x, sh.z);
+          if (sp.visible && sp.sx >= -20 && sp.sx <= w + 20 && sp.sy >= -20 && sp.sy <= h + 20) {
+            placedBoxes.push({ x0: sp.sx - 12, y0: sp.sy - 12, x1: sp.sx + 12, y1: sp.sy + 12 });
+          }
+        }
+        {
+          const stSp = screenOf(RAILWAY_STATION_POS.x, RAILWAY_STATION_POS.z);
+          if (stSp.visible && stSp.sx >= -20 && stSp.sx <= w + 20 && stSp.sy >= -20 && stSp.sy <= h + 20) {
+            placedBoxes.push({ x0: stSp.sx - 12, y0: stSp.sy - 12, x1: stSp.sx + 12, y1: stSp.sy + 12 });
+          }
+        }
+
+        // 5A. Traffic Signal Junction Indicators (clean & uncluttered; show when zoomed past overview)
+        if (showSignals && effectiveZoom >= 1.45) {
           for (const node of ROCKPORT_NODES) {
             if (!node.hasTrafficSignal || node.isEscapeBridge) continue;
-            const { sx, sy } = screenOf(node.x, node.z);
-            if (sx < -16 || sx > w + 16 || sy < -16 || sy > h + 16) continue;
+            const { sx, sy, visible } = screenOf(node.x, node.z);
+            if (!visible || sx < -16 || sx > w + 16 || sy < -16 || sy > h + 16) continue;
             ctx.save();
             ctx.translate(sx, sy);
-            if (effectiveZoom >= 1.75) {
-              // Crisp mini 3-lens traffic signal housing badge at street zoom!
-              ctx.fillStyle = '#090d16';
-              ctx.strokeStyle = 'rgba(148, 163, 184, 0.8)';
-              ctx.lineWidth = 1.1;
+            if (effectiveZoom >= 2.1) {
+              ctx.fillStyle = '#090D16';
+              ctx.strokeStyle = 'rgba(148, 163, 184, 0.72)';
+              ctx.lineWidth = 1.0;
               ctx.beginPath();
-              ctx.roundRect(-3.6, -7.8, 7.2, 15.6, 2.2);
+              ctx.roundRect(-3.2, -7.2, 6.4, 14.4, 2);
               ctx.fill();
               ctx.stroke();
-
-              ctx.fillStyle = '#ff2a3c';
+              ctx.fillStyle = '#E62E2D';
               ctx.beginPath();
-              ctx.arc(0, -4.4, 1.65, 0, Math.PI * 2);
+              ctx.arc(0, -4.1, 1.45, 0, Math.PI * 2);
               ctx.fill();
-
-              ctx.fillStyle = '#ffd000';
+              ctx.fillStyle = '#F59E0B';
               ctx.beginPath();
-              ctx.arc(0, 0, 1.65, 0, Math.PI * 2);
+              ctx.arc(0, 0, 1.45, 0, Math.PI * 2);
               ctx.fill();
-
-              ctx.fillStyle = '#16f56b';
+              ctx.fillStyle = '#10B981';
               ctx.beginPath();
-              ctx.arc(0, 4.4, 1.65, 0, Math.PI * 2);
+              ctx.arc(0, 4.1, 1.45, 0, Math.PI * 2);
               ctx.fill();
             } else {
-              // Clean compact traffic light beacon dot in full-city view
               ctx.beginPath();
-              ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
-              ctx.fillStyle = '#090d16';
+              ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
+              ctx.fillStyle = '#090D16';
               ctx.fill();
               ctx.beginPath();
-              ctx.arc(0, 0, 1.7, 0, Math.PI * 2);
-              ctx.fillStyle = '#22c55e';
+              ctx.arc(0, 0, 1.4, 0, Math.PI * 2);
+              ctx.fillStyle = '#10B981';
               ctx.fill();
             }
             ctx.restore();
           }
         }
 
-        // 3. ALL Street Names aligned cleanly to every street with screen-space overlap avoidance!
+        // 5B. Authentic Highway Route Shields (I-95, HWY 1, HWY 99) — crisp at EVERY zoom level!
+        for (const sh of cartography.highwayShields) {
+          const sp = screenOf(sh.x, sh.z);
+          if (!sp.visible || sp.sx < 26 || sp.sx > w - 26 || sp.sy < 26 || sp.sy > h - 26) continue;
+          drawHighwayShield(sp.sx, sp.sy, sh.code, sh.variant, placedBoxes);
+        }
+
+        // 5C. Major District Labels & Water Label (prominent at Overview Zoom, gracefully fading as street details emerge)
+        const districtAlpha = Math.max(0, Math.min(1, 1 - (effectiveZoom - 1.45) / 0.85));
+        if (districtAlpha > 0.06) {
+          const districtLabels: Array<{ name: string; sub: string; u: number; v: number; isWater?: boolean }> = [
+            { name: 'HILLSIDE', sub: 'SWITCHBACKS & OBSERVATORY', u: 0.25, v: 0.21 },
+            { name: 'COASTAL HWY', sub: 'CANYON & BAY CLIFFS', u: 0.74, v: 0.22 },
+            { name: 'DOWNTOWN', sub: 'FINANCIAL HIGH-RISES', u: 0.27, v: 0.76 },
+            { name: 'FREIGHT DOCKS', sub: 'CONTAINER YARD', u: 0.78, v: 0.72 },
+            { name: 'FAIRHAVEN BAY', sub: 'HARBOR CHANNEL', u: 0.94, v: 0.44, isWater: true },
+          ];
+          ctx.save();
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          for (const dl of districtLabels) {
+            const wp = uvToWorld(dl.u, dl.v);
+            const sp = screenOf(wp.x, wp.z);
+            if (!sp.visible || sp.sx < 40 || sp.sx > w - 40 || sp.sy < 28 || sp.sy > h - 28) continue;
+
+            ctx.font = dl.isWater
+              ? 'italic 700 10.5px ui-sans-serif, system-ui, sans-serif'
+              : '800 12px ui-sans-serif, system-ui, sans-serif';
+            const tw = Math.max(ctx.measureText(dl.name).width, 76);
+            const box: ScreenBox = {
+              x0: sp.sx - tw * 0.5 - 6,
+              y0: sp.sy - 10,
+              x1: sp.sx + tw * 0.5 + 6,
+              y1: sp.sy + 20,
+            };
+            if (!canPlaceBox(placedBoxes, box)) continue;
+            placedBoxes.push(box);
+
+            ctx.globalAlpha = districtAlpha;
+            ctx.lineWidth = 3.2;
+            ctx.strokeStyle = 'rgba(6, 10, 18, 0.85)';
+            ctx.strokeText(dl.name, sp.sx, sp.sy);
+            ctx.fillStyle = dl.isWater ? 'rgba(125, 211, 252, 0.58)' : 'rgba(226, 232, 240, 0.76)';
+            ctx.fillText(dl.name, sp.sx, sp.sy);
+
+            if (!dl.isWater) {
+              ctx.font = '600 8px ui-monospace, SFMono-Regular, monospace';
+              ctx.strokeText(dl.sub, sp.sx, sp.sy + 13);
+              ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+              ctx.fillText(dl.sub, sp.sx, sp.sy + 13);
+            }
+          }
+          ctx.restore();
+        }
+
+        // 5D. Smart Zoom-LOD Collision-Free Street, Highway, Bridge & Tunnel Typography
+        // - Overview (effectiveZoom < 1.32): Hide minor streets completely; only show selected street if any.
+        // - Mid Zoom (1.32..1.90): Smoothly fade in major Highways, Bridges & Tunnels.
+        // - Street / Nav Zoom (>= 1.90): Smoothly fade in individual street names with strict bounding-box collision checks.
         if (showStreetNames) {
-          const placedBoxes: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+          const majorAlpha = Math.max(0, Math.min(1, (effectiveZoom - 1.28) / 0.36));
+          const minorAlpha = Math.max(0, Math.min(1, (effectiveZoom - 1.85) / 0.40));
           const labeledNames = new Set<string>();
+
           const candidates = EDGE_POLYLINES.map((edge) => {
             const pFirst = edge.points[0];
             const pLast = edge.points[edge.points.length - 1];
             const span = Math.hypot(pLast.x - pFirst.x, pLast.z - pFirst.z);
             const isSel = selectedStreetName === edge.streetName;
+            const isMajor = edge.isHighway || edge.isBridge || !!edge.isTunnel;
             const priority =
-              (isSel ? 10000 : 0) +
-              (edge.isTunnel || edge.isBridge ? 2200 : 0) +
-              (edge.isHighway ? 1400 : 0) +
+              (isSel ? 12000 : 0) +
+              (edge.isBridge ? 2600 : 0) +
+              (edge.isTunnel ? 2400 : 0) +
+              (edge.isHighway ? 1600 : 0) +
               span;
-            return { edge, priority, isSel };
+            return { edge, priority, isSel, isMajor };
           }).sort((a, b) => b.priority - a.priority);
 
           ctx.save();
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          const fontSize = effectiveZoom >= 2.2 ? 10 : effectiveZoom >= 1.45 ? 9.2 : 8.4;
+          const fontSize = effectiveZoom >= 2.3 ? 10 : effectiveZoom >= 1.6 ? 9.2 : 8.6;
 
-          for (const { edge, isSel } of candidates) {
+          for (const { edge, isSel, isMajor } of candidates) {
             if (edge.points.length < 2) continue;
-            // In full city zoom, deduplicate multi-segment streets; zoomed in, label repeat long segments too
-            if (effectiveZoom < 2.2 && labeledNames.has(edge.streetName) && !isSel) continue;
+            const alpha = isSel ? 1 : isMajor ? majorAlpha : minorAlpha;
+            if (alpha <= 0.05) continue;
+
+            if (effectiveZoom < 2.35 && labeledNames.has(edge.streetName) && !isSel) continue;
 
             const mid = Math.floor(edge.points.length / 2);
             const pm = edge.points[mid];
             const pPrev = edge.points[Math.max(0, mid - 1)];
             const pNext = edge.points[Math.min(edge.points.length - 1, mid + 1)];
             const sMid = screenOf(pm.x, pm.z);
-            if (sMid.sx < 22 || sMid.sx > w - 22 || sMid.sy < 20 || sMid.sy > h - 20) continue;
+            if (!sMid.visible) continue;
+            const topMargin = isTilted25D ? 56 : 24;
+            if (sMid.sx < 28 || sMid.sx > w - 28 || sMid.sy < topMargin || sMid.sy > h - 24) continue;
 
             const sStart = screenOf(edge.points[0].x, edge.points[0].z);
             const sEnd = screenOf(
@@ -1374,10 +2166,11 @@ export function WorldMapModal({
               edge.points[edge.points.length - 1].z,
             );
             const screenLen = Math.hypot(sEnd.sx - sStart.sx, sEnd.sy - sStart.sy);
-            if (!isSel && screenLen < (effectiveZoom >= 2.0 ? 28 : 42)) continue;
+            if (!isSel && screenLen < (effectiveZoom >= 2.1 ? 38 : 54)) continue;
 
             const s0 = screenOf(pPrev.x, pPrev.z);
             const s1 = screenOf(pNext.x, pNext.z);
+            if (!s0.visible || !s1.visible) continue;
             let ang = Math.atan2(s1.sy - s0.sy, s1.sx - s0.sx);
             if (ang > Math.PI * 0.5) ang -= Math.PI;
             if (ang < -Math.PI * 0.5) ang += Math.PI;
@@ -1385,59 +2178,50 @@ export function WorldMapModal({
             const labelText = edge.streetName;
             ctx.font = `${isSel ? '800' : '700'} ${isSel ? fontSize + 1.2 : fontSize}px ui-sans-serif, system-ui, sans-serif`;
             const tw = ctx.measureText(labelText).width;
-            const padX = effectiveZoom >= 2.2 ? 4 : 6;
-            const padY = effectiveZoom >= 2.2 ? 3 : 5;
-            // Screen-space bounding box of rotated label
+            const padX = 7;
+            const padY = 5;
             const absC = Math.abs(Math.cos(ang));
             const absS = Math.abs(Math.sin(ang));
             const halfW = (tw * absC + fontSize * absS) * 0.5 + padX;
             const halfH = (tw * absS + fontSize * absC) * 0.5 + padY;
-            const box = {
+            const box: ScreenBox = {
               x0: sMid.sx - halfW,
               y0: sMid.sy - halfH,
               x1: sMid.sx + halfW,
               y1: sMid.sy + halfH,
             };
 
-            if (!isSel) {
-              let overlaps = false;
-              for (const b of placedBoxes) {
-                if (box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0) {
-                  overlaps = true;
-                  break;
-                }
-              }
-              if (overlaps) continue;
-            }
+            if (!isSel && !canPlaceBox(placedBoxes, box)) continue;
             placedBoxes.push(box);
             labeledNames.add(edge.streetName);
 
             ctx.save();
+            ctx.globalAlpha = alpha;
             ctx.translate(sMid.sx, sMid.sy);
             ctx.rotate(ang);
-            ctx.translate(0, -7);
+            ctx.translate(0, -8);
 
             if (isSel) {
-              ctx.fillStyle = 'rgba(12, 18, 30, 0.94)';
-              ctx.strokeStyle = '#fbbf24';
+              ctx.fillStyle = 'rgba(11, 15, 24, 0.95)';
+              ctx.strokeStyle = '#F59E0B';
               ctx.lineWidth = 1.4;
               ctx.beginPath();
               ctx.roundRect(-tw * 0.5 - 6, -fontSize * 0.72, tw + 12, fontSize * 1.45, 4);
               ctx.fill();
               ctx.stroke();
-              ctx.fillStyle = '#fef3c7';
+              ctx.fillStyle = '#FEF3C7';
               ctx.fillText(labelText, 0, 0.5);
             } else {
-              ctx.lineWidth = 3.2;
-              ctx.strokeStyle = 'rgba(5, 8, 15, 0.94)';
+              ctx.lineWidth = 3.4;
+              ctx.strokeStyle = 'rgba(7, 11, 19, 0.94)';
               ctx.strokeText(labelText, 0, 0);
               ctx.fillStyle = edge.isTunnel
-                ? '#67e8f9'
+                ? '#7DD3FC'
                 : edge.isBridge
-                  ? '#bae6fd'
+                  ? '#BAE6FD'
                   : edge.isHighway
-                    ? '#e2e8f0'
-                    : '#94a3b8';
+                    ? '#F1F5F9'
+                    : '#94A3B8';
               ctx.fillText(labelText, 0, 0);
             }
             ctx.restore();
@@ -1445,150 +2229,268 @@ export function WorldMapModal({
           ctx.restore();
         }
 
-        // 4. Rockport Central Station & Live Moving Trains on the Railway Loop!
+        // 5E. Fairhaven Metro Station & Live Moving Trains on the Steel Railway Loop
         {
-          const { sx, sy } = screenOf(RAILWAY_STATION_POS.x, RAILWAY_STATION_POS.z);
-          if (sx >= -24 && sx <= w + 24 && sy >= -24 && sy <= h + 24) {
+          const { sx, sy, visible } = screenOf(RAILWAY_STATION_POS.x, RAILWAY_STATION_POS.z);
+          if (visible && sx >= -24 && sx <= w + 24 && sy >= -24 && sy <= h + 24) {
             ctx.save();
             ctx.translate(sx, sy);
-            ctx.fillStyle = '#0c1322';
-            ctx.strokeStyle = '#fbbf24';
-            ctx.lineWidth = 1.8;
+            ctx.fillStyle = '#0D1422';
+            ctx.strokeStyle = '#F59E0B';
+            ctx.lineWidth = 1.6;
             ctx.beginPath();
             ctx.roundRect(-7, -7, 14, 14, 3);
             ctx.fill();
             ctx.stroke();
-            ctx.fillStyle = '#fbbf24';
-            ctx.font = '900 8px ui-monospace, SFMono-Regular, monospace';
+            ctx.fillStyle = '#F59E0B';
+            ctx.font = '900 8.5px ui-sans-serif, system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText('R', 0, 0.5);
-            if (effectiveZoom >= 1.2) {
-              ctx.font = '700 9px ui-sans-serif, system-ui, sans-serif';
-              ctx.lineWidth = 2.8;
-              ctx.strokeStyle = 'rgba(5, 8, 15, 0.92)';
-              ctx.strokeText('Central Station', 0, -13);
-              ctx.fillStyle = '#fde68a';
-              ctx.fillText('Central Station', 0, -13);
+            ctx.fillText('M', 0, 0.5);
+            if (effectiveZoom >= 1.55) {
+              const lblBox: ScreenBox = { x0: sx - 44, y0: sy - 21, x1: sx + 44, y1: sy - 8 };
+              if (canPlaceBox(placedBoxes, lblBox)) {
+                placedBoxes.push(lblBox);
+                ctx.font = '700 9px ui-sans-serif, system-ui, sans-serif';
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = 'rgba(6, 10, 18, 0.92)';
+                ctx.strokeText('Fairhaven Metro', 0, -14);
+                ctx.fillStyle = '#FDE68A';
+                ctx.fillText('Fairhaven Metro', 0, -14);
+              }
             }
             ctx.restore();
           }
 
-          // Live Moving Trains from HUD minimap entities
           const liveTrains = (hud?.minimap ?? []).filter((e) => e.kind === 'train');
           for (const tr of liveTrains) {
-            const { sx: tx, sy: ty } = screenOf(tr.x, tr.z);
-            if (tx < -18 || tx > w + 18 || ty < -18 || ty > h + 18) continue;
+            const { sx: tx, sy: ty, visible: tv } = screenOf(tr.x, tr.z);
+            if (!tv || tx < -18 || tx > w + 18 || ty < -18 || ty > h + 18) continue;
             ctx.save();
             ctx.translate(tx, ty);
-            const rotOff =
-              cameraView === 'nav3d' ? -st.camHeadingRad - Math.PI * 0.5 : 0;
+            const rotOff = cameraView === 'nav3d' ? -st.camHeadingRad - Math.PI * 0.5 : 0;
             ctx.rotate(tr.heading + rotOff);
-            ctx.fillStyle = '#fbbf24';
+            ctx.fillStyle = '#F59E0B';
             ctx.strokeStyle = '#050810';
             ctx.lineWidth = 1.2;
-            ctx.fillRect(-3.2, -9, 6.4, 18);
-            ctx.strokeRect(-3.2, -9, 6.4, 18);
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(-2, 5.5, 4, 2.5);
+            ctx.fillRect(-3.0, -8.5, 6.0, 17);
+            ctx.strokeRect(-3.0, -8.5, 6.0, 17);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(-1.8, 5.2, 3.6, 2.2);
             ctx.restore();
           }
         }
 
-        // 5. Landmarks
+        // 5F. Landmarks (clean pins; labels fade in smoothly at zoomed LOD with collision avoidance)
         for (const lm of landmarkPlaces) {
-          const { sx, sy } = screenOf(lm.x, lm.z);
-          if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
+          const { sx, sy, visible } = screenOf(lm.x, lm.z);
+          if (!visible || sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
           const isSel = selectedPlace?.id === lm.id;
           ctx.save();
           ctx.beginPath();
-          ctx.arc(sx, sy, isSel ? 7 : 4.5, 0, Math.PI * 2);
-          ctx.fillStyle = '#070b13';
-          ctx.strokeStyle = isSel ? '#ffffff' : lm.color;
-          ctx.lineWidth = isSel ? 2.4 : 1.6;
+          ctx.arc(sx, sy, isSel ? 6.5 : 4.2, 0, Math.PI * 2);
+          ctx.fillStyle = '#0B1019';
+          ctx.strokeStyle = isSel ? '#FFFFFF' : lm.color;
+          ctx.lineWidth = isSel ? 2.2 : 1.5;
           ctx.fill();
           ctx.stroke();
 
-          if (effectiveZoom >= 1.25 || isSel) {
-            ctx.font = '700 9.5px ui-sans-serif, system-ui, sans-serif';
-            ctx.lineWidth = 2.8;
-            ctx.strokeStyle = 'rgba(5, 8, 15, 0.9)';
-            ctx.textAlign = 'center';
-            ctx.strokeText(lm.name, sx, sy - 10);
-            ctx.fillStyle = '#e2e8f0';
-            ctx.fillText(lm.name, sx, sy - 10);
+          if (effectiveZoom >= 1.65 || isSel) {
+            ctx.font = '700 9px ui-sans-serif, system-ui, sans-serif';
+            const tw = ctx.measureText(lm.name).width;
+            const box: ScreenBox = {
+              x0: sx - tw * 0.5 - 4,
+              y0: sy - 19,
+              x1: sx + tw * 0.5 + 4,
+              y1: sy - 6,
+            };
+            if (isSel || canPlaceBox(placedBoxes, box)) {
+              placedBoxes.push(box);
+              ctx.lineWidth = 3;
+              ctx.strokeStyle = 'rgba(6, 10, 18, 0.92)';
+              ctx.textAlign = 'center';
+              ctx.strokeText(lm.name, sx, sy - 11);
+              ctx.fillStyle = isSel ? '#FFFFFF' : '#CBD5E1';
+              ctx.fillText(lm.name, sx, sy - 11);
+            }
           }
           ctx.restore();
         }
 
-        // 6. Shops & Safehouse
+        // 5G. Shops & Safehouse (clean tactical squares; collision-checked labels)
         for (const sh of shops) {
-          const { sx, sy } = screenOf(sh.x, sh.z);
-          if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
+          const { sx, sy, visible } = screenOf(sh.x, sh.z);
+          if (!visible || sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
           const isSel = selectedPlace?.id === sh.id;
           ctx.save();
           ctx.translate(sx, sy);
-          ctx.fillStyle = '#070b13';
-          ctx.strokeStyle = isSel ? '#ffffff' : sh.color;
-          ctx.lineWidth = isSel ? 2.5 : 2;
+          ctx.fillStyle = '#0A0F1A';
+          ctx.strokeStyle = isSel ? '#FFFFFF' : sh.color;
+          ctx.lineWidth = isSel ? 2.4 : 1.8;
           ctx.beginPath();
-          ctx.roundRect(-7, -7, 14, 14, 3);
+          ctx.roundRect(-6.5, -6.5, 13, 13, 3);
           ctx.fill();
           ctx.stroke();
           ctx.fillStyle = sh.color;
           ctx.beginPath();
-          ctx.arc(0, 0, 3, 0, Math.PI * 2);
+          ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.font = '700 9.5px ui-sans-serif, system-ui, sans-serif';
-          ctx.lineWidth = 2.8;
-          ctx.strokeStyle = 'rgba(5, 8, 15, 0.92)';
-          ctx.textAlign = 'center';
-          ctx.strokeText(sh.name.replace('Rockport ', ''), 0, 17);
-          ctx.fillStyle = sh.color;
-          ctx.fillText(sh.name.replace('Rockport ', ''), 0, 17);
+          const shortName = sh.name.replace('Fairhaven ', '');
+          ctx.font = '700 9px ui-sans-serif, system-ui, sans-serif';
+          const tw = ctx.measureText(shortName).width;
+          const lblBox: ScreenBox = {
+            x0: sx - tw * 0.5 - 4,
+            y0: sy + 9,
+            x1: sx + tw * 0.5 + 4,
+            y1: sy + 22,
+          };
+          if (isSel || canPlaceBox(placedBoxes, lblBox)) {
+            placedBoxes.push(lblBox);
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = 'rgba(6, 10, 18, 0.94)';
+            ctx.textAlign = 'center';
+            ctx.strokeText(shortName, 0, 16);
+            ctx.fillStyle = sh.color;
+            ctx.fillText(shortName, 0, 16);
+          }
           ctx.restore();
         }
 
-        // 7. Old Broken Bridge pin
+        // 5H. Old Broken Bridge pin
         {
-          const { sx, sy } = screenOf(brokenBridgePlace.x, brokenBridgePlace.z);
-          if (sx >= -24 && sx <= w + 24 && sy >= -24 && sy <= h + 24) {
+          const { sx, sy, visible } = screenOf(brokenBridgePlace.x, brokenBridgePlace.z);
+          if (visible && sx >= -24 && sx <= w + 24 && sy >= -24 && sy <= h + 24) {
             ctx.save();
             ctx.beginPath();
-            ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+            ctx.arc(sx, sy, 5.5, 0, Math.PI * 2);
             ctx.fillStyle = '#190713';
-            ctx.strokeStyle = '#ff007f';
-            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#E62E2D';
+            ctx.lineWidth = 1.8;
             ctx.fill();
             ctx.stroke();
-            ctx.font = '700 9px ui-monospace, SFMono-Regular, monospace';
-            ctx.fillStyle = '#ff7ab8';
-            ctx.textAlign = 'center';
-            ctx.fillText('OLD BRIDGE', sx, sy - 10);
+            if (effectiveZoom >= 1.5 || selectedPlace?.id === brokenBridgePlace.id) {
+              const box: ScreenBox = { x0: sx - 32, y0: sy - 19, x1: sx + 32, y1: sy - 7 };
+              if (canPlaceBox(placedBoxes, box)) {
+                placedBoxes.push(box);
+                ctx.font = '700 8.5px ui-monospace, SFMono-Regular, monospace';
+                ctx.lineWidth = 2.8;
+                ctx.strokeStyle = 'rgba(6, 10, 18, 0.92)';
+                ctx.textAlign = 'center';
+                ctx.strokeText('OLD BRIDGE', sx, sy - 11);
+                ctx.fillStyle = '#FCA5A5';
+                ctx.fillText('OLD BRIDGE', sx, sy - 11);
+              }
+            }
             ctx.restore();
           }
         }
 
-        // 8. Available Race Event Start Pins
+        // 5I. Fairhaven Speed Traps (Crimson Radar Diamonds)
+        for (const stPlace of speedTrapPlaces) {
+          const { sx, sy, visible } = screenOf(stPlace.x, stPlace.z);
+          if (!visible || sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
+          const isSel = selectedPlace?.id === stPlace.id;
+          const cleared = (career.speedTrapsCleared ?? []).includes(stPlace.id);
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = '#0B0C0E';
+          ctx.strokeStyle = isSel ? '#FFFFFF' : cleared ? '#10B981' : '#E62E2D';
+          ctx.lineWidth = isSel ? 2.2 : 1.6;
+          const r = isSel ? 6.0 : 4.6;
+          ctx.fillRect(-r, -r, r * 2, r * 2);
+          ctx.strokeRect(-r, -r, r * 2, r * 2);
+          ctx.fillStyle = cleared ? '#10B981' : '#E62E2D';
+          ctx.fillRect(-1.8, -1.8, 3.6, 3.6);
+          ctx.restore();
+          if (effectiveZoom >= 1.85 || isSel) {
+            ctx.save();
+            ctx.font = '700 8.5px ui-sans-serif, system-ui, sans-serif';
+            const tw = ctx.measureText(stPlace.name).width;
+            const box: ScreenBox = {
+              x0: sx - tw * 0.5 - 4,
+              y0: sy - 20,
+              x1: sx + tw * 0.5 + 4,
+              y1: sy - 7,
+            };
+            if (isSel || canPlaceBox(placedBoxes, box)) {
+              placedBoxes.push(box);
+              ctx.lineWidth = 2.8;
+              ctx.strokeStyle = 'rgba(6, 10, 18, 0.92)';
+              ctx.textAlign = 'center';
+              ctx.strokeText(stPlace.name, sx, sy - 12);
+              ctx.fillStyle = cleared ? '#6EE7B7' : '#FCA5A5';
+              ctx.fillText(stPlace.name, sx, sy - 12);
+            }
+            ctx.restore();
+          }
+        }
+
+        // 5J. Fairhaven Drift Zones (Amber Dashed Rings)
+        for (const dz of driftZonePlaces) {
+          const { sx, sy, visible } = screenOf(dz.x, dz.z);
+          if (!visible || sx < -28 || sx > w + 28 || sy < -28 || sy > h + 28) continue;
+          const isSel = selectedPlace?.id === dz.id;
+          const cleared = (career.driftZonesCleared ?? []).includes(dz.id);
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.beginPath();
+          ctx.arc(0, 0, isSel ? 8.5 : 6.4, 0, Math.PI * 2);
+          ctx.fillStyle = cleared ? 'rgba(16, 185, 129, 0.16)' : 'rgba(245, 158, 11, 0.14)';
+          ctx.fill();
+          ctx.strokeStyle = isSel ? '#FFFFFF' : cleared ? '#10B981' : '#F59E0B';
+          ctx.lineWidth = isSel ? 2.0 : 1.5;
+          ctx.setLineDash([3.2, 2.4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+          ctx.fillStyle = cleared ? '#10B981' : '#F59E0B';
+          ctx.fill();
+          ctx.restore();
+          if (effectiveZoom >= 1.8 || isSel) {
+            ctx.save();
+            ctx.font = '700 8.5px ui-sans-serif, system-ui, sans-serif';
+            const tw = ctx.measureText(dz.name).width;
+            const box: ScreenBox = {
+              x0: sx - tw * 0.5 - 4,
+              y0: sy - 21,
+              x1: sx + tw * 0.5 + 4,
+              y1: sy - 8,
+            };
+            if (isSel || canPlaceBox(placedBoxes, box)) {
+              placedBoxes.push(box);
+              ctx.lineWidth = 2.8;
+              ctx.strokeStyle = 'rgba(6, 10, 18, 0.92)';
+              ctx.textAlign = 'center';
+              ctx.strokeText(dz.name, sx, sy - 13);
+              ctx.fillStyle = cleared ? '#6EE7B7' : '#FCD34D';
+              ctx.fillText(dz.name, sx, sy - 13);
+            }
+            ctx.restore();
+          }
+        }
+
+        // 5K. Available Race Event Start Pins
         for (const ev of availableEvents) {
           const startPt = (ev.routePoints ?? ev.waypoints)[0];
           if (!startPt) continue;
-          const { sx, sy } = screenOf(startPt.x, startPt.z);
-          if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
+          const { sx, sy, visible } = screenOf(startPt.x, startPt.z);
+          if (!visible || sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
           const isSelected = selectedEvent?.id === ev.id;
           const isDone = career.completedEventIds.includes(ev.id);
           ctx.save();
           ctx.translate(sx, sy);
           ctx.beginPath();
-          ctx.arc(0, 0, isSelected ? 8.5 : 6, 0, Math.PI * 2);
-          ctx.fillStyle = isSelected ? '#00f0ff' : isDone ? '#10b981' : '#f59e0b';
-          ctx.strokeStyle = '#050810';
-          ctx.lineWidth = 2;
+          ctx.arc(0, 0, isSelected ? 8.2 : 5.8, 0, Math.PI * 2);
+          ctx.fillStyle = isSelected ? '#00F0FF' : isDone ? '#10B981' : '#F59E0B';
+          ctx.strokeStyle = '#060A12';
+          ctx.lineWidth = 1.8;
           ctx.fill();
           ctx.stroke();
 
-          ctx.fillStyle = '#050810';
+          ctx.fillStyle = '#060A12';
           ctx.font = '900 8px ui-monospace, SFMono-Regular, monospace';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -1596,18 +2498,18 @@ export function WorldMapModal({
           ctx.restore();
         }
 
-        // 9. Live Police Cruisers & Accidents
+        // 5L. Live Police Cruisers & Traffic Incidents
         const liveCops = (hud?.minimap ?? []).filter(
           (e) => e.kind === 'cop' || e.kind === 'rhino',
         );
         for (const cop of liveCops) {
-          const { sx, sy } = screenOf(cop.x, cop.z);
-          if (sx < -16 || sx > w + 16 || sy < -16 || sy > h + 16) continue;
+          const { sx, sy, visible } = screenOf(cop.x, cop.z);
+          if (!visible || sx < -16 || sx > w + 16 || sy < -16 || sy > h + 16) continue;
           ctx.save();
           ctx.beginPath();
           ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
-          ctx.fillStyle = Math.floor(now / 180) % 2 === 0 ? '#ef4444' : '#3b82f6';
-          ctx.strokeStyle = '#ffffff';
+          ctx.fillStyle = Math.floor(now / 180) % 2 === 0 ? '#E62E2D' : '#3B82F6';
+          ctx.strokeStyle = '#FFFFFF';
           ctx.lineWidth = 1.2;
           ctx.fill();
           ctx.stroke();
@@ -1615,40 +2517,40 @@ export function WorldMapModal({
         }
 
         for (const acc of liveAccidents) {
-          const { sx, sy } = screenOf(acc.x, acc.z);
-          if (sx < -18 || sx > w + 18 || sy < -18 || sy > h + 18) continue;
+          const { sx, sy, visible } = screenOf(acc.x, acc.z);
+          if (!visible || sx < -18 || sx > w + 18 || sy < -18 || sy > h + 18) continue;
           ctx.save();
           ctx.translate(sx, sy);
           ctx.beginPath();
-          ctx.moveTo(0, -7);
-          ctx.lineTo(7, 6);
-          ctx.lineTo(-7, 6);
+          ctx.moveTo(0, -6.5);
+          ctx.lineTo(6.5, 5.5);
+          ctx.lineTo(-6.5, 5.5);
           ctx.closePath();
-          ctx.fillStyle = '#f97316';
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 1.4;
+          ctx.fillStyle = '#F59E0B';
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 1.3;
           ctx.fill();
           ctx.stroke();
           ctx.restore();
         }
       }
 
-      // Route Checkpoints, Sharp Corner Apex Callouts & Start/Finish Flags
+      // 5M. Active Route Telemetry: Sequential Checkpoints (1, 2, 3...), Corner Badges & Clean START / FINISH Badges
       if (primaryAnalysis) {
         if (showCheckpoints) {
           for (const cp of primaryAnalysis.checkpoints) {
-            const { sx, sy } = screenOf(cp.x, cp.z);
-            if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+            const { sx, sy, visible } = screenOf(cp.x, cp.z);
+            if (!visible || sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
             ctx.save();
             ctx.translate(sx, sy);
-            ctx.rotate(Math.PI / 4);
-            ctx.fillStyle = '#07111e';
-            ctx.strokeStyle = '#00f0ff';
-            ctx.lineWidth = 1.8;
-            ctx.fillRect(-6.5, -6.5, 13, 13);
-            ctx.strokeRect(-6.5, -6.5, 13, 13);
-            ctx.rotate(-Math.PI / 4);
-            ctx.fillStyle = '#e0f2fe';
+            ctx.beginPath();
+            ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
+            ctx.fillStyle = '#081322';
+            ctx.strokeStyle = '#00F0FF';
+            ctx.lineWidth = 1.7;
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#F0F9FF';
             ctx.font = '800 8.5px ui-monospace, SFMono-Regular, monospace';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -1659,8 +2561,12 @@ export function WorldMapModal({
 
         if (showCornerMarkers) {
           for (const corner of primaryAnalysis.corners) {
-            const { sx, sy } = screenOf(corner.x, corner.z);
-            if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
+            const { sx, sy, visible } = screenOf(corner.x, corner.z);
+            if (!visible || sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
+            const cBox: ScreenBox = { x0: sx - 10, y0: sy - 10, x1: sx + 10, y1: sy + 10 };
+            if (startGateScreen && Math.hypot(sx - startGateScreen.sx, sy - startGateScreen.sy) < 34) continue;
+            if (finishGateScreen && Math.hypot(sx - finishGateScreen.sx, sy - finishGateScreen.sy) < 34) continue;
+            placedBoxes.push(cBox);
             const badge =
               corner.kind === 'hairpin'
                 ? 'HP'
@@ -1671,14 +2577,14 @@ export function WorldMapModal({
                     : 'SW';
             ctx.save();
             ctx.beginPath();
-            ctx.arc(sx, sy, 9.5, 0, Math.PI * 2);
-            ctx.fillStyle = '#1c0615';
-            ctx.strokeStyle = corner.kind === 'hairpin' ? '#ff007f' : '#f472b6';
-            ctx.lineWidth = 1.8;
+            ctx.arc(sx, sy, 8.5, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(24, 9, 14, 0.94)';
+            ctx.strokeStyle = corner.kind === 'hairpin' ? '#E62E2D' : '#F59E0B';
+            ctx.lineWidth = 1.5;
             ctx.fill();
             ctx.stroke();
-            ctx.fillStyle = '#ffe4f2';
-            ctx.font = '800 7.5px ui-monospace, SFMono-Regular, monospace';
+            ctx.fillStyle = '#FEF2F2';
+            ctx.font = '800 7px ui-monospace, SFMono-Regular, monospace';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(badge, sx, sy + 0.5);
@@ -1686,53 +2592,53 @@ export function WorldMapModal({
           }
         }
 
-        if (primaryAnalysis.startGate) {
-          const { sx, sy } = screenOf(primaryAnalysis.startGate.x, primaryAnalysis.startGate.z);
-          drawCheckeredFlag(
-            sx,
-            sy - 16,
-            primaryAnalysis.isLoop ? 'START' : 'START',
-            '#00f0ff',
-          );
+        if (startGateScreen?.visible) {
+          drawRouteGateBadge(startGateScreen.sx, startGateScreen.sy - 20, 'START', 'start');
         }
-        if (primaryAnalysis.finishGate && !primaryAnalysis.isLoop) {
-          const { sx, sy } = screenOf(primaryAnalysis.finishGate.x, primaryAnalysis.finishGate.z);
-          drawCheckeredFlag(sx, sy - 16, 'FINISH', '#ff007f');
+        if (finishGateScreen?.visible) {
+          drawRouteGateBadge(finishGateScreen.sx, finishGateScreen.sy - 20, 'FINISH', 'finish');
         }
       }
 
-      // Active GPS Target Pin (if in Rockport free roam)
+      // Active GPS Target Pin (in Fairhaven Free Roam)
       if (!customTrack && hud?.gpsTarget && !hud.race) {
-        const { sx, sy } = screenOf(hud.gpsTarget.x, hud.gpsTarget.z);
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(sx, sy, 10, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(0, 240, 255, 0.22)';
-        ctx.strokeStyle = '#00f0ff';
-        ctx.lineWidth = 2;
-        ctx.fill();
-        ctx.stroke();
-        ctx.font = '800 9.5px ui-monospace, SFMono-Regular, monospace';
-        ctx.fillStyle = '#67f6ff';
-        ctx.textAlign = 'center';
-        ctx.fillText(`GPS: ${hud.gpsTarget.label.toUpperCase()}`, sx, sy - 15);
-        ctx.restore();
+        const { sx, sy, visible } = screenOf(hud.gpsTarget.x, hud.gpsTarget.z);
+        if (visible) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sx, sy, 9.5, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(0, 240, 255, 0.20)';
+          ctx.strokeStyle = '#00F0FF';
+          ctx.lineWidth = 2;
+          ctx.fill();
+          ctx.stroke();
+          ctx.font = '800 9.5px ui-sans-serif, system-ui, sans-serif';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(6, 10, 18, 0.95)';
+          ctx.textAlign = 'center';
+          const gpsLabel = `GPS · ${hud.gpsTarget.label.toUpperCase()}`;
+          ctx.strokeText(gpsLabel, sx, sy - 15);
+          ctx.fillStyle = '#67F6FF';
+          ctx.fillText(gpsLabel, sx, sy - 15);
+          ctx.restore();
+        }
       }
 
       // Traced custom waypoint markers
       if (traceMode && tracePoints.length > 0) {
         tracePoints.forEach((tp, idx) => {
-          const { sx, sy } = screenOf(tp.x, tp.z);
+          const { sx, sy, visible } = screenOf(tp.x, tp.z);
+          if (!visible) return;
           ctx.save();
           ctx.beginPath();
-          ctx.arc(sx, sy, 9, 0, Math.PI * 2);
-          ctx.fillStyle = idx === 0 ? '#00f0ff' : '#ff007f';
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2;
+          ctx.arc(sx, sy, 8.5, 0, Math.PI * 2);
+          ctx.fillStyle = idx === 0 ? '#10B981' : '#E62E2D';
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 1.8;
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = '#050810';
-          ctx.font = '900 9px ui-monospace, SFMono-Regular, monospace';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '800 8.5px ui-monospace, SFMono-Regular, monospace';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(String(idx + 1), sx, sy + 0.5);
@@ -1742,36 +2648,45 @@ export function WorldMapModal({
 
       // Animated Route Preview Marker
       if (previewPos && navFollowTarget === 'route' && !traceMode) {
-        const { sx, sy } = screenOf(previewPos.x, previewPos.z);
-        ctx.save();
-        ctx.translate(sx, sy);
-        if (cameraView === 'top2d' || cameraView === 'street') {
-          ctx.rotate(previewPos.headingRad + Math.PI * 0.5);
+        const p0 = screenOf(previewPos.x, previewPos.z);
+        if (p0.visible) {
+          const p1 = screenOf(
+            previewPos.x + Math.cos(previewPos.headingRad) * 65,
+            previewPos.z + Math.sin(previewPos.headingRad) * 65,
+          );
+          const sAng = p1.visible
+            ? Math.atan2(p1.sy - p0.sy, p1.sx - p0.sx) + Math.PI * 0.5
+            : 0;
+          ctx.save();
+          ctx.translate(p0.sx, p0.sy);
+          ctx.rotate(cameraView === 'nav3d' ? 0 : sAng);
+          ctx.beginPath();
+          ctx.moveTo(0, -10.5);
+          ctx.lineTo(7, 7);
+          ctx.lineTo(0, 3.5);
+          ctx.lineTo(-7, 7);
+          ctx.closePath();
+          ctx.fillStyle = '#10B981';
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 1.5;
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
         }
-        ctx.beginPath();
-        ctx.moveTo(0, -10);
-        ctx.lineTo(7, 7);
-        ctx.lineTo(0, 3.5);
-        ctx.lineTo(-7, 7);
-        ctx.closePath();
-        ctx.fillStyle = '#c8ff00';
-        ctx.strokeStyle = '#050810';
-        ctx.lineWidth = 1.6;
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
       }
 
-      // Live Player Car Position Arrow (always visible!)
+      // Live Player Directional Arrow (always drawn on top!)
       {
-        const { sx, sy } = screenOf(playerX, playerZ);
-        if (cameraView === 'nav3d' && navFollowTarget === 'car') {
-          drawPlayerArrow(sx, sy, Math.PI); // points straight up in car-locked forward nav
-        } else if (cameraView === 'nav3d') {
-          const rot = -st.camHeadingRad - Math.PI * 0.5;
-          drawPlayerArrow(sx, sy, playerHeading - rot);
-        } else {
-          drawPlayerArrow(sx, sy, playerHeading);
+        const pCar = screenOf(playerX, playerZ);
+        if (pCar.visible) {
+          if (cameraView === 'nav3d' && navFollowTarget === 'car') {
+            drawPlayerArrow(pCar.sx, pCar.sy, Math.PI, isTilted25D);
+          } else if (cameraView === 'nav3d') {
+            const rot = -st.camHeadingRad - Math.PI * 0.5;
+            drawPlayerArrow(pCar.sx, pCar.sy, playerHeading - rot, isTilted25D);
+          } else {
+            drawPlayerArrow(pCar.sx, pCar.sy, playerHeading, isTilted25D);
+          }
         }
       }
 
@@ -1785,9 +2700,11 @@ export function WorldMapModal({
     cameraView,
     camCenter,
     camZoom,
+    cartography,
     customTrack,
     customImgVersion,
     primaryAnalysis,
+    primaryRouteData?.mode,
     primaryRoutePoints,
     showStreetNames,
     showSignals,
@@ -1808,16 +2725,20 @@ export function WorldMapModal({
     selectedPlace,
     shops,
     landmarkPlaces,
+    speedTrapPlaces,
+    driftZonePlaces,
     brokenBridgePlace,
     liveAccidents,
     career.completedEventIds,
+    career.speedTrapsCleared,
+    career.driftZonesCleared,
     hud?.gpsTarget,
     hud?.race,
     hud?.minimap,
-    getTop2DTransform,
+    getMapTransform,
   ]);
 
-  // Pointer interaction on the 2D / Street canvas (Pan, Zoom, Hit-Testing Pins, Trace Route Waypoints)
+  // Pointer interaction on the 2D Overhead & 45° Tilted Street View canvas (Pan, Zoom, Hit-Testing Pins, Trace Route)
   const getCanvasLocal = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     return { lx: e.clientX - rect.left, ly: e.clientY - rect.top };
@@ -1838,7 +2759,7 @@ export function WorldMapModal({
   const handlePointerMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (cameraView === 'nav3d') return;
     const { lx, ly } = getCanvasLocal(e);
-    const tf = getTop2DTransform(canvasSize.w, canvasSize.h);
+    const tf = getMapTransform(canvasSize.w, canvasSize.h);
 
     if (dragRef.current.active) {
       const dx = e.clientX - dragRef.current.startX;
@@ -1847,9 +2768,10 @@ export function WorldMapModal({
         dragRef.current.moved = true;
       }
       if (dragRef.current.moved) {
+        const yScale = tf.is25D ? 0.68 : 1.0;
         setCamCenter({
           x: Math.max(-4800, Math.min(4800, dragRef.current.origCenterX - dx / tf.pxPerMeter)),
-          z: Math.max(-4800, Math.min(4800, dragRef.current.origCenterZ - dy / tf.pxPerMeter)),
+          z: Math.max(-4800, Math.min(4800, dragRef.current.origCenterZ - dy / (tf.pxPerMeter * yScale))),
         });
         return;
       }
@@ -1865,43 +2787,57 @@ export function WorldMapModal({
       return;
     }
 
-    // Hover hit test on events, shops, landmarks
+    // Hover hit test on events, shops, landmarks, speed traps & drift zones
     for (const ev of availableEvents) {
       const pt = (ev.routePoints ?? ev.waypoints)[0];
       if (!pt) continue;
       const s = tf.worldToScreen(pt.x, pt.z);
-      if (Math.hypot(s.sx - lx, s.sy - ly) <= 13) {
+      if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 13) {
         setHoveredLabel(`Race · ${ev.name}`);
         return;
       }
     }
     for (const sh of shops) {
       const s = tf.worldToScreen(sh.x, sh.z);
-      if (Math.hypot(s.sx - lx, s.sy - ly) <= 14) {
+      if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 14) {
         setHoveredLabel(`${sh.name} · ${sh.district}`);
         return;
       }
     }
     for (const lm of landmarkPlaces) {
       const s = tf.worldToScreen(lm.x, lm.z);
-      if (Math.hypot(s.sx - lx, s.sy - ly) <= 12) {
+      if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 12) {
         setHoveredLabel(`${lm.name} · ${lm.district}`);
         return;
       }
     }
-    // Live Street Name Hover Readout over any Rockport street, highway, bridge, or tunnel!
+    for (const stPlace of speedTrapPlaces) {
+      const s = tf.worldToScreen(stPlace.x, stPlace.z);
+      if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 12) {
+        setHoveredLabel(`Speed Trap · ${stPlace.name}`);
+        return;
+      }
+    }
+    for (const dz of driftZonePlaces) {
+      const s = tf.worldToScreen(dz.x, dz.z);
+      if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 13) {
+        setHoveredLabel(`Drift Zone · ${dz.name}`);
+        return;
+      }
+    }
+    // Live Street Name Hover Readout over any Fairhaven street, highway, bridge, or tunnel!
     const wHover = tf.screenToWorld(lx, ly);
     const roadHit = projectOntoRoadNetwork(wHover.x, wHover.z, true);
     if (roadHit.dist < Math.max(95, 220 / camZoom)) {
       const b = getBiomeAt(wHover.x, wHover.z);
       const bName =
         b === 'rosewood'
-          ? 'Rosewood'
+          ? 'Hillside Switchbacks'
           : b === 'graypoint'
-            ? 'Gray Point'
+            ? 'Coastal Highway'
             : b === 'camden'
-              ? 'Point Camden'
-              : 'Downtown';
+              ? 'Industrial Docks'
+              : 'Downtown High-Rises';
       const streetLabel = getStreetNameForEdge(roadHit.edgeId);
       setHoveredLabel(`${streetLabel} · ${bName}`);
       return;
@@ -1916,7 +2852,7 @@ export function WorldMapModal({
     if (cameraView === 'nav3d' || wasMoved) return;
 
     const { lx, ly } = getCanvasLocal(e);
-    const tf = getTop2DTransform(canvasSize.w, canvasSize.h);
+    const tf = getMapTransform(canvasSize.w, canvasSize.h);
     const worldPt = tf.screenToWorld(lx, ly);
 
     // 1. Trace Route mode: add waypoint pin directly on the uploaded map!
@@ -1934,7 +2870,7 @@ export function WorldMapModal({
       const pt = (ev.routePoints ?? ev.waypoints)[0];
       if (!pt) continue;
       const s = tf.worldToScreen(pt.x, pt.z);
-      if (Math.hypot(s.sx - lx, s.sy - ly) <= 14) {
+      if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 14) {
         setSelectedEvent(ev);
         setSelectedPlace(null);
         return;
@@ -1944,17 +2880,17 @@ export function WorldMapModal({
     // 3. Hit test Shops
     for (const sh of shops) {
       const s = tf.worldToScreen(sh.x, sh.z);
-      if (Math.hypot(s.sx - lx, s.sy - ly) <= 15) {
+      if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 15) {
         setSelectedPlace(sh);
         setSelectedEvent(null);
         return;
       }
     }
 
-    // 4. Hit test Landmarks & Old Bridge
-    for (const lm of [...landmarkPlaces, brokenBridgePlace]) {
+    // 4. Hit test Landmarks, Speed Traps, Drift Zones & Old Bridge
+    for (const lm of [...speedTrapPlaces, ...driftZonePlaces, ...landmarkPlaces, brokenBridgePlace]) {
       const s = tf.worldToScreen(lm.x, lm.z);
-      if (Math.hypot(s.sx - lx, s.sy - ly) <= 13) {
+      if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 13) {
         setSelectedPlace(lm);
         setSelectedEvent(null);
         return;
@@ -2001,12 +2937,12 @@ export function WorldMapModal({
             <GameEmblem size={32} />
             <div className="min-w-0">
               <h2 className="font-display italic font-extrabold text-lg sm:text-xl tracking-wide text-white uppercase leading-none truncate">
-                Redline <span className="text-[#ff2e4c]">·</span> Rockport Route Map
+                Redline <span className="text-[#ff2e4c]">·</span> Fairhaven City Map
               </h2>
               <p className="text-[11px] font-mono-num text-slate-400 mt-0.5 truncate">
                 {customTrack
                   ? `Custom Track · ${customTrack.name} · ${activeRouteLengthKm} km`
-                  : `${hud?.districtName ?? 'Rosewood'} · ${hud?.streetName ?? 'College Ave'} · 10 × 10 km`}
+                  : `${hud?.districtName ?? 'Hillside Switchbacks'} · ${hud?.streetName ?? 'Fairhaven Blvd'} · 10 × 10 km`}
               </p>
             </div>
           </div>
@@ -2045,7 +2981,7 @@ export function WorldMapModal({
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-200 bg-[#0d1422] border border-slate-700 hover:border-slate-500 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-slate-300" />
-                <span>Rockport</span>
+                <span>Fairhaven</span>
               </button>
             )}
 
@@ -2093,9 +3029,9 @@ export function WorldMapModal({
               }`}
             />
 
-            {/* TOP-LEFT CAMERA & TRACE CONTROLS (3 FULL VIEWS: 2D OVERHEAD, STREET VIEW, FORWARD NAV) */}
+            {/* TOP-LEFT CAMERA & TRACE CONTROLS (3 FULL VIEWS: 2D OVERHEAD, 2.5D STREET VIEW, 2.5D FORWARD NAV) */}
             <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5">
-              <div className="flex items-center rounded-lg bg-[#070b14]/94 border border-slate-700/80 p-0.5">
+              <div className="flex items-center rounded-lg bg-[#090d16]/88 backdrop-blur-md border border-slate-700/70 p-0.5">
                 <button
                   onClick={() => {
                     setCameraView('top2d');
@@ -2115,10 +3051,12 @@ export function WorldMapModal({
                     setCameraView('street');
                     if (selectedStreetInfo) {
                       setCamCenter({ x: selectedStreetInfo.centerX, z: selectedStreetInfo.centerZ });
+                    } else if (primaryAnalysis?.startGate) {
+                      setCamCenter({ x: primaryAnalysis.startGate.x, z: primaryAnalysis.startGate.z });
                     } else {
                       setCamCenter({ x: playerX, z: playerZ });
                     }
-                    setCamZoom(3.0);
+                    setCamZoom(2.55);
                   }}
                   className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     cameraView === 'street'
@@ -2126,7 +3064,7 @@ export function WorldMapModal({
                       : 'text-slate-300 hover:text-white'
                   }`}
                 >
-                  Street View
+                  Street View 2.5D
                 </button>
                 <button
                   onClick={() => {
@@ -2428,7 +3366,7 @@ export function WorldMapModal({
                     </div>
                     {activeGpsInfo && (
                       <div className="text-xs font-mono-num text-slate-400 mt-0.5">
-                        {(activeGpsInfo.totalLengthM / 1000).toFixed(2)} km via Rockport streets
+                        {(activeGpsInfo.totalLengthM / 1000).toFixed(2)} km via Fairhaven streets
                       </div>
                     )}
                   </div>
@@ -2800,13 +3738,102 @@ export function WorldMapModal({
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-amber-200 truncate flex items-center gap-1.5">
                           <TrainFront className="w-3.5 h-3.5 text-amber-400" />
-                          <span>Rockport Central Station</span>
+                          <span>Fairhaven Metro Station</span>
                         </div>
                         <div className="text-[10px] text-slate-400 truncate">
-                          Rosewood Rail Loop · Live Express Trains
+                          Fairhaven Metro Rail Loop · Live Express Trains
                         </div>
                       </div>
                     </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
+                      Speed Traps ({speedTrapPlaces.length}) &amp; Drift Zones ({driftZonePlaces.length})
+                    </h4>
+                    {[...speedTrapPlaces, ...driftZonePlaces].map((zone) => {
+                      const cleared =
+                        zone.category === 'speedtrap'
+                          ? (career.speedTrapsCleared ?? []).includes(zone.id)
+                          : (career.driftZonesCleared ?? []).includes(zone.id);
+                      return (
+                        <button
+                          key={zone.id}
+                          onClick={() => {
+                            setSelectedPlace(zone);
+                            setSelectedEvent(null);
+                            setCameraView('street');
+                            setCamCenter({ x: zone.x, z: zone.z });
+                            setCamZoom(2.5);
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-lg bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-slate-600 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                              <span className="truncate">{zone.name}</span>
+                              {cleared && (
+                                <span className="text-[9px] font-mono-num text-emerald-400 shrink-0">
+                                  CLEARED
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-400 truncate">
+                              {zone.district} · {zone.category === 'speedtrap' ? 'Speed Trap' : 'Drift Zone'}
+                            </div>
+                          </div>
+                          <span
+                            className="w-2.5 h-2.5 shrink-0"
+                            style={{
+                              backgroundColor: cleared ? '#10B981' : zone.color,
+                              borderRadius: zone.category === 'driftzone' ? '9999px' : '2px',
+                            }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-amber-400/90">
+                      Billboard Jumps ({career.billboardsSmashed?.length ?? 0}/{billboardPlaces.length})
+                    </h4>
+                    {billboardPlaces.map((bb) => {
+                      const smashed = (career.billboardsSmashed ?? []).includes(bb.id);
+                      return (
+                        <button
+                          key={bb.id}
+                          onClick={() => {
+                            setSelectedPlace(bb);
+                            setSelectedEvent(null);
+                            setCameraView('street');
+                            setCamCenter({ x: bb.x, z: bb.z });
+                            setCamZoom(2.5);
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-lg bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-slate-600 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                              <span className="truncate">{bb.name}</span>
+                              {smashed && (
+                                <span className="text-[9px] font-mono-num text-emerald-400 shrink-0">
+                                  SMASHED
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-400 truncate">
+                              {bb.district} · Billboard Jump
+                            </div>
+                          </div>
+                          <span
+                            className="w-3 h-2 shrink-0 rounded-[1px]"
+                            style={{
+                              backgroundColor: smashed ? '#10B981' : '#E62E2D',
+                              border: '1px solid #F59E0B',
+                            }}
+                          />
+                        </button>
+                      );
+                    })}
                   </div>
 
                   <div className="space-y-1.5">
@@ -2843,7 +3870,7 @@ export function WorldMapModal({
               {!customTrack && (
                 <section className="space-y-2 pt-2 border-t border-slate-800/80">
                   <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
-                    Fast Travel · Districts &amp; Tunnels
+                    Fast Travel · Fairhaven Districts
                   </h4>
                   <div className="grid grid-cols-2 gap-2">
                     {districts.map((d) => (
@@ -2871,12 +3898,16 @@ export function WorldMapModal({
                   Braking
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-0.5 bg-amber-400 inline-block" />
-                  Railway
+                  <span className="w-2 h-2 bg-[#E62E2D] inline-block" />
+                  Speed Trap
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
-                  Traffic Signal
+                  <span className="w-2 h-2 rounded-full bg-[#F59E0B] inline-block" />
+                  Drift Zone
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3 h-0.5 bg-amber-400 inline-block" />
+                  Metro Rail
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-[#00f0ff] inline-block" />

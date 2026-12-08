@@ -12,6 +12,7 @@ import { BlacklistDashboardModal } from './components/BlacklistDashboardModal';
 import { BlacklistRevealOverlay } from './components/BlacklistRevealOverlay';
 import { GameHud } from './components/GameHud';
 import { LoadingScreen } from './components/LoadingScreen';
+import { PromoTrailerOverlay } from './components/PromoTrailerOverlay';
 import { RivalStandoffOverlay } from './components/RivalStandoffOverlay';
 import { SafehouseModal, type SafehouseTab } from './components/SafehouseModal';
 import { StoryIntroModal } from './components/StoryIntroModal';
@@ -23,6 +24,7 @@ import {
   generateRewardMarkers,
   getActiveCar,
   getCurrentRival,
+  getDifficultyConfig,
   loadCareer,
   normalizeCarVisuals,
   resetCareer,
@@ -48,6 +50,7 @@ import type {
   CarUpgrades,
   CarVisuals,
   ChallengeMission,
+  DifficultyMode,
   GarageCameraAngle,
   GarageFeedbackCue,
   HudSnapshot,
@@ -63,6 +66,7 @@ import type {
 
 type OverlayState =
   | { kind: 'loading' }
+  | { kind: 'promo' }
   | { kind: 'title' }
   | { kind: 'storyIntro'; nextAction: 'career' | 'title' }
   | { kind: 'act2Cutscene' }
@@ -174,6 +178,8 @@ export default function App() {
     }
     if (overlay.kind === 'title' || overlay.kind === 'loading') {
       eng.setViewMode('title');
+    } else if (overlay.kind === 'promo') {
+      eng.setViewMode('promo');
     } else if (overlay.kind === 'storyIntro') {
       eng.setViewMode('prologue');
     } else if (overlay.kind === 'act2Cutscene') {
@@ -193,7 +199,7 @@ export default function App() {
     }
   }, [overlay.kind, mapModalOpen]);
 
-  // Evaluate Blacklist pursuit milestones whenever a pursuit ends or speed camera triggers
+  // Evaluate Blacklist pursuit & stunt milestones whenever a pursuit, speed trap, drift zone, or jump completes
   const evaluateMilestones = useCallback(
     (
       c: CareerState,
@@ -206,6 +212,8 @@ export default function App() {
         infractions?: number;
         spikeStrips?: number;
         speedCamera?: number;
+        driftZone?: number;
+        stuntJump?: number;
       },
     ): { updatedIds: string[]; bonusBounty: number; newlyCompletedLabels: string[] } => {
       const rival = getCurrentRival(c);
@@ -286,16 +294,134 @@ export default function App() {
       },
       onSpeedCameraHit: (speedMph) => {
         commitCareer((prev) => {
+          const mult = getDifficultyConfig(prev.difficulty).rewardMult;
           const ev = evaluateMilestones(prev, { speedCamera: speedMph });
-          const speedRep = Math.round(speedMph * 4);
+          const speedRep = Math.round(speedMph * 4 * mult);
+          const bonusBounty = Math.round(ev.bonusBounty * mult);
           return {
             ...prev,
             rep: prev.rep + speedRep,
-            bounty: prev.bounty + ev.bonusBounty,
+            bounty: prev.bounty + bonusBounty,
             completedMilestoneIds: ev.updatedIds,
             rapSheet: {
               ...prev.rapSheet,
-              totalBounty: prev.rapSheet.totalBounty + ev.bonusBounty,
+              totalBounty: prev.rapSheet.totalBounty + bonusBounty,
+            },
+          };
+        });
+      },
+      onSpeedTrapHit: (trap) => {
+        commitCareer((prev) => {
+          const mult = getDifficultyConfig(prev.difficulty).rewardMult;
+          const ev = evaluateMilestones(prev, { speedCamera: trap.speedMph });
+          const cashGain = Math.round(trap.cashReward * mult);
+          const bountyGain = Math.round((trap.bountyReward + ev.bonusBounty) * mult);
+          const repGain = Math.round((trap.beaten ? 1200 : 400) * mult);
+          const prevCleared = prev.speedTrapsCleared ?? [];
+          const nextCleared =
+            trap.beaten && !prevCleared.includes(trap.id)
+              ? [...prevCleared, trap.id]
+              : prevCleared;
+          if (ev.newlyCompletedLabels.length > 0) {
+            engineRef.current?.showBanner(
+              `MILESTONE CLEARED · ${ev.newlyCompletedLabels[0].toUpperCase()}`,
+              'emerald',
+              3.0,
+            );
+          }
+          return {
+            ...prev,
+            cash: prev.cash + cashGain,
+            bounty: prev.bounty + bountyGain,
+            rep: prev.rep + repGain,
+            speedTrapsCleared: nextCleared,
+            completedMilestoneIds: ev.updatedIds,
+            rapSheet: {
+              ...prev.rapSheet,
+              totalBounty: prev.rapSheet.totalBounty + bountyGain,
+            },
+          };
+        });
+      },
+      onDriftZoneCleared: (zone) => {
+        commitCareer((prev) => {
+          const mult = getDifficultyConfig(prev.difficulty).rewardMult;
+          const ev = evaluateMilestones(prev, { driftZone: zone.score });
+          const cashGain = Math.round(zone.cashReward * mult);
+          const bountyGain = Math.round((zone.bountyReward + ev.bonusBounty) * mult);
+          const repGain = Math.round(1500 * mult);
+          const prevCleared = prev.driftZonesCleared ?? [];
+          const nextCleared = prevCleared.includes(zone.id)
+            ? prevCleared
+            : [...prevCleared, zone.id];
+          if (ev.newlyCompletedLabels.length > 0) {
+            engineRef.current?.showBanner(
+              `MILESTONE CLEARED · ${ev.newlyCompletedLabels[0].toUpperCase()}`,
+              'emerald',
+              3.0,
+            );
+          }
+          return {
+            ...prev,
+            cash: prev.cash + cashGain,
+            bounty: prev.bounty + bountyGain,
+            rep: prev.rep + repGain,
+            driftZonesCleared: nextCleared,
+            bestDriftScore: Math.max(prev.bestDriftScore ?? 0, zone.score),
+            completedMilestoneIds: ev.updatedIds,
+            rapSheet: {
+              ...prev.rapSheet,
+              totalBounty: prev.rapSheet.totalBounty + bountyGain,
+            },
+          };
+        });
+      },
+      onStuntJumpLanded: (jumpDistM, points) => {
+        commitCareer((prev) => {
+          const mult = getDifficultyConfig(prev.difficulty).rewardMult;
+          const ev = evaluateMilestones(prev, { stuntJump: jumpDistM });
+          const cashGain = Math.round(Math.max(400, jumpDistM * 35) * mult);
+          const bountyGain = Math.round((Math.max(500, points) + ev.bonusBounty) * mult);
+          const repGain = Math.round(Math.max(350, Math.round(jumpDistM * 18)) * mult);
+          if (ev.newlyCompletedLabels.length > 0) {
+            engineRef.current?.showBanner(
+              `MILESTONE CLEARED · ${ev.newlyCompletedLabels[0].toUpperCase()}`,
+              'emerald',
+              3.0,
+            );
+          }
+          return {
+            ...prev,
+            cash: prev.cash + cashGain,
+            bounty: prev.bounty + bountyGain,
+            rep: prev.rep + repGain,
+            stuntJumpsCompleted: (prev.stuntJumpsCompleted ?? 0) + 1,
+            completedMilestoneIds: ev.updatedIds,
+            rapSheet: {
+              ...prev.rapSheet,
+              totalBounty: prev.rapSheet.totalBounty + bountyGain,
+            },
+          };
+        });
+      },
+      onBillboardSmashed: (bb) => {
+        commitCareer((prev) => {
+          const mult = getDifficultyConfig(prev.difficulty).rewardMult;
+          const prevList = prev.billboardsSmashed ?? [];
+          const nextList = prevList.includes(bb.id) ? prevList : [...prevList, bb.id];
+          const cashGain = Math.round(bb.cashReward * mult);
+          const bountyGain = Math.round(bb.bountyReward * mult);
+          const repGain = Math.round(bb.repReward * mult);
+          return {
+            ...prev,
+            cash: prev.cash + cashGain,
+            bounty: prev.bounty + bountyGain,
+            rep: prev.rep + repGain,
+            billboardsSmashed: nextList,
+            stuntJumpsCompleted: (prev.stuntJumpsCompleted ?? 0) + 1,
+            rapSheet: {
+              ...prev.rapSheet,
+              totalBounty: prev.rapSheet.totalBounty + bountyGain,
             },
           };
         });
@@ -368,7 +494,16 @@ export default function App() {
           return;
         }
 
-        // Update Career stats
+        // Update Career stats (scaled by active Fairhaven difficulty mode)
+        const diffMult = getDifficultyConfig(careerRef.current.difficulty).rewardMult;
+        const scaledCash = Math.round(result.cashEarned * diffMult);
+        const scaledBounty = Math.round(result.bountyEarned * diffMult);
+        const scaledResult: RaceFinishResult = {
+          ...result,
+          cashEarned: scaledCash,
+          bountyEarned: scaledBounty,
+        };
+
         commitCareer((prev) => {
           const completedEventIds =
             result.won && !prev.completedEventIds.includes(result.eventId)
@@ -386,12 +521,12 @@ export default function App() {
             result.isBossEvent && result.won && result.bossRank
               ? getRivalIntel(result.bossRank).winRepReward
               : 0;
-          const raceRep = bossRep > 0 ? bossRep : result.won ? 2400 : 450;
+          const raceRep = Math.round((bossRep > 0 ? bossRep : result.won ? 2400 : 450) * diffMult);
 
           return {
             ...prev,
-            cash: prev.cash + result.cashEarned,
-            bounty: prev.bounty + result.bountyEarned,
+            cash: prev.cash + scaledCash,
+            bounty: prev.bounty + scaledBounty,
             rep: prev.rep + raceRep,
             completedEventIds,
             completedChallengeIds,
@@ -399,7 +534,7 @@ export default function App() {
               ...prev.rapSheet,
               racesEntered: prev.rapSheet.racesEntered + 1,
               racesWon: prev.rapSheet.racesWon + (result.won ? 1 : 0),
-              totalBounty: prev.rapSheet.totalBounty + result.bountyEarned,
+              totalBounty: prev.rapSheet.totalBounty + scaledBounty,
             },
           };
         });
@@ -441,11 +576,12 @@ export default function App() {
           }
         }
 
-        setOverlay({ kind: 'raceResult', result });
+        setOverlay({ kind: 'raceResult', result: scaledResult });
       },
       onPursuitEnd: (rawResult) => {
         let finalResult = { ...rawResult };
         commitCareer((prev) => {
+          const diffMult = getDifficultyConfig(prev.difficulty).rewardMult;
           const active = getActiveCar(prev);
           let cash = prev.cash;
           let passes = prev.getOutOfJailPasses;
@@ -474,11 +610,15 @@ export default function App() {
               })
             : { updatedIds: prev.completedMilestoneIds, bonusBounty: 0, newlyCompletedLabels: [] };
 
+          const scaledPursuitBounty = Math.round(
+            (rawResult.bountyEarned + evalM.bonusBounty) * diffMult,
+          );
+
           finalResult = {
             ...rawResult,
             usedPass,
             strikeAdded,
-            bountyEarned: rawResult.bountyEarned + evalM.bonusBounty,
+            bountyEarned: scaledPursuitBounty,
             milestonesCompleted: evalM.newlyCompletedLabels,
           };
 
@@ -540,7 +680,8 @@ export default function App() {
       overlay.kind !== 'storyIntro' &&
       overlay.kind !== 'starterPick' &&
       overlay.kind !== 'act2Cutscene' &&
-      overlay.kind !== 'blacklistReveal'
+      overlay.kind !== 'blacklistReveal' &&
+      overlay.kind !== 'promo'
     ) {
       engineRef.current?.rebuildPlayerCar(activeCar);
     }
@@ -550,6 +691,22 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setDefeatedBlacklistRanks(career.defeatedRanks, career.currentTargetRank);
   }, [career.defeatedRanks, career.currentTargetRank]);
+
+  // Keep engine difficulty synced with career setting
+  useEffect(() => {
+    engineRef.current?.setDifficulty(career.difficulty ?? 'cruiser');
+  }, [career.difficulty]);
+
+  const handleSetDifficulty = useCallback(
+    (mode: DifficultyMode) => {
+      engineRef.current?.setDifficulty(mode);
+      commitCareer((prev) => ({
+        ...prev,
+        difficulty: mode,
+      }));
+    },
+    [commitCareer],
+  );
 
   // Track Opening Shakedown Mission objectives live while driving
   useEffect(() => {
@@ -1106,12 +1263,35 @@ export default function App() {
         <LoadingScreen onComplete={handleLoadingComplete} />
       )}
 
+      {overlay.kind === 'promo' && (
+        <PromoTrailerOverlay
+          activeSpec={activeSpec}
+          onChangeShot={(shotIndex) => {
+            engineRef.current?.setPromoShot(shotIndex);
+          }}
+          onPlayNow={() => {
+            commitCareer((prev) => ({ ...prev, promoSeen: true }));
+            handleStartCareer();
+          }}
+          onSkip={() => {
+            commitCareer((prev) => ({ ...prev, promoSeen: true }));
+            setOverlay({ kind: 'title' });
+          }}
+        />
+      )}
+
       {overlay.kind === 'title' && (
         <TitleScreen
           career={career}
           activeSpec={activeSpec}
           weatherMode={liveWeatherMode}
+          difficulty={career.difficulty ?? 'cruiser'}
+          onSetDifficulty={handleSetDifficulty}
           onSetWeatherMode={handleSetWeatherMode}
+          onWatchPromo={() => {
+            engineRef.current?.sound.unlock();
+            setOverlay({ kind: 'promo' });
+          }}
           onContinueCareer={handleStartCareer}
           onNewCareer={() => {
             handleResetCareer();
@@ -1405,6 +1585,8 @@ export default function App() {
       {overlay.kind === 'pause' && (
         <PauseModal
           muted={muted}
+          difficulty={career.difficulty ?? 'cruiser'}
+          onSetDifficulty={handleSetDifficulty}
           onResume={() => setOverlay({ kind: 'playing' })}
           onToggleMute={handleToggleMute}
           onOpenSafehouse={() => setOverlay({ kind: 'safehouse', tab: 'blacklist' })}

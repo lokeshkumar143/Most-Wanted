@@ -58,7 +58,7 @@ export function GameLogo({ size = 'sm', section }: GameLogoProps) {
         <GameEmblem size={60} />
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-[10px] font-mono-num tracking-[0.26em] text-[#8A909E] uppercase mb-1">
-            <span>ROCKPORT CIRCUIT</span>
+            <span>FAIRHAVEN CITY</span>
             <span className="text-white/20" aria-hidden="true">
               /
             </span>
@@ -69,7 +69,7 @@ export function GameLogo({ size = 'sm', section }: GameLogoProps) {
               REDLINE
             </h1>
             <span className="font-display font-semibold text-2xl sm:text-3xl md:text-4xl leading-[0.88] tracking-[0.14em] text-[#E62E2D] uppercase">
-              ROCKPORT
+              FAIRHAVEN
             </span>
           </div>
         </div>
@@ -86,7 +86,7 @@ export function GameLogo({ size = 'sm', section }: GameLogoProps) {
             REDLINE
           </span>
           <span className="font-display font-semibold text-xs tracking-[0.16em] text-[#E62E2D] uppercase">
-            {section ?? 'ROCKPORT'}
+            {section ?? 'FAIRHAVEN'}
           </span>
         </div>
       </div>
@@ -104,7 +104,7 @@ export function GameLogo({ size = 'sm', section }: GameLogoProps) {
           /
         </span>
         <span className="font-display font-semibold text-xs tracking-[0.16em] text-[#E62E2D] uppercase">
-          {section ?? 'ROCKPORT'}
+          {section ?? 'FAIRHAVEN'}
         </span>
       </div>
     </div>

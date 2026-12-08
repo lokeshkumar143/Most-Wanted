@@ -107,7 +107,7 @@ export const BlacklistRevealOverlay: React.FC<BlacklistRevealOverlayProps> = ({
         <div className="flex items-center gap-3">
           <Crosshair className="w-4 h-4 text-[#E62E2D]" />
           <span className="font-display font-bold text-base uppercase tracking-[0.14em] text-[#F4F5F7]">
-            ROCKPORT BLACKLIST 15
+            FAIRHAVEN BLACKLIST 15
           </span>
           <span className="text-white/20 hidden sm:inline">|</span>
           <span className="font-mono-num text-[10px] uppercase tracking-[0.18em] text-[#8A909E] hidden sm:inline">
@@ -230,7 +230,7 @@ export const BlacklistRevealOverlay: React.FC<BlacklistRevealOverlayProps> = ({
                   MIA TOWNSEND · BRIEFING
                 </div>
                 {phase === 'locked'
-                  ? '“Razor sits at #01 with your M3 GTR. Start at the bottom—take out #15 Sonny in Rosewood and climb every rung.”'
+                  ? '“Razor sits at #01 with your M3 GTR. Start at the bottom—take out #15 Sonny on the Hillside Switchbacks and climb every rung.”'
                   : `“${focusedRival.bio}”`}
               </div>
             </div>
@@ -259,7 +259,7 @@ export const BlacklistRevealOverlay: React.FC<BlacklistRevealOverlayProps> = ({
             ) : (
               <div className="flex items-center gap-2 font-mono-num text-[10px] uppercase tracking-[0.18em] text-[#8A909E]">
                 <Flame className="w-3.5 h-3.5 text-[#E62E2D]" />
-                <span>COMPILING ROCKPORT RIVAL PROFILES...</span>
+                <span>COMPILING FAIRHAVEN RIVAL PROFILES...</span>
               </div>
             )}
           </div>
