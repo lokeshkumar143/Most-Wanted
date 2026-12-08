@@ -17,7 +17,15 @@ export type BodyKitStyle = 'stock' | 'street' | 'widebody';
 export type FrontSplitterStyle = 'stock' | 'carbon' | 'race';
 export type HoodStyle = 'stock' | 'vented' | 'carbon';
 export type RimStyle = 'stock' | 'mesh' | 'fiveSpoke' | 'deepDish';
-export type GarageCameraAngle = 'orbit' | 'front' | 'side' | 'rear';
+export type GarageCameraAngle =
+  | 'orbit'
+  | 'front'
+  | 'side'
+  | 'rear'
+  | 'wheels'
+  | 'hood'
+  | 'exhaust'
+  | 'body';
 export type GarageFeedbackCue =
   | 'paint'
   | 'wheels'

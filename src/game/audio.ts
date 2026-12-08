@@ -541,6 +541,40 @@ export class SoundEngine {
     osc.stop(now + 0.26);
   }
 
+  /** Crisp minimal mechanical tick for AAA menu hover & carousel navigation */
+  public playUiTick() {
+    if (!this.started || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1480, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.024);
+    g.gain.setValueAtTime(0.038, now);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.028);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.032);
+  }
+
+  /** Refined two-tone tactile click for AAA menu selection & part equip */
+  public playUiConfirm() {
+    if (!this.started || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(760, now);
+    osc.frequency.exponentialRampToValueAtTime(1180, now + 0.055);
+    g.gain.setValueAtTime(0.06, now);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.075);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  }
+
   public dispose() {
     try {
       this.engineOsc1?.stop();

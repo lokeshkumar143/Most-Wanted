@@ -3,9 +3,22 @@
 
 @layer base {
   :root {
-    --font-display: 'Barlow Condensed', sans-serif;
+    --font-display: 'Rajdhani', 'Barlow Condensed', sans-serif;
     --font-sans: 'Manrope', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
+
+    /* AAA Motorsport Visual Design Tokens */
+    --bg-obsidian: #0B0C0E;
+    --bg-glass: rgba(15, 17, 21, 0.72);
+    --bg-glass-dense: rgba(11, 12, 14, 0.84);
+    --text-titanium: #F4F5F7;
+    --text-slate: #8A909E;
+    --accent-crimson: #E62E2D;
+    --accent-amber: #F59E0B;
+    --accent-emerald: #10B981;
+    --hairline: rgba(255, 255, 255, 0.1);
+    --hairline-strong: rgba(255, 255, 255, 0.18);
+    --ease-motorsport: cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   html,
@@ -16,14 +29,15 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #07090e;
-    color: #f8fafc;
+    background-color: var(--bg-obsidian);
+    color: var(--text-titanium);
     font-family: var(--font-sans);
   }
 }
 
 .font-display {
   font-family: var(--font-display);
+  letter-spacing: 0.03em;
 }
 
 .font-mono-num {
@@ -31,21 +45,195 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Smoked Glass Panel & Hairline Architecture */
+.glass-panel {
+  background: rgba(15, 17, 21, 0.72);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.glass-panel-dense {
+  background: rgba(11, 12, 14, 0.86);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.glass-strip {
+  background: rgba(11, 12, 14, 0.78);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* Sharp 4px & 8px Micro-Chamfers */
+.chamfer-4 {
+  clip-path: polygon(
+    4px 0,
+    100% 0,
+    100% calc(100% - 4px),
+    calc(100% - 4px) 100%,
+    0 100%,
+    0 4px
+  );
+}
+
+.chamfer-6 {
+  clip-path: polygon(
+    6px 0,
+    100% 0,
+    100% calc(100% - 6px),
+    calc(100% - 6px) 100%,
+    0 100%,
+    0 6px
+  );
+}
+
+.chamfer-8 {
+  clip-path: polygon(
+    8px 0,
+    100% 0,
+    100% calc(100% - 8px),
+    calc(100% - 8px) 100%,
+    0 100%,
+    0 8px
+  );
+}
+
+/* Precision Angled Corner Brackets (1px hairline ticks) */
+.corner-brackets {
+  position: relative;
+}
+
+.corner-brackets::before,
+.corner-brackets::after {
+  content: '';
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.corner-brackets::before {
+  top: -1px;
+  left: -1px;
+  border-top: 1px solid rgba(244, 245, 247, 0.55);
+  border-left: 1px solid rgba(244, 245, 247, 0.55);
+}
+
+.corner-brackets::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 1px solid rgba(230, 46, 45, 0.85);
+  border-right: 1px solid rgba(230, 46, 45, 0.85);
+}
+
+/* Staggered Motorsport Panel Reveal Keyframes */
+@keyframes aaa-slide-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes aaa-slide-right {
+  from {
+    opacity: 0;
+    transform: translate3d(-18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes aaa-slide-left {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes aaa-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-slide-up {
+  animation: aaa-slide-up 340ms var(--ease-motorsport) both;
+}
+
+.animate-slide-right {
+  animation: aaa-slide-right 340ms var(--ease-motorsport) both;
+}
+
+.animate-slide-left {
+  animation: aaa-slide-left 360ms var(--ease-motorsport) both;
+}
+
+.animate-fade-in {
+  animation: aaa-fade-in 280ms var(--ease-motorsport) both;
+}
+
+.stagger-1 {
+  animation-delay: 45ms;
+}
+.stagger-2 {
+  animation-delay: 95ms;
+}
+.stagger-3 {
+  animation-delay: 145ms;
+}
+.stagger-4 {
+  animation-delay: 195ms;
+}
+.stagger-5 {
+  animation-delay: 245ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-slide-up,
+  .animate-slide-right,
+  .animate-slide-left,
+  .animate-fade-in {
+    animation: none !important;
+  }
+}
+
+/* 2.5D Tilted Radar Perspective */
+.radar-25d {
+  transform: perspective(560px) rotateX(22deg);
+  transform-origin: center 62%;
+}
+
 /* Precision Motorsport Scrollbars */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(11, 15, 23, 0.92);
+  background: rgba(11, 12, 14, 0.9);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 46, 76, 0.48);
-  border-radius: 3px;
+  background: rgba(230, 46, 45, 0.5);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 46, 76, 0.85);
+  background: rgba(230, 46, 45, 0.9);
 }

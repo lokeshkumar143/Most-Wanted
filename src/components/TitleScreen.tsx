@@ -1,470 +1,432 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   BookOpen,
+  ChevronRight,
   CloudRain,
-  Clock,
   Compass,
-  Film,
-  Flame,
-  Gamepad2,
+  Keyboard,
   Map as MapIcon,
   Moon,
-  Play,
   RotateCcw,
-  ShieldAlert,
+  Sparkles,
   Sun,
-  Trophy,
-  Wrench,
   X,
 } from 'lucide-react';
-import {
-  CareerState,
-  CarSpec,
-  WeatherMode,
-} from '../game/types';
+import { BLACKLIST_RIVALS, getComputedCarStats } from '../game/data';
+import { getActiveCar } from '../game/career';
+import type { CarSpec, CareerState, WeatherMode } from '../game/types';
 import { GameLogo } from './GameLogo';
+import { TopStatusStrip } from './TopStatusStrip';
 
 interface TitleScreenProps {
   career: CareerState;
   activeSpec: CarSpec;
-  weatherMode: WeatherMode;
-  onSetWeatherMode: (mode: WeatherMode) => void;
+  weatherMode?: WeatherMode;
+  onSetWeatherMode?: (mode: WeatherMode) => void;
   onContinueCareer: () => void;
   onNewCareer: () => void;
   onFreeRoam: () => void;
   onOpenGarage: () => void;
+  onOpenCarLot?: () => void;
   onOpenBlacklist: () => void;
   onOpenStoryIntro: () => void;
   onOpenChallenges: () => void;
   onOpenMap: () => void;
+  onUiHover?: () => void;
+  onUiConfirm?: () => void;
 }
 
-const WEATHER_OPTIONS: Array<{
-  mode: WeatherMode;
-  label: string;
-  desc: string;
-  icon: 'sun' | 'moon' | 'rain' | 'auto';
-}> = [
-  { mode: 'day', label: 'Day', desc: 'Clear Sun', icon: 'sun' },
-  { mode: 'night', label: 'Night', desc: 'Neon & Wet', icon: 'moon' },
-  { mode: 'rain', label: 'Rain', desc: 'Storm Grip', icon: 'rain' },
-  { mode: 'auto', label: 'Auto', desc: 'Live Cycle', icon: 'auto' },
-];
+const ITEM_HEIGHT = 56;
 
-export const TitleScreen: React.FC<TitleScreenProps> = ({
+export function TitleScreen({
   career,
   activeSpec,
-  weatherMode,
+  weatherMode = 'auto',
   onSetWeatherMode,
   onContinueCareer,
   onNewCareer,
   onFreeRoam,
   onOpenGarage,
+  onOpenCarLot,
   onOpenBlacklist,
   onOpenStoryIntro,
   onOpenChallenges,
   onOpenMap,
-}) => {
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [legendOpen, setLegendOpen] = useState(false);
+  onUiHover,
+  onUiConfirm,
+}: TitleScreenProps) {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [showControls, setShowControls] = useState(false);
 
-  const hasSavedCareer = career.started;
+  const activeCar = getActiveCar(career);
+  const stats = getComputedCarStats(activeSpec, activeCar.upgrades);
+  const currentTarget =
+    BLACKLIST_RIVALS.find((r) => r.rank === career.currentTargetRank) ?? BLACKLIST_RIVALS[0];
+
+  const menuItems = [
+    {
+      id: 'career',
+      label: career.started ? 'CONTINUE CAREER' : 'START CAREER',
+      meta: career.started
+        ? `TARGET #${String(currentTarget.rank).padStart(2, '0')} · ${currentTarget.alias.toUpperCase()}`
+        : 'PROLOGUE · PINK-SLIP SHOWDOWN',
+      action: () => {
+        onUiConfirm?.();
+        onContinueCareer();
+      },
+    },
+    {
+      id: 'blacklist',
+      label: 'BLACKLIST 15',
+      meta: `${career.defeatedRanks.length} / 15 DEFEATED · RIVAL DOSSIERS`,
+      action: () => {
+        onUiConfirm?.();
+        onOpenBlacklist();
+      },
+    },
+    {
+      id: 'garage',
+      label: 'SAFEHOUSE / GARAGE',
+      meta: `${activeSpec.brand.toUpperCase()} ${activeSpec.name.toUpperCase()} · ${stats.topSpeed} MPH`,
+      action: () => {
+        onUiConfirm?.();
+        onOpenGarage();
+      },
+    },
+    {
+      id: 'carlot',
+      label: 'CAR LOT',
+      meta: `${career.ownedCars.length} OWNED · $${career.cash.toLocaleString()} AVAILABLE`,
+      action: () => {
+        onUiConfirm?.();
+        if (onOpenCarLot) onOpenCarLot();
+        else onOpenGarage();
+      },
+    },
+    {
+      id: 'freeroam',
+      label: 'FREE ROAM',
+      meta: 'OPEN-WORLD ROCKPORT · CRUISING & PURSUITS',
+      action: () => {
+        onUiConfirm?.();
+        onFreeRoam();
+      },
+    },
+  ];
+
+  const envOptions: Array<{
+    id: WeatherMode;
+    label: string;
+    icon: typeof Sun;
+  }> = [
+    { id: 'day', label: 'DAY', icon: Sun },
+    { id: 'night', label: 'NIGHT', icon: Moon },
+    { id: 'rain', label: 'RAIN', icon: CloudRain },
+    { id: 'auto', label: 'AUTO', icon: Sparkles },
+  ];
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 text-white select-none">
-      {/* Subtle dark edge gradients framing the center 3D underground garage showcase */}
+    <div className="fixed inset-0 z-40 pointer-events-none flex flex-col justify-between overflow-hidden">
+      {/* Subtle Edge Vignette preserving full live-3D vehicle legibility */}
       <div
-        className="pointer-events-none fixed inset-0 -z-10"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(ellipse 56% 52% at 50% 48%, rgba(5,7,12,0) 35%, rgba(5,7,12,0.72) 100%)',
+            'linear-gradient(90deg, rgba(11,12,14,0.86) 0%, rgba(11,12,14,0.48) 36%, rgba(11,12,14,0.06) 66%, rgba(11,12,14,0.42) 100%), linear-gradient(180deg, rgba(11,12,14,0.5) 0%, transparent 24%, transparent 74%, rgba(11,12,14,0.82) 100%)',
         }}
       />
 
-      {/* TOP BAR: Game Title / Active Car (Left) + Environment Selector & Controls Modal (Right) */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        {/* Top-Left Brand + Active Ride Strip */}
-        <div className="pointer-events-auto ml-20 sm:ml-24 flex flex-col gap-2">
-          <div className="flex items-center gap-3">
-            <GameLogo size="md" />
+      {/* Edge-to-Edge 48px Minimal Top Status Strip */}
+      <TopStatusStrip
+        alias={career.driverCallsign || 'PHANTOM'}
+        currentRank={career.currentTargetRank}
+        defeatedCount={career.defeatedRanks.length}
+        cash={career.cash}
+        heatLevel={activeCar.heatLevel || 1}
+        leftSlot={<GameLogo size="sm" section="ROCKPORT" />}
+        rightSlot={
+          <div className="flex items-center h-full">
+            {onSetWeatherMode && (
+              <div className="hidden lg:flex items-center border-l border-white/10 pl-3 pr-2 h-full gap-0.5">
+                {envOptions.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = weatherMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onMouseEnter={() => onUiHover?.()}
+                      onClick={() => {
+                        onUiConfirm?.();
+                        onSetWeatherMode(opt.id);
+                      }}
+                      className={`px-2 py-1 text-[10px] font-mono-num tracking-[0.14em] uppercase flex items-center gap-1 transition-colors cursor-pointer ${
+                        active
+                          ? 'text-[#F4F5F7] bg-white/10'
+                          : 'text-[#8A909E] hover:text-[#F4F5F7]'
+                      }`}
+                    >
+                      <Icon className={`w-3 h-3 ${active ? 'text-[#E62E2D]' : ''}`} />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onMouseEnter={() => onUiHover?.()}
+              onClick={() => {
+                onUiConfirm?.();
+                setShowControls(true);
+              }}
+              className="h-full px-3 sm:px-4 border-l border-white/10 flex items-center gap-1.5 text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#8A909E] hover:text-[#F4F5F7] hover:bg-white/[0.04] transition-colors cursor-pointer"
+            >
+              <Keyboard className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">CONTROLS</span>
+            </button>
           </div>
-          <div className="-skew-x-6 border-l-4 border-cyan-400 bg-zinc-950/90 border-y border-r border-zinc-800 px-3.5 py-1.5 shadow-lg">
-            <div className="skew-x-6 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
-              <span className="font-mono-num font-black uppercase tracking-widest text-amber-300">
-                {career.driverCallsign}
-              </span>
-              <span className="text-zinc-600">|</span>
-              <span className="font-black uppercase tracking-wider text-white">
+        }
+      />
+
+      {/* Main Stage: Left-Aligned Editorial Navigation leaving Center-Right Open for Live 3D Car */}
+      <div className="relative z-10 flex-1 flex items-center px-6 sm:px-10 lg:px-14">
+        <div className="pointer-events-auto w-full max-w-[390px] flex flex-col gap-7 animate-slide-right">
+          <div>
+            <GameLogo size="hero" />
+            <div className="mt-3 flex items-center gap-2.5 text-[11px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E]">
+              <span>ACTIVE RIDE</span>
+              <span className="text-white/20">/</span>
+              <span className="text-[#F4F5F7] font-semibold">
                 {activeSpec.brand} {activeSpec.name}
               </span>
-              <span className="text-zinc-600">|</span>
-              <span className="font-mono-num font-bold text-amber-400">
-                ${career.cash.toLocaleString()}
-              </span>
-              <span className="text-zinc-600">|</span>
-              <span className="font-mono-num font-bold text-[#c8ff00]">
-                {career.rep.toLocaleString()} REP
-              </span>
-              <span className="text-zinc-600">|</span>
-              <span className="font-mono-num font-bold text-cyan-300">
-                {career.currentTargetRank > 0
-                  ? `BLACKLIST #${career.currentTargetRank}`
-                  : 'MOST WANTED #1'}
-              </span>
             </div>
           </div>
-        </div>
 
-        {/* Top-Right Environment Selector + Controls & Map Legend Button */}
-        <div className="pointer-events-auto flex flex-col items-end gap-2">
-          <div className="-skew-x-6 border border-zinc-800 bg-zinc-950/92 p-1.5 shadow-xl">
-            <div className="skew-x-6 flex items-center gap-1">
-              <span className="hidden sm:inline px-2 text-[10px] font-black uppercase tracking-[0.2em] text-zinc-400">
-                ENVIRONMENT
-              </span>
-              {WEATHER_OPTIONS.map((opt) => {
-                const active = weatherMode === opt.mode;
-                const Icon =
-                  opt.icon === 'sun'
-                    ? Sun
-                    : opt.icon === 'moon'
-                      ? Moon
-                      : opt.icon === 'rain'
-                        ? CloudRain
-                        : Clock;
-                return (
-                  <button
-                    key={opt.mode}
-                    type="button"
-                    onClick={() => onSetWeatherMode(opt.mode)}
-                    className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-black uppercase tracking-wider transition-colors ${
-                      active
-                        ? opt.mode === 'day'
-                          ? 'bg-amber-400 text-black'
-                          : 'bg-cyan-400 text-black'
-                        : 'bg-zinc-900/90 text-zinc-300 hover:bg-zinc-800 hover:text-white'
+          {/* Vertical Menu with Smooth Sliding Crimson Indicator Bar */}
+          <nav aria-label="Main Navigation" className="relative border-l border-white/10 pl-0">
+            <div
+              aria-hidden="true"
+              className="absolute left-[-1px] top-0 w-[2px] bg-[#E62E2D] transition-transform duration-300"
+              style={{
+                height: `${ITEM_HEIGHT}px`,
+                transform: `translate3d(0, ${activeIndex * ITEM_HEIGHT}px, 0)`,
+                transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
+              }}
+            />
+
+            {menuItems.map((item, idx) => {
+              const isSelected = activeIndex === idx;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onMouseEnter={() => {
+                    if (activeIndex !== idx) {
+                      setActiveIndex(idx);
+                      onUiHover?.();
+                    }
+                  }}
+                  onFocus={() => setActiveIndex(idx)}
+                  onClick={item.action}
+                  style={{ height: `${ITEM_HEIGHT}px` }}
+                  className={`group w-full flex items-center justify-between pl-5 pr-4 text-left border-b border-white/[0.06] transition-all duration-200 cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#0F1115]/75 backdrop-blur-md text-[#F4F5F7]'
+                      : 'text-[#8A909E] hover:text-[#F4F5F7]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div
+                      className={`font-display font-bold text-xl sm:text-2xl uppercase tracking-[0.08em] leading-none transition-transform duration-200 ${
+                        isSelected ? 'translate-x-1 text-[#F4F5F7]' : 'text-[#F4F5F7]/75'
+                      }`}
+                    >
+                      {item.label}
+                    </div>
+                    <div className="mt-1 font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#8A909E] truncate">
+                      {item.meta}
+                    </div>
+                  </div>
+                  <ChevronRight
+                    className={`w-4 h-4 shrink-0 transition-all duration-200 ${
+                      isSelected
+                        ? 'text-[#E62E2D] translate-x-0.5 opacity-100'
+                        : 'text-white/25 opacity-60'
                     }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span>{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+                  />
+                </button>
+              );
+            })}
+          </nav>
 
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          {/* Discreet Secondary Utility Strip */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#8A909E]">
             <button
               type="button"
-              onClick={onOpenStoryIntro}
-              className="-skew-x-6 border border-zinc-700 bg-zinc-950/92 px-3 py-1.5 text-[11px] font-black uppercase tracking-[0.16em] text-zinc-200 transition-colors hover:border-[#ff2e4c] hover:text-rose-300 cursor-pointer"
+              onMouseEnter={() => onUiHover?.()}
+              onClick={() => {
+                onUiConfirm?.();
+                onOpenStoryIntro();
+              }}
+              className="inline-flex items-center gap-1.5 hover:text-[#F4F5F7] transition-colors cursor-pointer"
             >
-              <span className="skew-x-6 flex items-center gap-1.5">
-                <Film className="h-3.5 w-3.5 text-[#ff2e4c]" />
-                Driver Prologue
-              </span>
+              <BookOpen className="w-3 h-3 text-[#F59E0B]" />
+              <span>PROLOGUE</span>
             </button>
+            <span className="text-white/15">|</span>
             <button
               type="button"
-              onClick={() => setLegendOpen(true)}
-              className="-skew-x-6 border border-zinc-700 bg-zinc-950/92 px-3 py-1.5 text-[11px] font-black uppercase tracking-[0.16em] text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-300 cursor-pointer"
+              onMouseEnter={() => onUiHover?.()}
+              onClick={() => {
+                onUiConfirm?.();
+                onOpenChallenges();
+              }}
+              className="inline-flex items-center gap-1.5 hover:text-[#F4F5F7] transition-colors cursor-pointer"
             >
-              <span className="skew-x-6 flex items-center gap-1.5">
-                <BookOpen className="h-3.5 w-3.5 text-amber-400" />
-                Controls &amp; Map Legend
-              </span>
+              <Compass className="w-3 h-3 text-[#8A909E]" />
+              <span>CHALLENGES</span>
             </button>
+            <span className="text-white/15">|</span>
             <button
               type="button"
-              onClick={onOpenMap}
-              className="-skew-x-6 border border-zinc-700 bg-zinc-950/92 px-3 py-1.5 text-[11px] font-black uppercase tracking-[0.16em] text-zinc-200 transition-colors hover:border-cyan-400 hover:text-cyan-300 cursor-pointer"
+              onMouseEnter={() => onUiHover?.()}
+              onClick={() => {
+                onUiConfirm?.();
+                onOpenMap();
+              }}
+              className="inline-flex items-center gap-1.5 hover:text-[#F4F5F7] transition-colors cursor-pointer"
             >
-              <span className="skew-x-6 flex items-center gap-1.5">
-                <MapIcon className="h-3.5 w-3.5 text-cyan-400" />
-                City Map
-              </span>
+              <MapIcon className="w-3 h-3 text-[#8A909E]" />
+              <span>CITY MAP</span>
             </button>
-          </div>
-        </div>
-      </div>
-
-      {/* BOTTOM DASHBOARD: Angled Play/Career Actions (Left) + Live Quick Customize Panel (Right) */}
-      <div className="flex flex-col-reverse lg:flex-row items-stretch lg:items-end justify-between gap-4">
-        {/* Bottom-Left: Primary Angled Launch Controls */}
-        <div className="pointer-events-auto flex flex-col gap-2.5 sm:max-w-md w-full">
-          {/* Primary Play / Free Roam CTA */}
-          <button
-            type="button"
-            onClick={onFreeRoam}
-            className="group relative -skew-x-6 overflow-hidden border-2 border-amber-300 bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 px-6 py-4 text-left text-black shadow-[0_12px_35px_rgba(245,158,11,0.38)] transition-transform hover:scale-[1.015] active:scale-[0.99]"
-          >
-            <div className="skew-x-6 flex items-center justify-between gap-4">
-              <div>
-                <div className="text-[10px] font-black uppercase tracking-[0.28em] text-black/70">
-                  OPEN WORLD · ROCKPORT STREETS
-                </div>
-                <div className="mt-0.5 text-2xl font-black italic uppercase tracking-tight">
-                  PLAY / FREE ROAM
-                </div>
-              </div>
-              <div className="flex h-11 w-11 items-center justify-center bg-black/15 transition-transform group-hover:translate-x-1">
-                <Play className="h-6 w-6 fill-black text-black" />
-              </div>
-            </div>
-          </button>
-
-          {/* Dedicated Blacklist Rivals Dossier CTA */}
-          <button
-            type="button"
-            onClick={onOpenBlacklist}
-            className="group relative -skew-x-6 overflow-hidden border-2 border-[#ff2e4c]/90 bg-gradient-to-r from-[#1a090f] via-[#250b14] to-zinc-950 px-5 py-3 text-left text-white shadow-[0_10px_28px_rgba(255,46,76,0.28)] transition-all hover:border-amber-400 hover:scale-[1.01] cursor-pointer"
-          >
-            <div className="skew-x-6 flex items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 text-[10px] font-mono-num font-black uppercase tracking-[0.22em] text-[#ff2e4c]">
-                  <ShieldAlert className="h-3.5 w-3.5" />
-                  <span>LIVE DOSSIER · {career.defeatedRanks.length}/15 DEFEATED</span>
-                </div>
-                <div className="mt-0.5 text-lg font-black italic uppercase tracking-tight text-white">
-                  BLACKLIST RIVALS
-                </div>
-                <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
-                  Live Activity Feeds · Rival Specs · Boss Showdowns
-                </div>
-              </div>
-              <div className="flex h-10 px-2.5 items-center justify-center border border-[#ff2e4c]/60 bg-[#ff2e4c]/15 font-mono-num text-sm font-black text-amber-300">
-                #{career.currentTargetRank > 0 ? career.currentTargetRank : 1}
-              </div>
-            </div>
-          </button>
-
-          {/* Secondary Mode Strip */}
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={hasSavedCareer ? onContinueCareer : onNewCareer}
-              className="-skew-x-6 border border-zinc-700 bg-zinc-950/92 px-3 py-2.5 text-left transition-colors hover:border-cyan-400 hover:bg-zinc-900"
-            >
-              <div className="skew-x-6">
-                <div className="flex items-center gap-1.5 text-cyan-400">
-                  <Flame className="h-3.5 w-3.5" />
-                  <span className="text-[10px] font-black uppercase tracking-[0.18em]">
-                    {hasSavedCareer ? 'RESUME' : 'STORY'}
-                  </span>
-                </div>
-                <div className="mt-0.5 text-xs font-black uppercase tracking-wide text-white">
-                  Career
-                </div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenGarage}
-              className="-skew-x-6 border border-zinc-700 bg-zinc-950/92 px-3 py-2.5 text-left transition-colors hover:border-amber-400 hover:bg-zinc-900"
-            >
-              <div className="skew-x-6">
-                <div className="flex items-center gap-1.5 text-amber-400">
-                  <Wrench className="h-3.5 w-3.5" />
-                  <span className="text-[10px] font-black uppercase tracking-[0.18em]">
-                    SAFEHOUSE
-                  </span>
-                </div>
-                <div className="mt-0.5 text-xs font-black uppercase tracking-wide text-white">
-                  Full Garage
-                </div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenChallenges}
-              className="-skew-x-6 border border-zinc-700 bg-zinc-950/92 px-3 py-2.5 text-left transition-colors hover:border-emerald-400 hover:bg-zinc-900"
-            >
-              <div className="skew-x-6">
-                <div className="flex items-center gap-1.5 text-emerald-400">
-                  <Trophy className="h-3.5 w-3.5" />
-                  <span className="text-[10px] font-black uppercase tracking-[0.18em]">
-                    EVENTS
-                  </span>
-                </div>
-                <div className="mt-0.5 text-xs font-black uppercase tracking-wide text-white">
-                  Challenges
-                </div>
-              </div>
-            </button>
-          </div>
-
-          {hasSavedCareer && (
-            <div className="flex items-center gap-2 pl-1">
-              {!confirmReset ? (
+            {career.started && (
+              <>
+                <span className="text-white/15">|</span>
                 <button
                   type="button"
-                  onClick={() => setConfirmReset(true)}
-                  className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-500 transition-colors hover:text-rose-400"
+                  onMouseEnter={() => onUiHover?.()}
+                  onClick={() => {
+                    onUiConfirm?.();
+                    onNewCareer();
+                  }}
+                  className="inline-flex items-center gap-1.5 hover:text-[#E62E2D] transition-colors cursor-pointer"
                 >
-                  <RotateCcw className="h-3 w-3" />
-                  Reset Career Save
+                  <RotateCcw className="w-3 h-3" />
+                  <span>RESET</span>
                 </button>
-              ) : (
-                <div className="flex items-center gap-2 bg-zinc-950/95 border border-rose-500/60 px-3 py-1 text-[11px]">
-                  <span className="font-bold text-rose-300">Wipe save?</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmReset(false);
-                      onNewCareer();
-                    }}
-                    className="bg-rose-600 px-2 py-0.5 font-black uppercase text-white hover:bg-rose-500"
-                  >
-                    Yes
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReset(false)}
-                    className="bg-zinc-800 px-2 py-0.5 font-bold uppercase text-zinc-300 hover:bg-zinc-700"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+              </>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* CONTROLS & MAP LEGEND MODAL */}
-      {legendOpen && (
-        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-          <div className="relative w-full max-w-3xl border border-zinc-700 bg-[#090d16] shadow-2xl">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-zinc-800 px-6 py-4">
-              <div className="flex items-center gap-3">
-                <span className="h-5 w-1.5 -skew-x-12 bg-amber-400" />
-                <div>
-                  <h2 className="text-lg font-black italic uppercase tracking-wider text-white">
-                    CONTROLS &amp; MAP LEGEND
-                  </h2>
-                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-zinc-400">
-                    DRIVING INPUTS · CAMERA MODES · SHORTCUT ROUTES
-                  </p>
+      {/* Bottom Subtle Telemetry Anchor Bar */}
+      <footer className="relative z-10 px-6 sm:px-10 lg:px-14 pb-5 flex items-end justify-between gap-4 pointer-events-none">
+        <div className="hidden sm:flex items-center gap-5 text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E]">
+          <span>
+            BOUNTY <strong className="text-[#F4F5F7]">{career.bounty.toLocaleString()}</strong>
+          </span>
+          <span className="text-white/15">/</span>
+          <span>
+            REP <strong className="text-[#F59E0B]">{(career.rep ?? 0).toLocaleString()}</strong>
+          </span>
+          <span className="text-white/15">/</span>
+          <span>
+            NEXT TARGET{' '}
+            <strong className="text-[#E62E2D]">
+              #{String(currentTarget.rank).padStart(2, '0')} {currentTarget.name.toUpperCase()}
+            </strong>
+          </span>
+        </div>
+
+        <div className="ml-auto glass-panel chamfer-4 px-3.5 py-2 flex items-center gap-4 text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#8A909E]">
+          <span>
+            {activeSpec.brand} {activeSpec.name}
+          </span>
+          <span className="text-white/15">|</span>
+          <span className="text-[#F4F5F7] font-semibold">{stats.topSpeed} MPH</span>
+          <span className="text-white/15">|</span>
+          <span>HANDLING {stats.handling}</span>
+        </div>
+      </footer>
+
+      {/* Controls & Map Legend Smoked-Glass Modal */}
+      {showControls && (
+        <div className="fixed inset-0 z-50 pointer-events-auto bg-[#0B0C0E]/75 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
+          <div className="w-full max-w-2xl glass-panel-dense corner-brackets chamfer-6 overflow-hidden animate-slide-up">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
+              <div>
+                <div className="text-[10px] font-mono-num uppercase tracking-[0.22em] text-[#E62E2D]">
+                  DRIVER BRIEFING
                 </div>
+                <h2 className="font-display font-bold text-2xl uppercase tracking-[0.06em] text-[#F4F5F7]">
+                  CONTROLS &amp; TACTICAL KEYBINDS
+                </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setLegendOpen(false)}
-                className="flex h-8 w-8 items-center justify-center border border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-amber-400 hover:text-white"
+                onClick={() => setShowControls(false)}
+                className="p-2 text-[#8A909E] hover:text-[#F4F5F7] border border-white/10 hover:border-white/25 transition-colors cursor-pointer"
+                aria-label="Close Controls"
               >
-                <X className="h-4 w-4" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Modal Content */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 p-6">
-              {/* Keyboard & Touch Controls */}
-              <div>
-                <div className="mb-3 flex items-center gap-2 text-xs font-black uppercase tracking-[0.22em] text-amber-400">
-                  <Gamepad2 className="h-4 w-4" />
-                  KEYBOARD &amp; CAMERA CONTROLS
+            <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-6 text-xs">
+              <div className="space-y-2.5">
+                <div className="text-[10px] font-mono-num uppercase tracking-[0.2em] text-[#8A909E] pb-1.5 border-b border-white/10">
+                  DRIVING TELEMETRY
                 </div>
-                <div className="space-y-2 text-xs">
-                  {[
-                    ['W / A / S / D  or  Arrows', 'Accelerate, Steer, Brake & Reverse'],
-                    ['Spacebar', 'Handbrake Drift (builds 1.0x–5.0x combo)'],
-                    ['Shift', 'Nitrous Oxide (N2O) Boost'],
-                    ['X', 'Speedbreaker Slow-Motion Cornering'],
-                    ['C', 'Switch Camera (Chase / Hood / Cinematic)'],
-                    ['Mouse Drag · Q / E · Scroll', '360° Free-Look Orbit & Zoom'],
-                    ['R', 'Reset Car Cleanly to Nearest Road'],
-                    ['M / Esc', 'Open World Map / Pause Menu'],
-                  ].map(([key, action]) => (
-                    <div
-                      key={key}
-                      className="flex items-center justify-between gap-3 border border-zinc-800/90 bg-zinc-900/60 px-3 py-2"
-                    >
-                      <span className="font-mono-num text-[11px] font-black text-cyan-300">
-                        {key}
-                      </span>
-                      <span className="text-right text-[11px] text-zinc-300">{action}</span>
-                    </div>
-                  ))}
-                </div>
-                <p className="mt-3 text-[11px] text-zinc-400">
-                  Touch devices also show on-screen steer, throttle, brake, drift, and N2O pedals while driving.
-                </p>
+                {[
+                  ['W / S / A / D', 'Throttle · Brake · Steer'],
+                  ['SPACE', 'Handbrake Drift'],
+                  ['SHIFT', 'Nitrous (N2O) Injection'],
+                  ['X', 'Speedbreaker Focus'],
+                  ['E', 'Drag Manual Upshift'],
+                  ['R', 'Reset Vehicle to Road'],
+                ].map(([key, desc]) => (
+                  <div key={key} className="flex items-center justify-between gap-3">
+                    <span className="font-mono-num text-[11px] font-bold text-[#F4F5F7] px-2 py-0.5 bg-white/[0.06] border border-white/10">
+                      {key}
+                    </span>
+                    <span className="text-[#8A909E] text-right">{desc}</span>
+                  </div>
+                ))}
               </div>
 
-              {/* Rockport Map & Shortcut Legend */}
-              <div>
-                <div className="mb-3 flex items-center gap-2 text-xs font-black uppercase tracking-[0.22em] text-cyan-400">
-                  <Compass className="h-4 w-4" />
-                  ROCKPORT MAP &amp; SHORTCUT ICONS
+              <div className="space-y-2.5">
+                <div className="text-[10px] font-mono-num uppercase tracking-[0.2em] text-[#8A909E] pb-1.5 border-b border-white/10">
+                  NAVIGATION &amp; SYSTEMS
                 </div>
-                <div className="space-y-2.5 text-xs">
-                  {[
-                    {
-                      swatch: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]',
-                      title: 'Alleyway Shortcuts & Breakable Barriers',
-                      detail: 'Glowing amber dashed corridors with smashable wooden barriers and boost pads.',
-                    },
-                    {
-                      swatch: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]',
-                      title: 'B1 / B2 Underground Building Basements',
-                      detail: 'Multi-level illuminated parking garages beneath Downtown — break helicopter lock.',
-                    },
-                    {
-                      swatch: 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.9)]',
-                      title: 'Elevated Downtown Overpasses & GPS Line',
-                      detail: 'Multi-lane expressways, suspension bridges, and active turn-by-turn navigation.',
-                    },
-                    {
-                      swatch: 'bg-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.9)]',
-                      title: 'Industrial Docks & Construction Ramps',
-                      detail: 'Shipping cranes, docked cargo ships, and jumpable ramps granting air-time & N2O.',
-                    },
-                    {
-                      swatch: 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)]',
-                      title: 'Police Cruisers, Rhinos & Pursuits',
-                      detail: 'Red/blue blips on GPS radar. Trigger pursuit breakers or hide in basements to evade.',
-                    },
-                    {
-                      swatch: 'bg-[#ff2e4c] border border-amber-300 shadow-[0_0_8px_rgba(255,46,76,0.9)]',
-                      title: 'Roaming Blacklist Rivals (#1–#15)',
-                      detail: 'Crimson numbered diamonds patrolling their home turf — pull alongside and press E to challenge.',
-                    },
-                    {
-                      swatch: 'bg-yellow-300 shadow-[0_0_8px_rgba(253,224,71,0.9)]',
-                      title: 'Safehouse & Active Race Beacons',
-                      detail: 'Drive into glowing checkpoints or open the World Map to launch events instantly.',
-                    },
-                  ].map((item) => (
-                    <div
-                      key={item.title}
-                      className="flex items-start gap-3 border border-zinc-800/90 bg-zinc-900/60 px-3 py-2"
-                    >
-                      <span className={`mt-1 h-3 w-3 shrink-0 rounded-full ${item.swatch}`} />
-                      <div>
-                        <div className="font-black uppercase tracking-wide text-white text-[11px]">
-                          {item.title}
-                        </div>
-                        <div className="text-[11px] leading-snug text-zinc-400">
-                          {item.detail}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                {[
+                  ['C', 'Cycle Camera Angle'],
+                  ['TAB / M', 'Open Rockport Tactical Map'],
+                  ['G', 'Enter Safehouse Garage'],
+                  ['B', 'Open Blacklist 15 Dossier'],
+                  ['E', 'Enter Nearby Event / Rival'],
+                  ['ESC', 'Pause / Menu'],
+                ].map(([key, desc]) => (
+                  <div key={key} className="flex items-center justify-between gap-3">
+                    <span className="font-mono-num text-[11px] font-bold text-[#F4F5F7] px-2 py-0.5 bg-white/[0.06] border border-white/10">
+                      {key}
+                    </span>
+                    <span className="text-[#8A909E] text-right">{desc}</span>
+                  </div>
+                ))}
               </div>
             </div>
 
-            {/* Footer */}
-            <div className="flex items-center justify-end gap-3 border-t border-zinc-800 px-6 py-3.5">
+            <div className="px-6 py-3.5 border-t border-white/10 flex justify-end">
               <button
                 type="button"
-                onClick={() => setLegendOpen(false)}
-                className="-skew-x-6 bg-amber-400 px-5 py-2 text-xs font-black uppercase tracking-[0.2em] text-black hover:bg-amber-300"
+                onClick={() => setShowControls(false)}
+                className="px-5 py-2 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.12em] chamfer-4 transition-colors cursor-pointer"
               >
-                <span className="skew-x-6 block">GOT IT</span>
+                ACKNOWLEDGE
               </button>
             </div>
           </div>
@@ -472,4 +434,4 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       )}
     </div>
   );
-};
+}

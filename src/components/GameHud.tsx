@@ -899,11 +899,24 @@ export function GameHud({
         </div>
       )}
 
-      {/* TOP BAR: Minimal Utility Strip (Left) | Weather + Fading Zone Banner (Center) | Score Multiplier + Camera Toggle + Pause (Right) */}
+      {/* Subtle Dynamic Speed Vignette intensifying gently above 120 KM/H */}
+      {hud.speedKmh > 115 && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none transition-opacity duration-150"
+          style={{
+            opacity: Math.min(0.68, (hud.speedKmh - 115) / 210),
+            background:
+              'radial-gradient(ellipse at 50% 50%, rgba(11,12,14,0) 56%, rgba(11,12,14,0.82) 100%)',
+          }}
+        />
+      )}
+
+      {/* TOP BAR: Minimal Hairline Utility Strip (Left) | Weather + Zone Banner (Center) | Camera + Pause (Right) */}
       <div className="relative flex items-start justify-between gap-2">
         {/* Top-Left Stack: Minimal Action Bar + Optional Opening Shakedown Objective Card */}
         <div className="flex flex-col items-start gap-2 shrink-0">
-        <div className="pointer-events-auto flex items-center bg-[#090d15]/90 border border-white/12 rounded-lg overflow-hidden divide-x divide-white/10">
+        <div className="pointer-events-auto flex items-center glass-panel chamfer-4 overflow-hidden divide-x divide-white/10">
           <input
             ref={hudUploadInputRef}
             type="file"
@@ -1049,20 +1062,20 @@ export function GameHud({
             {/* Dynamic Day / Night / Rain Weather Toggle Bar */}
             {hud.weather && (
               <div
-                className="pointer-events-auto flex items-center bg-[#090d15]/92 border border-white/14 rounded-lg overflow-hidden divide-x divide-white/10 shadow-lg"
+                className="pointer-events-auto flex items-center glass-panel chamfer-4 overflow-hidden divide-x divide-white/10"
                 title="Switch Time & Weather (Hotkey: T)"
               >
                 <div className="flex items-center gap-1.5 px-2.5 py-1.5 whitespace-nowrap">
                   {hud.weather.isRaining ? (
-                    <CloudRain className="w-3.5 h-3.5 text-sky-400" />
+                    <CloudRain className="w-3.5 h-3.5 text-[#8A909E]" />
                   ) : hud.weather.phase === 'day' ? (
-                    <Sun className="w-3.5 h-3.5 text-amber-300" />
+                    <Sun className="w-3.5 h-3.5 text-[#F59E0B]" />
                   ) : hud.weather.phase === 'sunset' ? (
-                    <Sunset className="w-3.5 h-3.5 text-orange-400" />
+                    <Sunset className="w-3.5 h-3.5 text-[#F59E0B]" />
                   ) : (
-                    <Moon className="w-3.5 h-3.5 text-indigo-300" />
+                    <Moon className="w-3.5 h-3.5 text-[#F4F5F7]" />
                   )}
-                  <span className="text-[11px] font-mono-num font-bold text-[#f8fafc]">
+                  <span className="text-[11px] font-mono-num font-semibold text-[#F4F5F7]">
                     {hud.weather.clockText}
                   </span>
                 </div>
@@ -1070,10 +1083,10 @@ export function GameHud({
                   <div className="flex items-center">
                     {(
                       [
-                        { id: 'day', label: 'Day' },
-                        { id: 'night', label: 'Night' },
-                        { id: 'rain', label: 'Rain' },
-                        { id: 'auto', label: 'Auto' },
+                        { id: 'day', label: 'DAY' },
+                        { id: 'night', label: 'NIGHT' },
+                        { id: 'rain', label: 'RAIN' },
+                        { id: 'auto', label: 'AUTO' },
                       ] as const
                     ).map((opt) => {
                       const active = hud.weather.mode === opt.id;
@@ -1081,16 +1094,10 @@ export function GameHud({
                         <button
                           key={opt.id}
                           onClick={() => onSetWeatherMode(opt.id)}
-                          className={`px-2.5 py-1.5 text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap ${
+                          className={`px-2.5 py-1.5 text-[10px] font-mono-num uppercase tracking-[0.14em] transition-colors cursor-pointer whitespace-nowrap ${
                             active
-                              ? opt.id === 'day'
-                                ? 'bg-amber-400 text-black'
-                                : opt.id === 'night'
-                                  ? 'bg-indigo-400 text-black'
-                                  : opt.id === 'rain'
-                                    ? 'bg-sky-400 text-black'
-                                    : 'bg-cyan-400 text-black'
-                              : 'text-[#94a3b8] hover:text-white hover:bg-white/8'
+                              ? 'bg-[#E62E2D] text-[#F4F5F7] font-bold'
+                              : 'text-[#8A909E] hover:text-[#F4F5F7] hover:bg-white/[0.04]'
                           }`}
                         >
                           {opt.label}
@@ -1102,9 +1109,9 @@ export function GameHud({
               </div>
             )}
 
-            {/* Compact Police Proximity Indicator (shows only when police are nearby or active) */}
+            {/* Compact Police Proximity Indicator */}
             {hud.radarProximity > 0.08 && (
-              <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#12090e]/92 border border-[#ff2e4c]/45 rounded-lg">
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 glass-panel border-[#E62E2D]/50 chamfer-4">
                 <div className="flex items-center gap-[2px]">
                   {Array.from({ length: radarSegments }).map((_, i) => {
                     const distFromCenter =
@@ -1113,57 +1120,42 @@ export function GameHud({
                     return (
                       <span
                         key={`rad_${i}`}
-                        className="w-[4px] h-[6px] rounded-[1px]"
+                        className="w-[3px] h-[7px]"
                         style={{
                           backgroundColor: lit
                             ? distFromCenter >= 5
-                              ? '#ff2e4c'
-                              : '#38bdf8'
-                            : 'rgba(148, 163, 184, 0.2)',
+                              ? '#E62E2D'
+                              : '#F59E0B'
+                            : 'rgba(255, 255, 255, 0.14)',
                         }}
                       />
                     );
                   })}
                 </div>
-                <span className="text-[10px] font-mono-num font-black text-[#ff2e4c]">PD</span>
+                <span className="text-[10px] font-mono-num font-bold text-[#E62E2D]">PD</span>
               </div>
             )}
           </div>
 
-          {/* Smooth Fading Current Zone Banner (Fades in prominently when entering a new district/basement/docks) */}
+          {/* Crisp Editorial Current Zone Hairline Strip */}
           <div
-            className={`transition-all duration-500 flex flex-col items-center ${
-              zoneBannerVisible
-                ? 'opacity-100 translate-y-0'
-                : 'opacity-70 -translate-y-0.5'
+            className={`transition-all duration-400 flex flex-col items-center ${
+              zoneBannerVisible ? 'opacity-100 translate-y-0' : 'opacity-70 -translate-y-0.5'
             }`}
           >
-            <div
-              className={`-skew-x-12 border-x-2 px-5 py-1 shadow-lg transition-colors duration-300 ${
-                zoneBannerVisible
-                  ? displayedZone.toLowerCase().includes('basement')
-                    ? 'bg-[#071a18]/92 border-emerald-400 text-emerald-200'
-                    : displayedZone.toLowerCase().includes('shortcut')
-                      ? 'bg-[#1c1306]/92 border-amber-400 text-amber-200'
-                      : displayedZone.toLowerCase().includes('industrial')
-                        ? 'bg-[#1a1008]/92 border-orange-400 text-orange-200'
-                        : 'bg-[#090d15]/92 border-cyan-400 text-white'
-                  : 'bg-[#090d15]/78 border-white/20 text-slate-300'
-              }`}
-            >
-              <div className="skew-x-12 flex items-center gap-2.5 whitespace-nowrap">
-                <span className="font-display italic font-black text-xs sm:text-sm uppercase tracking-[0.22em]">
-                  {displayedZone}
-                </span>
-                {hud.streetName && (
-                  <>
-                    <span className="text-white/25">·</span>
-                    <span className="text-[10px] font-mono-num uppercase tracking-wider text-slate-400">
-                      {hud.streetName}
-                    </span>
-                  </>
-                )}
-              </div>
+            <div className="glass-panel chamfer-4 px-4 py-1 flex items-center gap-2.5 whitespace-nowrap">
+              <span className="w-1.5 h-1.5 bg-[#E62E2D]" />
+              <span className="font-display font-bold text-xs sm:text-sm uppercase tracking-[0.2em] text-[#F4F5F7]">
+                {displayedZone}
+              </span>
+              {hud.streetName && (
+                <>
+                  <span className="text-white/20">/</span>
+                  <span className="text-[10px] font-mono-num uppercase tracking-[0.14em] text-[#8A909E]">
+                    {hud.streetName}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -1177,48 +1169,48 @@ export function GameHud({
 
           {/* Active Race Telemetry Bar */}
           {hud.race && (
-            <div className="w-full bg-[#090d15]/92 border border-white/14 rounded-xl px-4 py-2.5">
+            <div className="w-full glass-panel corner-brackets chamfer-4 px-4 py-2.5">
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-baseline gap-2.5 min-w-0">
                   {!hud.race.isFinalEscape && !hud.race.isChallenge && hud.race.type !== 'tollbooth' && (
-                    <span className="font-display italic font-extrabold text-2xl leading-none text-[#ff2e4c]">
+                    <span className="font-display font-bold text-2xl leading-none text-[#E62E2D] tabular-nums">
                       {ordinalPos(hud.race.position)}
-                      <span className="text-sm text-[#94a3b8] not-italic">/{hud.race.totalRacers}</span>
+                      <span className="text-xs text-[#8A909E]">/{hud.race.totalRacers}</span>
                     </span>
                   )}
-                  <span className="font-display font-bold text-base tracking-wide text-white uppercase truncate">
+                  <span className="font-display font-bold text-base tracking-[0.08em] text-[#F4F5F7] uppercase truncate">
                     {hud.race.eventName}
                   </span>
                 </div>
-                <span className="font-mono-num font-bold text-sm text-[#c8ff00] shrink-0">
+                <span className="font-mono-num font-bold text-sm text-[#F4F5F7] shrink-0">
                   {hud.race.type === 'tollbooth'
                     ? `${hud.race.timeRemainingSec.toFixed(1)}s`
                     : formatTime(hud.race.elapsedSec)}
                 </span>
               </div>
 
-              <div className="mt-1.5 flex items-center justify-between gap-4 text-xs font-mono-num text-[#cbd5e1]">
+              <div className="mt-1.5 flex items-center justify-between gap-4 text-[11px] font-mono-num text-[#8A909E]">
                 {hud.race.isFinalEscape ? (
                   <>
-                    <span className="text-[#ff2e4c] font-bold">FINAL ESCAPE · OLD ROCKPORT BRIDGE</span>
-                    <span className="text-[#c8ff00]">{formatDist(hud.race.distanceToGoalM)}</span>
+                    <span className="text-[#E62E2D] font-bold">FINAL ESCAPE · OLD ROCKPORT BRIDGE</span>
+                    <span className="text-[#F59E0B]">{formatDist(hud.race.distanceToGoalM)}</span>
                   </>
                 ) : hud.race.isChallenge && hud.race.challengeObjectiveText ? (
                   <>
-                    <span className="truncate text-sky-300">{hud.race.challengeObjectiveText}</span>
-                    <span className="text-[#c8ff00] shrink-0">{hud.race.challengeProgressText}</span>
+                    <span className="truncate text-[#F4F5F7]">{hud.race.challengeObjectiveText}</span>
+                    <span className="text-[#F59E0B] shrink-0">{hud.race.challengeProgressText}</span>
                   </>
                 ) : hud.race.type === 'speedtrap' ? (
                   <>
-                    <span>TOTAL {hud.race.speedtrapTotalMph} MPH</span>
-                    <span className="text-[#94a3b8]">RIVAL {hud.race.bestSpeedtrapRivalMph} MPH</span>
+                    <span className="text-[#F4F5F7]">TOTAL {hud.race.speedtrapTotalMph} MPH</span>
+                    <span>RIVAL {hud.race.bestSpeedtrapRivalMph} MPH</span>
                   </>
                 ) : hud.race.type === 'tollbooth' ? (
                   <>
                     <span>
                       TOLL {hud.race.checkpointIndex}/{hud.race.totalCheckpoints}
                     </span>
-                    <span className="text-[#c8ff00]">{formatDist(hud.race.distanceToGoalM)}</span>
+                    <span className="text-[#F59E0B]">{formatDist(hud.race.distanceToGoalM)}</span>
                   </>
                 ) : (
                   <>
@@ -1230,23 +1222,23 @@ export function GameHud({
                     <span>
                       CHECKPOINT {hud.race.checkpointIndex}/{hud.race.totalCheckpoints}
                     </span>
-                    <span className="text-[#c8ff00]">{formatDist(hud.race.distanceToGoalM)}</span>
+                    <span className="text-[#F59E0B]">{formatDist(hud.race.distanceToGoalM)}</span>
                   </>
                 )}
               </div>
 
               {hud.race.isPrologueSabotage && (
-                <div className="mt-2 pt-1.5 border-t border-[#ff2e4c]/35 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num">
-                  <span className="font-bold text-amber-300 uppercase tracking-wider">
+                <div className="mt-2 pt-1.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-num">
+                  <span className="font-bold text-[#F59E0B] uppercase tracking-[0.14em]">
                     PINK-SLIP STAKES · WINNER TAKES LOSER&apos;S CAR
                   </span>
                   {onSkipPrologue && (
                     <button
                       type="button"
                       onClick={onSkipPrologue}
-                      className="pointer-events-auto border border-zinc-600 bg-zinc-900 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer"
+                      className="pointer-events-auto border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#F4F5F7] hover:border-[#E62E2D] cursor-pointer"
                     >
-                      Skip Prologue
+                      SKIP PROLOGUE
                     </button>
                   )}
                 </div>
@@ -1257,10 +1249,10 @@ export function GameHud({
                   <span
                     className={
                       hud.race.dragShiftZone === 'perfect'
-                        ? 'text-[#c8ff00] font-bold'
+                        ? 'text-[#10B981] font-bold'
                         : hud.race.dragShiftZone === 'overrev'
-                          ? 'text-[#ff2e4c] font-bold'
-                          : 'text-sky-300'
+                          ? 'text-[#E62E2D] font-bold'
+                          : 'text-[#F59E0B]'
                     }
                   >
                     {hud.race.dragShiftFeedback ||
@@ -1270,93 +1262,15 @@ export function GameHud({
                           ? 'REDLINE — SHIFT [E]'
                           : 'HOLD W · PRESS [E] TO SHIFT')}
                   </span>
-                  <span className="text-[#94a3b8]">GEAR {hud.gear}/6</span>
+                  <span className="text-[#8A909E]">GEAR {hud.gear}/6</span>
                 </div>
               )}
             </div>
           )}
 
-          {/* Act 1 Realistic Oil-Line Sabotage Telemetry + Mia Live Radio Callout */}
-          {hud.race?.sabotageTriggered && (hud.race.sabotageStage ?? 0) > 0 && (
-            <div className="w-full space-y-2">
-              <div className="w-full border border-amber-400/60 bg-[#0b0e14]/94 px-3.5 py-2.5 flex items-center gap-3 shadow-lg">
-                <div className="h-11 w-11 shrink-0 overflow-hidden border border-zinc-700 bg-zinc-900">
-                  <img
-                    src={CAST_PORTRAITS.mia}
-                    alt="Mia Townsend Radio"
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover object-top"
-                  />
-                </div>
-                <div className="min-w-0 flex-1 text-left">
-                  <div className="flex items-center gap-1.5 text-[10px] font-mono-num font-bold uppercase tracking-wider text-amber-400">
-                    <Radio className="h-3 w-3 shrink-0" />
-                    <span>MIA TOWNSEND · LIVE RADIO</span>
-                  </div>
-                  <p className="mt-0.5 text-xs sm:text-sm font-semibold text-white leading-snug">
-                    {hud.race.sabotageStage === 3
-                      ? '“Engine’s seized—coast it onto the shoulder! Razor’s crew cut your oil line before staging!”'
-                      : '“Something’s wrong with your ride—you left a huge oil slick at the start line!”'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="w-full border-2 border-[#D2372A] bg-[#160708]/95 px-4 py-2.5 shadow-[0_0_24px_rgba(210,55,42,0.45)]">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <ShieldAlert className="h-4 w-4 shrink-0 text-[#ff4b3e]" />
-                    <span className="font-display italic font-black text-sm sm:text-base uppercase tracking-wider text-white">
-                      {hud.race.sabotageWarning || 'LOW OIL PRESSURE'}
-                    </span>
-                  </div>
-                  <span className="font-mono-num text-[11px] font-black text-amber-300 shrink-0">
-                    {hud.race.sabotageStage === 3
-                      ? '0 PSI · ENGINE SEIZED'
-                      : hud.race.sabotageStage === 2
-                        ? 'ENGINE TEMP CRITICAL'
-                        : 'LOW OIL PRESSURE'}
-                  </span>
-                </div>
-                <div className="mt-2 grid grid-cols-2 gap-3 text-[10px] font-mono-num">
-                  <div>
-                    <div className="flex justify-between text-zinc-300 mb-1">
-                      <span>OIL PRESSURE</span>
-                      <span className="text-[#ff4b3e] font-bold">
-                        {hud.race.sabotageStage === 3 ? '0 PSI' : hud.race.sabotageStage === 2 ? '6 PSI' : '18 PSI'}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full bg-zinc-900">
-                      <div
-                        className="h-full bg-[#D2372A] transition-all duration-150"
-                        style={{
-                          width:
-                            hud.race.sabotageStage === 3 ? '3%' : hud.race.sabotageStage === 2 ? '16%' : '38%',
-                        }}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-zinc-300 mb-1">
-                      <span>ENGINE TEMP</span>
-                      <span className="text-amber-400 font-bold">
-                        {hud.race.sabotageEngineTemp ?? 85}%
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full bg-zinc-900">
-                      <div
-                        className="h-full bg-gradient-to-r from-amber-400 to-[#D2372A] transition-all duration-150"
-                        style={{ width: `${hud.race.sabotageEngineTemp ?? 85}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
           {/* Active Police Pursuit Telemetry Card */}
           {hud.pursuit.stage !== 'none' && (
-            <div className="w-full bg-[#120b10]/94 border border-[#ff2e4c]/50 rounded-xl px-4 py-2.5">
+            <div className="w-full glass-panel-dense corner-brackets border-[#E62E2D]/50 chamfer-4 px-4 py-2.5">
               <div className="flex items-center justify-between gap-3 text-xs font-mono-num">
                 <div className="flex items-center gap-2">
                   <span className="font-display italic font-extrabold text-base text-[#ff2e4c] tracking-wide">
@@ -1619,13 +1533,12 @@ export function GameHud({
             </div>
           )}
 
-          {/* Circular GPS Radar Shell */}
+          {/* 2.5D Tilted Vector Radar Shell */}
           <div className="relative" style={{ width: mapDiameter, height: mapDiameter }}>
-            {/* Outer Radial Bezel & Compass Cardinal Ring */}
             <button
               onClick={onOpenMap}
               title="Open Rockport World Map (M / Tab)"
-              className="relative w-full h-full rounded-full overflow-hidden bg-[#06090f] border-2 border-[#00f0ff]/55 hover:border-amber-400 transition-colors cursor-pointer shadow-[0_0_28px_rgba(0,0,0,0.85)]"
+              className="radar-25d corner-brackets relative w-full h-full rounded-full overflow-hidden bg-[#0B0C0E]/92 border border-white/18 hover:border-[#E62E2D]/80 transition-colors cursor-pointer shadow-[0_14px_34px_rgba(0,0,0,0.75)]"
             >
               <div className="absolute inset-0 flex items-center justify-center overflow-hidden pointer-events-none">
                 <canvas
@@ -1638,28 +1551,27 @@ export function GameHud({
                 />
               </div>
 
-              {/* Subtle circular inner bezel shadow */}
               <div
                 className="absolute inset-0 rounded-full pointer-events-none"
                 style={{
                   boxShadow:
-                    'inset 0 0 22px rgba(5, 8, 15, 0.92), inset 0 0 0 2px rgba(0, 240, 255, 0.14)',
+                    'inset 0 0 24px rgba(11, 12, 14, 0.92), inset 0 0 0 1px rgba(255, 255, 255, 0.12)',
                 }}
               />
 
-              {/* Live Compass Heading Chip at Top Rim */}
-              <div className="absolute top-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-[#06090f]/90 border border-white/15 text-[9px] font-mono-num font-black tracking-widest text-cyan-300">
+              {/* Crisp Cardinal Tick */}
+              <div className="absolute top-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 bg-[#0B0C0E]/88 border border-white/10 text-[9px] font-mono-num font-bold tracking-[0.2em] text-[#F4F5F7]">
                 {compassLabel}
               </div>
 
-              {/* Shortcut Legend & GPS Distance Tag at Bottom Rim */}
-              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#06090f]/90 border border-white/12 text-[9px] font-mono-num whitespace-nowrap">
+              {/* GPS / Shortcut Micro Tag */}
+              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-0.5 bg-[#0B0C0E]/88 border border-white/10 text-[9px] font-mono-num whitespace-nowrap">
                 {customTrack ? (
-                  <span className="text-[#ff66b2] font-bold max-w-[120px] truncate">
+                  <span className="text-[#F59E0B] font-bold max-w-[120px] truncate">
                     {customTrack.name}
                   </span>
                 ) : hud.gpsTarget && !hud.race ? (
-                  <span className="text-[#67f6ff] font-bold">
+                  <span className="text-[#F4F5F7] font-bold">
                     GPS{' '}
                     {(() => {
                       const d = Math.hypot(hud.playerX - hud.gpsTarget.x, hud.playerZ - hud.gpsTarget.z);
@@ -1668,71 +1580,91 @@ export function GameHud({
                   </span>
                 ) : (
                   <>
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                    <span className="text-amber-300 font-bold">SHORTCUTS</span>
+                    <span className="w-1.5 h-1.5 bg-[#F59E0B]" />
+                    <span className="text-[#8A909E]">VECTOR RADAR</span>
                   </>
                 )}
               </div>
             </button>
           </div>
 
-          {/* Compact Segmented Heat Level Strip */}
+          {/* Minimal Hairline Heat Level Strip */}
           <div
-            className="flex items-center justify-between gap-2 px-3 py-1 bg-[#090d15]/90 border border-white/12 rounded-lg"
+            className="flex items-center justify-between gap-2 px-3 py-1 glass-panel chamfer-4"
             style={{ width: mapDiameter }}
           >
-            <span className="text-[10px] font-mono-num font-bold text-[#94a3b8]">HEAT</span>
+            <span className="text-[9px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E]">
+              HEAT
+            </span>
             <div className="flex items-center gap-1 flex-1 justify-end">
               {[1, 2, 3, 4, 5, 6].map((lvl) => (
                 <span
                   key={lvl}
-                  className="h-1.5 w-4 rounded-[1px]"
+                  className="h-1.5 w-3.5"
                   style={{
                     backgroundColor:
                       lvl <= displayHeat
-                        ? lvl >= 5
-                          ? '#ff2e4c'
-                          : lvl >= 3
-                            ? '#f97316'
-                            : '#facc15'
-                        : 'rgba(148, 163, 184, 0.18)',
+                        ? lvl >= 4
+                          ? '#E62E2D'
+                          : '#F59E0B'
+                        : 'rgba(255, 255, 255, 0.12)',
                   }}
                 />
               ))}
-              <span className="ml-1 text-[11px] font-mono-num font-black text-white">x{displayHeat}</span>
+              <span className="ml-1 text-[10px] font-mono-num font-bold text-[#F4F5F7]">
+                x{displayHeat}
+              </span>
             </div>
           </div>
         </div>
 
-        {/* BOTTOM-CENTER: Contextual Interact Prompt */}
-        <div className="flex flex-col items-center mb-1">
+        {/* BOTTOM-CENTER: Contextual Interact Prompt + Clean Mia Radio Subtitle during Sabotage */}
+        <div className="flex flex-col items-center gap-2 mb-1 max-w-md">
+          {hud.race?.sabotageTriggered && (hud.race.sabotageStage ?? 0) > 0 && (
+            <div className="glass-panel-dense corner-brackets chamfer-4 px-4 py-2.5 flex items-center gap-3 animate-slide-up">
+              <img
+                src={CAST_PORTRAITS.mia}
+                alt="Mia Townsend"
+                referrerPolicy="no-referrer"
+                className="w-9 h-9 object-cover object-top border border-white/15 shrink-0"
+              />
+              <div className="min-w-0 text-left">
+                <div className="flex items-center gap-1.5 text-[9px] font-mono-num uppercase tracking-[0.18em] text-[#F59E0B]">
+                  <Radio className="w-3 h-3 shrink-0" />
+                  <span>MIA · RADIO</span>
+                </div>
+                <p className="text-xs text-[#F4F5F7] leading-snug mt-0.5">
+                  {hud.race.sabotageStage === 3
+                    ? '“Engine’s seized—coast onto the shoulder! Razor’s crew cut your oil line!”'
+                    : '“Something’s wrong with your ride—you left an oil slick at the start line!”'}
+                </p>
+              </div>
+            </div>
+          )}
+
           {hud.nearbyPrompt && (
             <button
               onClick={() => onInteractPrompt(hud.nearbyPrompt!)}
-              className={`pointer-events-auto flex items-center gap-3 px-5 py-3 rounded-xl text-left transition-colors cursor-pointer ${
+              className={`pointer-events-auto glass-panel-dense corner-brackets chamfer-4 flex items-center gap-3 px-5 py-2.5 text-left transition-colors cursor-pointer ${
                 hud.nearbyPrompt.type === 'rival'
-                  ? 'bg-[#17090e]/95 hover:bg-[#240d15] border-2 border-[#ff2e4c] shadow-[0_0_24px_rgba(255,46,76,0.4)]'
-                  : 'bg-[#090d15]/94 hover:bg-[#131924] border border-[#ff2e4c]/70'
+                  ? 'border-[#E62E2D] hover:bg-[#E62E2D]/15'
+                  : 'border-white/20 hover:border-[#E62E2D]'
               }`}
             >
               <span
-                className={`w-8 h-8 rounded-md font-mono-num font-black text-xs flex items-center justify-center shrink-0 ${
+                className={`w-7 h-7 font-mono-num font-bold text-xs flex items-center justify-center shrink-0 ${
                   hud.nearbyPrompt.type === 'rival'
-                    ? 'bg-amber-400 text-black'
-                    : 'bg-[#ff2e4c] text-white'
+                    ? 'bg-[#E62E2D] text-[#F4F5F7]'
+                    : 'bg-[#F4F5F7] text-[#0B0C0E]'
                 }`}
               >
                 E
               </span>
               <div>
-                <div className="font-display italic font-black text-lg text-white uppercase leading-none">
+                <div className="font-display font-bold text-lg text-[#F4F5F7] uppercase tracking-[0.06em] leading-none">
                   {hud.nearbyPrompt.title}
                 </div>
-                <div
-                  className={`text-xs mt-0.5 ${
-                    hud.nearbyPrompt.type === 'rival' ? 'text-amber-300 font-semibold' : 'text-[#94a3b8]'
-                  }`}
-                >
+                <div className="text-[11px] font-mono-num text-[#8A909E] mt-0.5">
                   {hud.nearbyPrompt.subtitle}
                 </div>
               </div>
@@ -1740,206 +1672,206 @@ export function GameHud({
           )}
         </div>
 
-        {/* BOTTOM-RIGHT: DIGITAL / ANALOG HYBRID SPEEDOMETER (Glowing RPM Arc, Speed KM/H·MPH, Gear, N2O Bar) */}
+        {/* BOTTOM-RIGHT: AAA DIGITAL MOTORSPORT CLUSTER + VERTICAL N2O BAR + ECU WARNING STRIP */}
         {(() => {
           const activeSpec = getCarSpec(getActiveCar(career).specId);
           const displaySpeed = speedUnit === 'kmh' ? hud.speedKmh : hud.speedMph;
-          const arcSegments = 30;
-          const litArcSegments = Math.round(rpmRatio * arcSegments);
-          const startAngleDeg = -215;
-          const sweepDeg = 250;
+          const totalRpmBars = 24;
+          const litRpmBars = Math.round(rpmRatio * totalRpmBars);
           const redlineFlash = nearRedline && Math.floor(performance.now() / 85) % 2 === 0;
-          const cx = 112;
-          const cy = 112;
-          const radius = 88;
-          const polarToCart = (deg: number, r: number) => {
-            const rad = (deg * Math.PI) / 180;
-            return { x: cx + Math.cos(rad) * r, y: cy + Math.sin(rad) * r };
-          };
+          const n2oPct = Math.max(0, Math.min(100, Math.round(hud.nitrous * 100)));
+          const focusPct = Math.max(0, Math.min(100, Math.round(hud.speedbreaker * 100)));
+          const gearDisplay = hud.gear === 0 ? 'R' : hud.speedKmh < 1 && hud.rpm < 1250 ? 'N' : String(hud.gear);
+          const sabotageActive = Boolean(
+            hud.race?.sabotageTriggered && (hud.race.sabotageStage ?? 0) > 0,
+          );
 
           return (
-            <div className="pointer-events-auto flex flex-col items-end gap-1.5">
-              {/* Circular Hybrid Tachometer & Digital Speed Dial */}
-              <div
-                className="relative w-[224px] h-[224px] rounded-full bg-[#070b13]/92 border-2 shadow-[0_12px_36px_rgba(0,0,0,0.85)] transition-colors duration-75"
-                style={{
-                  borderColor: redlineFlash
-                    ? '#ff2e4c'
-                    : shiftFlash > 0.25
-                      ? '#c8ff00'
-                      : nearRedline
-                        ? 'rgba(255, 46, 76, 0.7)'
-                        : 'rgba(255, 255, 255, 0.14)',
-                  boxShadow: redlineFlash
-                    ? '0 0 28px rgba(255, 46, 76, 0.65), 0 12px 32px rgba(0,0,0,0.85)'
-                    : '0 12px 36px rgba(0,0,0,0.85)',
-                }}
-              >
-                <svg
-                  viewBox="0 0 224 224"
-                  className="absolute inset-0 w-full h-full pointer-events-none"
-                >
-                  {/* Subtle inner dial guide ring */}
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    r={radius - 13}
-                    fill="none"
-                    stroke="rgba(148,163,184,0.12)"
-                    strokeWidth="1"
-                  />
-                  {/* Segmented Glowing Analog RPM Arc */}
-                  {Array.from({ length: arcSegments }).map((_, i) => {
-                    const t = i / (arcSegments - 1);
-                    const angle = startAngleDeg + t * sweepDeg;
-                    const pOuter = polarToCart(angle, radius + 6);
-                    const pInner = polarToCart(angle, radius - (i % 5 === 0 ? 11 : 7));
-                    const active = i < litArcSegments;
-                    const isRedZone = t >= 0.82;
-                    const isAmberZone = t >= 0.58 && t < 0.82;
-                    const strokeColor = !active
-                      ? isRedZone
-                        ? 'rgba(255, 46, 76, 0.24)'
-                        : 'rgba(148, 163, 184, 0.18)'
-                      : redlineFlash && isRedZone
-                        ? '#ffffff'
-                        : shiftFlash > 0.35
-                          ? '#c8ff00'
-                          : isRedZone
-                            ? '#ff2e4c'
-                            : isAmberZone
-                              ? '#f59e0b'
-                              : '#00f0ff';
-
-                    return (
-                      <line
-                        key={`arc_${i}`}
-                        x1={pInner.x}
-                        y1={pInner.y}
-                        x2={pOuter.x}
-                        y2={pOuter.y}
-                        stroke={strokeColor}
-                        strokeWidth={i % 5 === 0 ? 4.2 : 3.2}
-                        strokeLinecap="round"
-                      />
-                    );
-                  })}
-
-                  {/* Scale numbers 1..8 around RPM ring */}
-                  {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((num) => {
-                    const angle = startAngleDeg + (num / 8) * sweepDeg;
-                    const pos = polarToCart(angle, radius - 22);
-                    return (
-                      <text
-                        key={`num_${num}`}
-                        x={pos.x}
-                        y={pos.y + 3}
-                        textAnchor="middle"
-                        fontSize="9"
-                        fontWeight="800"
-                        fill={num >= 7 ? '#ff2e4c' : '#64748b'}
-                        fontFamily="ui-monospace, SFMono-Regular, monospace"
-                      >
-                        {num}
-                      </text>
-                    );
-                  })}
-                </svg>
-
-                {/* Center Digital Speed + Unit Toggle + Gear Indicator */}
-                <div className="absolute inset-0 flex flex-col items-center justify-center pt-3">
-                  {/* Vehicle Brand micro badge */}
-                  <div className="flex items-center gap-1.5 mb-0.5">
-                    <BrandLogo brand={activeSpec.brand} size={14} />
-                    <span
-                      className={`text-[9px] font-mono-num font-black tracking-wider ${
-                        redlineFlash
-                          ? 'text-[#ff2e4c]'
-                          : shiftFlash > 0.2
-                            ? 'text-[#c8ff00]'
-                            : 'text-slate-400'
-                      }`}
-                    >
-                      {nearRedline ? 'REDLINE' : `${hud.rpm.toLocaleString()} RPM`}
+            <div className="pointer-events-auto flex flex-col items-end gap-2">
+              {/* Authentic ECU Warning Strip anchored directly above bottom-right tachometer */}
+              {sabotageActive && hud.race && (
+                <div className="w-[266px] glass-panel-dense border-[#E62E2D] chamfer-4 px-3 py-2 animate-slide-up">
+                  <div className="flex items-center justify-between gap-2 font-mono-num text-[10px]">
+                    <span className="font-bold text-[#E62E2D] tracking-[0.12em] truncate">
+                      [!] {hud.race.sabotageStage === 3 ? 'ENGINE SEIZED — 0 PSI' : 'OIL PRESSURE LOW — TEMP CRITICAL'}
                     </span>
                   </div>
-
-                  {/* Giant Italic Digital Speed */}
-                  <div className="font-display italic font-black text-5xl leading-[0.9] tracking-tight text-white font-mono-num">
-                    {String(displaySpeed).padStart(3, '0')}
-                  </div>
-
-                  {/* Clickable KM/H <-> MPH Toggle */}
-                  <button
-                    type="button"
-                    onClick={() => setSpeedUnit((u) => (u === 'kmh' ? 'mph' : 'kmh'))}
-                    title="Click to switch between KM/H and MPH"
-                    className="mt-1 px-2 py-0.5 rounded bg-white/8 hover:bg-white/16 border border-white/12 text-[10px] font-mono-num font-black tracking-[0.2em] text-cyan-300 transition-colors cursor-pointer"
-                  >
-                    {speedUnit === 'kmh' ? 'KM/H' : 'MPH'}
-                  </button>
-
-                  {/* Current Gear Indicator at bottom of dial */}
-                  <div className="mt-2 flex items-center gap-1.5">
-                    <span className="text-[9px] font-mono-num font-bold uppercase tracking-widest text-slate-400">
-                      GEAR
-                    </span>
-                    <div
-                      className="w-8 h-8 rounded-md font-display italic font-black text-xl flex items-center justify-center leading-none transition-transform duration-75"
-                      style={{
-                        backgroundColor: redlineFlash
-                          ? '#ff2e4c'
-                          : shiftFlash > 0.25
-                            ? '#c8ff00'
-                            : '#f59e0b',
-                        color: redlineFlash ? '#ffffff' : '#05070c',
-                        transform: shiftFlash > 0.25 ? 'scale(1.12)' : 'scale(1)',
-                      }}
-                    >
-                      {hud.gear === 0 ? 'R' : hud.gear}
+                  <div className="mt-1.5 grid grid-cols-2 gap-2.5 text-[9px] font-mono-num text-[#8A909E]">
+                    <div>
+                      <div className="flex justify-between mb-0.5">
+                        <span>OIL</span>
+                        <span className="text-[#E62E2D] font-bold">
+                          {hud.race.sabotageStage === 3 ? '0 PSI' : hud.race.sabotageStage === 2 ? '6 PSI' : '18 PSI'}
+                        </span>
+                      </div>
+                      <div className="h-1 bg-white/10">
+                        <div
+                          className="h-full bg-[#E62E2D]"
+                          style={{
+                            width:
+                              hud.race.sabotageStage === 3 ? '4%' : hud.race.sabotageStage === 2 ? '16%' : '38%',
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex justify-between mb-0.5">
+                        <span>TEMP</span>
+                        <span className="text-[#F59E0B] font-bold">
+                          {hud.race.sabotageEngineTemp ?? 92}%
+                        </span>
+                      </div>
+                      <div className="h-1 bg-white/10">
+                        <div
+                          className="h-full bg-[#F59E0B]"
+                          style={{ width: `${hud.race.sabotageEngineTemp ?? 92}%` }}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
+              )}
 
-              {/* Rechargeable Nitrous (N2O) Boost Bar & Speedbreaker Hairline Strip */}
-              <div className="w-[224px] -skew-x-6 bg-[#090d15]/92 border border-white/14 px-3.5 py-2 shadow-xl">
-                <div className="skew-x-6 space-y-1.5">
+              {/* Digital Motorsport Cluster + Vertical Nitrous Pressure Bar */}
+              <div className="flex items-stretch gap-2">
+                {/* Main Angled RPM / Speed / Gear Unit */}
+                <div
+                  className="glass-panel-dense corner-brackets chamfer-6 px-4 py-3.5 w-[236px] flex flex-col justify-between transition-colors duration-75"
+                  style={{
+                    borderColor: redlineFlash
+                      ? '#E62E2D'
+                      : nearRedline
+                        ? 'rgba(230, 46, 45, 0.55)'
+                        : 'rgba(255, 255, 255, 0.1)',
+                  }}
+                >
+                  {/* Angled Segmented RPM Tachometer Bar */}
                   <div>
-                    <div className="flex items-center justify-between text-[10px] font-mono-num mb-1">
-                      <span className="flex items-center gap-1 font-black tracking-wider text-[#00f0ff]">
-                        <Zap className="w-3 h-3 fill-[#00f0ff] text-[#00f0ff]" />
-                        N2O BOOST
-                      </span>
-                      <span className="font-bold text-white">
-                        {Math.round(hud.nitrous * 100)}%
+                    <div className="flex items-baseline justify-between mb-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <BrandLogo brand={activeSpec.brand} size={13} />
+                        <span className="font-mono-num text-[9px] uppercase tracking-[0.16em] text-[#8A909E]">
+                          {hud.rpm.toLocaleString()} RPM
+                        </span>
+                      </div>
+                      <span
+                        className={`font-mono-num text-[9px] font-bold tracking-[0.16em] ${
+                          nearRedline ? 'text-[#E62E2D]' : 'text-[#8A909E]'
+                        }`}
+                      >
+                        {nearRedline ? 'REDLINE' : '8.0K'}
                       </span>
                     </div>
-                    <div className="h-2 bg-white/10 overflow-hidden">
-                      <div
-                        className="h-full transition-[width] duration-75"
-                        style={{
-                          width: `${Math.round(hud.nitrous * 100)}%`,
-                          background:
-                            'linear-gradient(90deg, #0ea5e9 0%, #00f0ff 65%, #c8ff00 100%)',
-                          boxShadow: '0 0 10px rgba(0, 240, 255, 0.75)',
-                        }}
-                      />
+
+                    <div className="flex items-end gap-[2.5px] h-7">
+                      {Array.from({ length: totalRpmBars }).map((_, i) => {
+                        const frac = i / (totalRpmBars - 1);
+                        const lit = i < litRpmBars;
+                        const isRed = frac >= 0.8;
+                        const isAmb = frac >= 0.62 && frac < 0.8;
+                        const hPct = 42 + frac * 58;
+                        const fill = !lit
+                          ? isRed
+                            ? 'rgba(230, 46, 45, 0.22)'
+                            : 'rgba(255, 255, 255, 0.1)'
+                          : isRed
+                            ? redlineFlash
+                              ? '#F4F5F7'
+                              : '#E62E2D'
+                            : isAmb
+                              ? '#F59E0B'
+                              : '#F4F5F7';
+                        return (
+                          <div
+                            key={i}
+                            className="flex-1 transition-colors duration-75"
+                            style={{
+                              height: `${hPct}%`,
+                              backgroundColor: fill,
+                              transform: 'skewX(-12deg)',
+                            }}
+                          />
+                        );
+                      })}
                     </div>
                   </div>
 
-                  {/* Secondary Compact Speedbreaker Bar */}
-                  <div className="flex items-center gap-2">
-                    <span className="text-[9px] font-mono-num font-bold tracking-wider text-slate-400">
-                      FOCUS
-                    </span>
-                    <div className="h-1 flex-1 bg-white/10 overflow-hidden">
+                  {/* Speed Readout + Gear Indicator */}
+                  <div className="mt-3 pt-2.5 border-t border-white/10 flex items-end justify-between gap-2">
+                    <div>
+                      <div className="font-mono-num font-bold text-[44px] leading-[0.86] tracking-[-0.03em] text-[#F4F5F7]">
+                        {String(displaySpeed).padStart(3, '0')}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSpeedUnit((u) => (u === 'kmh' ? 'mph' : 'kmh'))}
+                        title="Click to toggle KM/H / MPH"
+                        className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-mono-num uppercase tracking-[0.2em] text-[#8A909E] hover:text-[#F4F5F7] transition-colors cursor-pointer"
+                      >
+                        <span>{speedUnit === 'kmh' ? 'KM/H' : 'MPH'}</span>
+                        <span className="text-white/20">·</span>
+                        <span className="text-[#F59E0B]">FOCUS {focusPct}%</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col items-end">
+                      <span className="text-[9px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E]">
+                        GEAR
+                      </span>
                       <div
-                        className="h-full bg-amber-400"
-                        style={{ width: `${Math.round(hud.speedbreaker * 100)}%` }}
-                      />
+                        className="mt-0.5 w-11 h-11 chamfer-4 flex items-center justify-center font-display font-bold text-3xl leading-none transition-transform duration-75"
+                        style={{
+                          backgroundColor: redlineFlash
+                            ? '#E62E2D'
+                            : shiftFlash > 0.25
+                              ? '#F59E0B'
+                              : 'rgba(255,255,255,0.08)',
+                          color:
+                            redlineFlash
+                              ? '#F4F5F7'
+                              : shiftFlash > 0.25
+                                ? '#0B0C0E'
+                                : '#F4F5F7',
+                          border: '1px solid rgba(255,255,255,0.14)',
+                          transform: shiftFlash > 0.25 ? 'scale(1.06)' : 'scale(1)',
+                        }}
+                      >
+                        {gearDisplay}
+                      </div>
                     </div>
                   </div>
+
+                  {/* Minimal Speedbreaker Focus Hairline */}
+                  <div className="mt-2 h-[2px] w-full bg-white/10">
+                    <div
+                      className="h-full bg-[#F59E0B] transition-[width] duration-75"
+                      style={{ width: `${focusPct}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Vertical Nitrous (N2O) Pressure Bar alongside cluster */}
+                <div className="glass-panel-dense chamfer-4 w-8 px-1.5 py-2.5 flex flex-col items-center justify-between">
+                  <Zap
+                    className={`w-3 h-3 shrink-0 ${
+                      n2oPct > 15 ? 'text-[#E62E2D] fill-[#E62E2D]' : 'text-[#8A909E]'
+                    }`}
+                  />
+                  <div className="relative my-1.5 w-2 flex-1 bg-white/10 overflow-hidden flex flex-col justify-end">
+                    <div
+                      className="w-full transition-[height] duration-75"
+                      style={{
+                        height: `${n2oPct}%`,
+                        background:
+                          n2oPct > 25
+                            ? 'linear-gradient(180deg, #F59E0B 0%, #E62E2D 100%)'
+                            : '#8A909E',
+                      }}
+                    />
+                  </div>
+                  <span className="font-mono-num text-[8px] font-bold tracking-[0.06em] text-[#F4F5F7]">
+                    N2O
+                  </span>
                 </div>
               </div>
             </div>

@@ -1098,7 +1098,7 @@ export default function App() {
   const liveWeatherMode = hud?.weather?.mode ?? weatherMode;
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#07090e]">
+    <div className="relative w-screen h-screen overflow-hidden bg-[#0B0C0E]">
       {/* Isolated WebGL Canvas Mount — React state updates never re-create the canvas */}
       <div ref={canvasMountRef} className="fixed inset-0 w-full h-full" />
 
@@ -1123,6 +1123,10 @@ export default function App() {
             engineRef.current?.sound.unlock();
             setOverlay({ kind: 'safehouse', tab: 'garage' });
           }}
+          onOpenCarLot={() => {
+            engineRef.current?.sound.unlock();
+            setOverlay({ kind: 'safehouse', tab: 'dealership' });
+          }}
           onOpenBlacklist={() => {
             engineRef.current?.sound.unlock();
             setOverlay({ kind: 'blacklist', returnTo: 'title' });
@@ -1135,6 +1139,8 @@ export default function App() {
             setOverlay({ kind: 'safehouse', tab: 'challenges' });
           }}
           onOpenMap={() => setMapModalOpen(true)}
+          onUiHover={() => engineRef.current?.playUiTick()}
+          onUiConfirm={() => engineRef.current?.playUiConfirm()}
         />
       )}
 
@@ -1205,6 +1211,8 @@ export default function App() {
           onPreviewRivalCar={(spec, visuals) => {
             engineRef.current?.previewVehicle(spec, visuals);
           }}
+          onUiHover={() => engineRef.current?.playUiTick()}
+          onUiConfirm={() => engineRef.current?.playUiConfirm()}
         />
       )}
 
@@ -1319,6 +1327,8 @@ export default function App() {
           onLaunchChallenge={handleLaunchChallenge}
           onStartPursuit={handleStartPursuit}
           onLaunchFinalEscape={() => handleStoryContinue('ch7_escape')}
+          onUiHover={() => engineRef.current?.playUiTick()}
+          onUiConfirm={() => engineRef.current?.playUiConfirm()}
         />
       )}
 

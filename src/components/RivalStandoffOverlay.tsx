@@ -1,6 +1,6 @@
 import React from 'react';
-import { FastForward, Flame, ShieldAlert } from 'lucide-react';
 import type { RivalStandoffHud } from '../game/types';
+import { HoldToSkipRing } from './HoldToSkipRing';
 
 interface RivalStandoffOverlayProps {
   standoff: RivalStandoffHud;
@@ -15,71 +15,65 @@ export const RivalStandoffOverlay: React.FC<RivalStandoffOverlayProps> = ({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between select-none">
-      {/* Dramatic Widescreen Cinema Letterbox Top Bar */}
-      <div className="flex items-center justify-between bg-black/92 border-b border-[#ff2e4c]/55 px-6 py-3.5">
-        <div className="flex items-center gap-3">
-          <span className="flex h-7 items-center bg-[#ff2e4c] px-2.5 font-mono-num text-xs font-black tracking-widest text-white -skew-x-12">
-            <span className="skew-x-12">BLACKLIST #{standoff.rivalRank}</span>
+      {/* 2.39:1 Top Cinema Letterbox Bar */}
+      <div className="h-[max(7vh,48px)] w-full bg-[#0B0C0E] border-b border-white/10 px-6 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="font-mono-num text-xs font-bold tracking-[0.2em] text-[#E62E2D] shrink-0">
+            BLACKLIST #{String(standoff.rivalRank).padStart(2, '0')}
           </span>
-          <div>
-            <div className="font-display italic font-black text-lg sm:text-xl uppercase tracking-wider text-white leading-none">
-              VS {standoff.rivalName}
-              <span className="ml-2 text-xs font-mono-num not-italic font-bold text-zinc-400">
-                ({standoff.rivalAlias})
-              </span>
-            </div>
-            <div className="mt-0.5 text-[10px] font-mono-num font-bold uppercase tracking-[0.22em] text-amber-400">
-              {standoff.carLabel} · {standoff.territory}
-            </div>
-          </div>
+          <span className="text-white/20">/</span>
+          <span className="font-display font-bold text-lg uppercase tracking-[0.08em] text-[#F4F5F7] truncate">
+            VS {standoff.rivalName}
+          </span>
+          <span className="hidden sm:inline font-mono-num text-[10px] uppercase tracking-[0.16em] text-[#8A909E] truncate">
+            {standoff.carLabel} · {standoff.territory}
+          </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onSkip}
-          className="pointer-events-auto flex items-center gap-1.5 border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-zinc-200 hover:border-amber-400 hover:text-white cursor-pointer"
-        >
-          <FastForward className="h-3.5 w-3.5 text-amber-400" />
-          Skip Intro
-        </button>
-      </div>
-
-      {/* Center Dramatic Launch Countdown Stamp & Pink-Slip Rule Banner */}
-      <div className="flex flex-col items-center justify-center px-4">
         {standoff.stakesLabel && (
-          <div className="mb-3 -skew-x-12 border-2 border-[#ff2e4c] bg-[#1a070c]/95 px-5 py-1.5 shadow-[0_0_28px_rgba(255,46,76,0.5)]">
-            <div className="skew-x-12 flex items-center gap-2 text-xs sm:text-sm font-mono-num font-black uppercase tracking-[0.2em] text-amber-300">
-              <ShieldAlert className="h-4 w-4 text-[#ff2e4c]" />
-              <span>{standoff.stakesLabel}</span>
-            </div>
-          </div>
+          <span className="hidden md:inline font-mono-num text-[10px] font-bold uppercase tracking-[0.2em] text-[#F59E0B] shrink-0">
+            {standoff.stakesLabel}
+          </span>
         )}
-        <div
-          className={`font-display italic font-black tracking-tight transition-transform duration-150 ${
-            isGo
-              ? 'text-7xl sm:text-8xl text-[#c8ff00] drop-shadow-[0_0_32px_rgba(200,255,0,0.75)] scale-110'
-              : 'text-6xl sm:text-7xl text-white drop-shadow-[0_0_24px_rgba(255,46,76,0.7)]'
-          }`}
-        >
-          {standoff.countdownText}
-        </div>
-        <div className="mt-1 flex items-center gap-2 bg-black/80 border border-white/15 px-3 py-0.5 text-[10px] font-mono-num font-black uppercase tracking-[0.28em] text-cyan-300">
-          <Flame className="h-3 w-3 text-amber-400" />
-          STARTING LINE STANDOFF · ENGINES REVVING
-        </div>
       </div>
 
-      {/* Dramatic Widescreen Cinema Letterbox Bottom Bar with Rival Trash-Talk Subtitles */}
-      <div className="bg-black/92 border-t border-amber-400/50 px-6 py-4">
-        <div className="mx-auto flex max-w-3xl flex-col items-center text-center">
-          <div className="flex items-center gap-2 text-[10px] font-mono-num font-black uppercase tracking-[0.26em] text-[#ff2e4c]">
-            <ShieldAlert className="h-3.5 w-3.5" />
-            {standoff.rivalName.toUpperCase()} · RADIO INTERCEPT
+      {/* Center Minimal Launch Countdown & Bottom-Center Subtitle */}
+      <div className="relative flex-1 flex flex-col items-center justify-between py-6 px-6">
+        <div className="mt-auto mb-auto text-center">
+          {standoff.stakesLabel && (
+            <div className="md:hidden mb-2 font-mono-num text-[10px] font-bold uppercase tracking-[0.2em] text-[#F59E0B]">
+              {standoff.stakesLabel}
+            </div>
+          )}
+          <div
+            className={`font-display font-bold tracking-[0.06em] leading-none transition-transform duration-150 ${
+              isGo
+                ? 'text-7xl sm:text-8xl text-[#10B981] scale-110'
+                : 'text-6xl sm:text-7xl text-[#F4F5F7]'
+            }`}
+            style={{ textShadow: '0 4px 28px rgba(0, 0, 0, 0.85)' }}
+          >
+            {standoff.countdownText}
           </div>
-          <p className="mt-1 font-display italic font-bold text-base sm:text-xl tracking-wide text-white">
-            “{standoff.quote}”
+        </div>
+
+        {/* Clean Bottom-Center Cinema Subtitle */}
+        <div className="max-w-2xl w-full text-center">
+          <div className="font-mono-num text-[10px] font-bold uppercase tracking-[0.22em] text-[#E62E2D] mb-1">
+            {standoff.rivalName}
+          </div>
+          <p className="inline-block bg-[#0B0C0E]/72 backdrop-blur-md border border-white/10 px-5 py-2 text-sm sm:text-base text-[#F4F5F7]">
+            &ldquo;{standoff.quote}&rdquo;
           </p>
         </div>
+      </div>
+
+      {/* 2.39:1 Bottom Cinema Letterbox Bar + Discreet Hold-to-Skip Ring */}
+      <div className="h-[max(7vh,48px)] w-full bg-[#0B0C0E] border-t border-white/10 px-6 flex items-center justify-between shrink-0">
+        <span className="font-mono-num text-[10px] uppercase tracking-[0.2em] text-[#8A909E]">
+          STARTING LINE · ENGINES LIVE
+        </span>
+        <HoldToSkipRing onSkip={onSkip} label="TO SKIP" />
       </div>
     </div>
   );

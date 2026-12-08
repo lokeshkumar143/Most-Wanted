@@ -396,6 +396,9 @@ export class MostWantedEngine {
   private garageManualOrbit = false;
   private garageTargetOrbitAngle = 0.85;
   private garagePitchOffset = 0;
+  private garageCurrentDist = 5.05;
+  private garageCurrentCamY = 1.46;
+  private garageLookOffset = new THREE.Vector3(0, -0.12, 0);
   private garageBodyPulse = 0;
   private garageAeroPulse = 0;
   private garageWheelShowcase = 0;
@@ -1479,12 +1482,18 @@ export class MostWantedEngine {
         break;
       case 'wheels':
         this.garageWheelShowcase = 1.0;
+        this.garageManualOrbit = false;
+        this.garageCameraAngle = 'wheels';
         break;
       case 'frontAero':
-      case 'hood':
         this.garageAeroPulse = 1.0;
         this.garageManualOrbit = false;
         this.garageCameraAngle = 'front';
+        break;
+      case 'hood':
+        this.garageAeroPulse = 1.0;
+        this.garageManualOrbit = false;
+        this.garageCameraAngle = 'hood';
         break;
       case 'rearAero':
         this.garageAeroPulse = 1.0;
@@ -1502,13 +1511,22 @@ export class MostWantedEngine {
       case 'performance':
         this.garagePerfRev = 1.0;
         this.garageAeroPulse = 0.5;
-        this.garageRingAccentColor.setHex(0xc8ff00);
+        this.garageRingAccentColor.setHex(0xe62e2d);
         break;
       case 'carSwitch':
         this.garageCarDrop = 1.0;
         this.garageBodyPulse = 0.45;
         break;
     }
+  }
+
+  public playUiTick() {
+    this.sound.playUiTick();
+  }
+
+  public playUiConfirm() {
+    this.sound.unlock();
+    this.sound.playUiConfirm();
   }
 
   public setGarageCameraAngle(angle: GarageCameraAngle) {
@@ -5789,34 +5807,118 @@ export class MostWantedEngine {
         const presetOffset =
           this.garageCameraAngle === 'front'
             ? 0.44
-            : this.garageCameraAngle === 'side'
-              ? Math.PI * 0.5
-              : Math.PI - 0.38;
+            : this.garageCameraAngle === 'hood'
+              ? 0.34
+              : this.garageCameraAngle === 'wheels'
+                ? 1.18
+                : this.garageCameraAngle === 'side'
+                  ? Math.PI * 0.5
+                  : this.garageCameraAngle === 'body'
+                    ? 0.72
+                    : this.garageCameraAngle === 'exhaust'
+                      ? Math.PI - 0.28
+                      : Math.PI - 0.38;
         const targetAngle = Math.PI * 0.5 - this.pHeading - presetOffset;
         let diff = targetAngle - this.garageOrbitAngle;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.garageOrbitAngle += diff * (1 - Math.exp(-7.8 * clampedDt));
+        this.garageOrbitAngle += diff * (1 - Math.exp(-7.2 * clampedDt));
         this.garagePitchOffset = THREE.MathUtils.damp(this.garagePitchOffset, 0, 6, clampedDt);
       }
 
       const isNarrowViewport = window.innerWidth < 768;
       const distExtra = isNarrowViewport ? 1.15 : 0;
-      const targetDist =
-        (this.garageCameraAngle === 'side'
-          ? 5.35
-          : this.garageCameraAngle === 'front' || this.garageCameraAngle === 'rear'
-            ? 4.75
-            : 5.05) + distExtra;
-      const baseCamY =
-        this.garageCameraAngle === 'side'
-          ? 1.18
-          : this.garageCameraAngle === 'rear'
-            ? 1.38
-            : 1.46;
-      const camY = THREE.MathUtils.clamp(baseCamY + this.garagePitchOffset, 0.85, 2.45);
-      const tx = this.px + Math.cos(this.garageOrbitAngle) * targetDist;
-      const tz = this.pz + Math.sin(this.garageOrbitAngle) * targetDist;
+      const desiredDist =
+        (this.garageCameraAngle === 'wheels'
+          ? 3.15
+          : this.garageCameraAngle === 'hood'
+            ? 3.75
+            : this.garageCameraAngle === 'exhaust'
+              ? 3.55
+              : this.garageCameraAngle === 'side'
+                ? 5.35
+                : this.garageCameraAngle === 'body'
+                  ? 4.85
+                  : this.garageCameraAngle === 'front' || this.garageCameraAngle === 'rear'
+                    ? 4.65
+                    : 5.05) + distExtra;
+      const desiredCamY =
+        this.garageCameraAngle === 'wheels'
+          ? 0.68
+          : this.garageCameraAngle === 'hood'
+            ? 1.72
+            : this.garageCameraAngle === 'exhaust'
+              ? 0.76
+              : this.garageCameraAngle === 'side'
+                ? 1.18
+                : this.garageCameraAngle === 'rear'
+                  ? 1.32
+                  : 1.44;
+      this.garageCurrentDist = THREE.MathUtils.damp(
+        this.garageCurrentDist,
+        desiredDist,
+        6.5,
+        clampedDt,
+      );
+      this.garageCurrentCamY = THREE.MathUtils.damp(
+        this.garageCurrentCamY,
+        THREE.MathUtils.clamp(desiredCamY + this.garagePitchOffset, 0.58, 2.45),
+        6.5,
+        clampedDt,
+      );
+
+      // Local-space part focus lookAt offset (rotates smoothly with vehicle heading)
+      const fwdX = Math.sin(this.pHeading);
+      const fwdZ = Math.cos(this.pHeading);
+      const rightX = Math.cos(this.pHeading);
+      const rightZ = -Math.sin(this.pHeading);
+      let localRight = 0;
+      let localFwd = 0;
+      let localY = isNarrowViewport ? -0.14 : -0.1;
+      if (!this.garageManualOrbit) {
+        if (this.garageCameraAngle === 'wheels') {
+          localRight = 0.82;
+          localFwd = 1.12;
+          localY = 0.24;
+        } else if (this.garageCameraAngle === 'hood') {
+          localRight = 0.0;
+          localFwd = 1.18;
+          localY = 0.62;
+        } else if (this.garageCameraAngle === 'exhaust') {
+          localRight = 0.0;
+          localFwd = -1.65;
+          localY = 0.26;
+        }
+      }
+      const targetLookX = rightX * localRight + fwdX * localFwd;
+      const targetLookZ = rightZ * localRight + fwdZ * localFwd;
+      this.garageLookOffset.x = THREE.MathUtils.damp(
+        this.garageLookOffset.x,
+        targetLookX,
+        6.8,
+        clampedDt,
+      );
+      this.garageLookOffset.y = THREE.MathUtils.damp(
+        this.garageLookOffset.y,
+        localY,
+        6.8,
+        clampedDt,
+      );
+      this.garageLookOffset.z = THREE.MathUtils.damp(
+        this.garageLookOffset.z,
+        targetLookZ,
+        6.8,
+        clampedDt,
+      );
+
+      const tx =
+        this.px +
+        this.garageLookOffset.x * 0.45 +
+        Math.cos(this.garageOrbitAngle) * this.garageCurrentDist;
+      const tz =
+        this.pz +
+        this.garageLookOffset.z * 0.45 +
+        Math.sin(this.garageOrbitAngle) * this.garageCurrentDist;
 
       // Seat turntable & studio rig flush under previewed car
       this.garageTurntable.visible = true;
@@ -5930,18 +6032,24 @@ export class MostWantedEngine {
       this.playerRig.headlightBeams.scale.set(0.72, 0.72, 0.52);
       this.headlightGlowMesh.visible = false;
 
-      // Closer luxury-showroom FOV (42°) so the sports car is large and razor-sharp
-      const targetGarageFov = 42;
-      if (Math.abs(this.camera.fov - targetGarageFov) > 0.2) {
+      // Closer luxury-showroom FOV (42°, tightening to 36° on part close-ups)
+      const targetGarageFov =
+        this.garageCameraAngle === 'wheels' ||
+        this.garageCameraAngle === 'hood' ||
+        this.garageCameraAngle === 'exhaust'
+          ? 36
+          : 42;
+      if (Math.abs(this.camera.fov - targetGarageFov) > 0.15) {
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetGarageFov, 6, clampedDt);
         this.camera.updateProjectionMatrix();
       }
 
-      // Horizontally dead-center; look slightly below chassis center so the car floats
-      // prominently centered inside the open upper ~54% showcase stage above the bottom details panel
-      const lookYOffset = isNarrowViewport ? -0.14 : -0.12;
-      this.camera.position.set(tx, this.py + camY, tz);
-      this.camera.lookAt(this.px, this.py + lookYOffset, this.pz);
+      this.camera.position.set(tx, this.py + this.garageCurrentCamY, tz);
+      this.camera.lookAt(
+        this.px + this.garageLookOffset.x,
+        this.py + this.garageLookOffset.y,
+        this.pz + this.garageLookOffset.z,
+      );
       return;
     }
 
