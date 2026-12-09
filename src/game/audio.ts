@@ -1,9 +1,14 @@
 // Procedural Web Audio API synthesizer for progressive engine harmonics, gear shifts,
-// turbo blow-off, aerodynamic speed wind rush, tires, nitrous, sirens, and impacts
+// turbo blow-off, aerodynamic speed wind rush, tires, nitrous, Doppler sirens, impacts,
+// and the 28-track mood-tagged dynamic Fairhaven City soundtrack.
+
+import { DynamicSoundtrack } from './soundtrack';
+import type { MusicMood, NowPlayingTrack } from './types';
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private soundtrack = new DynamicSoundtrack();
   private engineOsc1: OscillatorNode | null = null;
   private engineOsc2: OscillatorNode | null = null;
   private engineSubOsc: OscillatorNode | null = null;
@@ -21,6 +26,24 @@ export class SoundEngine {
   private muted = false;
   private started = false;
   private sirenPhase = 0;
+  private prevNitrous = false;
+  private prevSpeedbreaker = false;
+
+  public getNowPlaying(): NowPlayingTrack {
+    return this.soundtrack.getNowPlaying();
+  }
+
+  public setMusicMood(mood: MusicMood, forceFreshTrack = false) {
+    this.soundtrack.setMood(mood, forceFreshTrack);
+  }
+
+  public skipTrack(): NowPlayingTrack {
+    return this.soundtrack.skipTrack();
+  }
+
+  public onTrackChange(cb: (track: NowPlayingTrack) => void): () => void {
+    return this.soundtrack.onTrackChange(cb);
+  }
 
   public isMuted(): boolean {
     return this.muted;
@@ -28,6 +51,7 @@ export class SoundEngine {
 
   public setMuted(m: boolean) {
     this.muted = m;
+    this.soundtrack.setMuted(m);
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(m ? 0 : 0.44, this.ctx.currentTime, 0.04);
     }
@@ -180,6 +204,9 @@ export class SoundEngine {
       noiseSrc.start();
       this.screechGain = screechGain;
 
+      // Attach 28-track dynamic soundtrack to master audio bus
+      this.soundtrack.attach(ctx, master, buf);
+
       this.started = true;
     } catch {
       // Web Audio blocked or unavailable
@@ -276,16 +303,62 @@ export class SoundEngine {
       this.screechGain.gain.setTargetAtTime(params.drifting ? 0.095 : 0, now, 0.04);
     }
 
+    // Nitrous ignition whoosh / exhaust backfire pop on release
+    if (params.nitrous !== this.prevNitrous) {
+      this.playNitrousPop(params.nitrous);
+      this.prevNitrous = params.nitrous;
+    }
+
+    // Speedbreaker low-pass bass drop on soundtrack & acoustic cue
+    if (params.speedbreaker !== this.prevSpeedbreaker) {
+      this.soundtrack.setSpeedbreaker(params.speedbreaker);
+      if (params.speedbreaker) {
+        this.playBassImpact(0.85);
+      }
+      this.prevSpeedbreaker = params.speedbreaker;
+    }
+
     if (this.sirenOsc && this.sirenGain) {
       if (params.sirenActive) {
         this.sirenPhase += params.dt * 2.8;
-        const wail = 640 + Math.sin(this.sirenPhase * Math.PI) * 290;
+        // Subtle Doppler pitch modulation linked to vehicle airflow speed
+        const doppler = 0.94 + Math.min(0.16, (params.airflow ?? 0) * 0.16);
+        const wail = (640 + Math.sin(this.sirenPhase * Math.PI) * 290) * doppler;
         this.sirenOsc.frequency.setTargetAtTime(wail * pitchScale, now, 0.03);
         this.sirenGain.gain.setTargetAtTime(0.055, now, 0.06);
       } else {
         this.sirenGain.gain.setTargetAtTime(0, now, 0.08);
       }
     }
+  }
+
+  /** Nitrous oxide ignition surge whoosh (engaging) or twin-exhaust backfire pop (releasing) */
+  public playNitrousPop(engaging: boolean) {
+    if (!this.started || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    if (engaging) {
+      filter.frequency.setValueAtTime(520, now);
+      filter.frequency.exponentialRampToValueAtTime(2200, now + 0.18);
+      filter.Q.value = 1.6;
+    } else {
+      filter.frequency.setValueAtTime(1400, now);
+      filter.frequency.exponentialRampToValueAtTime(190, now + 0.12);
+      filter.Q.value = 2.4;
+    }
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(engaging ? 0.19 : 0.24, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (engaging ? 0.24 : 0.14));
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.26);
   }
 
   // Tactile mechanical gear shift thump + turbo blow-off whoosh / exhaust crackle
@@ -576,6 +649,7 @@ export class SoundEngine {
   }
 
   public dispose() {
+    this.soundtrack.dispose();
     try {
       this.engineOsc1?.stop();
       this.engineOsc2?.stop();

@@ -26,15 +26,22 @@ export const RivalStandoffOverlay: React.FC<RivalStandoffOverlayProps> = ({
         ? 'HEAD-TO-HEAD · FAIRHAVEN STREET SHOWDOWN'
         : 'LAUNCH SEQUENCE · FULL THROTTLE';
 
+  const hasSeries = Boolean(standoff.seriesTotal && standoff.seriesTotal > 1);
+  const seriesBadge = hasSeries
+    ? standoff.rivalRank === 1
+      ? `GRAND FINALE · RACE ${standoff.seriesLeg ?? 1} OF ${standoff.seriesTotal}`
+      : `BOSS SERIES · RACE ${standoff.seriesLeg ?? 1} OF ${standoff.seriesTotal}`
+    : isBoss
+      ? `BLACKLIST #${String(standoff.rivalRank).padStart(2, '0')}`
+      : standoff.eventTypeLabel || 'FAIRHAVEN EVENT';
+
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between select-none">
       {/* 2.39:1 Top Cinema Letterbox Bar */}
       <div className="h-[max(9vh,54px)] w-full bg-[#07080A] border-b border-white/12 px-6 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <span className="font-mono-num text-xs font-bold tracking-[0.2em] text-[#E62E2D] shrink-0">
-            {isBoss
-              ? `BLACKLIST #${String(standoff.rivalRank).padStart(2, '0')}`
-              : standoff.eventTypeLabel || 'FAIRHAVEN EVENT'}
+            {seriesBadge}
           </span>
           <span className="text-white/20">/</span>
           <span className="font-display font-bold text-lg sm:text-xl uppercase tracking-[0.08em] text-[#F4F5F7] truncate">
@@ -45,9 +52,9 @@ export const RivalStandoffOverlay: React.FC<RivalStandoffOverlayProps> = ({
           </span>
         </div>
 
-        {standoff.stakesLabel && (
+        {(standoff.seriesRewardLabel || standoff.stakesLabel) && (
           <span className="hidden md:inline font-mono-num text-[10px] font-bold uppercase tracking-[0.2em] text-[#F59E0B] shrink-0">
-            {standoff.stakesLabel}
+            {standoff.seriesRewardLabel || standoff.stakesLabel}
           </span>
         )}
       </div>
@@ -71,14 +78,23 @@ export const RivalStandoffOverlay: React.FC<RivalStandoffOverlayProps> = ({
 
         {/* Sleek Motorsport Lower-Third Event & Opponent Banner (Highlighted during Shot 2 Face-Off) */}
         <div className="max-w-3xl w-full flex flex-col items-center gap-2.5">
-          <div className="w-full max-w-2xl bg-[#0B0C0E]/88 border-l-4 border-l-[#E62E2D] border-y border-r border-white/12 px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="w-full max-w-2xl bg-[#0B0C0E]/90 border border-white/15 corner-brackets chamfer-4 px-5 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 text-left">
               <div className="flex items-center gap-2 font-mono-num text-[10px] font-bold uppercase tracking-[0.2em]">
+                <span className="w-1.5 h-1.5 bg-[#E62E2D] shrink-0" />
                 <span className="text-[#E62E2D]">
                   {isBoss
-                    ? `RIVAL #${String(standoff.rivalRank).padStart(2, '0')}`
+                    ? `BLACKLIST #${String(standoff.rivalRank).padStart(2, '0')}`
                     : standoff.eventTypeLabel || 'STREET RACE'}
                 </span>
+                {hasSeries && (
+                  <>
+                    <span className="text-white/25">·</span>
+                    <span className="text-[#F59E0B]">
+                      RACE {standoff.seriesLeg ?? 1}/{standoff.seriesTotal}
+                    </span>
+                  </>
+                )}
                 <span className="text-white/25">·</span>
                 <span className="text-[#8A909E] truncate">{standoff.carLabel}</span>
               </div>
@@ -86,13 +102,13 @@ export const RivalStandoffOverlay: React.FC<RivalStandoffOverlayProps> = ({
                 {isBoss ? `VS ${standoff.rivalName}` : standoff.rivalName}
               </div>
             </div>
-            {standoff.stakesLabel && (
+            {(standoff.seriesRewardLabel || standoff.stakesLabel) && (
               <div className="text-right shrink-0">
                 <div className="font-mono-num text-[9px] uppercase tracking-[0.18em] text-[#8A909E]">
                   STAKES
                 </div>
                 <div className="font-mono-num text-xs font-bold uppercase tracking-[0.14em] text-[#F59E0B]">
-                  {standoff.stakesLabel}
+                  {standoff.seriesRewardLabel || standoff.stakesLabel}
                 </div>
               </div>
             )}

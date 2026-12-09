@@ -19,7 +19,26 @@ export type RaceEventType =
   | 'drag'
   | 'speedtrap'
   | 'tollbooth'
-  | 'knockout';
+  | 'knockout'
+  | 'drift'
+  | 'timeTrial'
+  | 'endurance'
+  | 'duel';
+
+export type MusicMood = 'race' | 'pursuit' | 'cruising' | 'garage';
+
+export interface NowPlayingTrack {
+  id: string;
+  index: number; // 1..28
+  total: number; // 28
+  title: string;
+  artist: string;
+  mood: MusicMood;
+  bpm: number;
+  startSec: number;
+  endSec: number;
+  durationLabel: string;
+}
 
 export type BodyStyle = 'hatch' | 'coupe' | 'muscle' | 'tuner' | 'exotic' | 'gtr';
 export type CarTier = 'tuner' | 'gt' | 'supercar' | 'hypercar';
@@ -126,7 +145,8 @@ export interface MilestoneRequirement {
     | 'spikeStrips'
     | 'speedCamera'
     | 'driftZone'
-    | 'stuntJump';
+    | 'stuntJump'
+    | 'pursuitBreakers';
   target: number;
   bountyReward: number;
 }
@@ -137,15 +157,27 @@ export interface BlacklistRival {
   alias: string;
   carSpecId: string;
   district: DistrictId;
+  territoryLabel: string;
+  seriesRewardLabel: string;
   bio: string;
   quote: string;
   requiredWins: number;
   requiredMilestones: number;
   requiredBounty: number;
+  requiredCategories?: RaceEventType[];
   milestones: MilestoneRequirement[];
-  bossEvents: string[]; // event IDs for the rival showdown
+  bossEvents: string[]; // ordered multi-race series event IDs (2 for #15-#11, 3 for #10-#02, 5 for #01 Razor)
   visuals: CarVisuals;
   aiSkill: number; // 0.65..1.04
+}
+
+export interface ActiveBossSeries {
+  rivalRank: number;
+  rivalName: string;
+  eventIds: string[];
+  currentLegIndex: number; // 0-based index into eventIds
+  totalLegs: number;
+  wins: number;
 }
 
 export interface Waypoint {
@@ -168,6 +200,9 @@ export interface RaceEvent {
   opponentsCount: number;
   aiDifficulty: number; // 0.6..1.05
   startTimeLimit?: number; // for tollbooth
+  targetDriftScore?: number; // for drift events
+  targetGoldTimeSec?: number; // for timeTrial events
+  sectorCount?: number; // for timeTrial sector splits
   waypoints: Waypoint[];
   routePoints?: Array<{ x: number; z: number }>;
   isBossEvent?: boolean;
@@ -227,6 +262,7 @@ export interface RapSheetStats {
   copsDisabled: number;
   roadblocksDodged: number;
   spikeStripsEvaded: number;
+  pursuitBreakersUsed?: number;
   longestPursuitSec: number;
   racesWon: number;
   racesEntered: number;
@@ -334,6 +370,18 @@ export interface ActiveRaceHud {
   bestSpeedtrapRivalMph: number;
   dragShiftZone: 'low' | 'good' | 'perfect' | 'overrev';
   dragShiftFeedback: string;
+  dragLightStage?: 0 | 1 | 2 | 3; // 3-light drag launch tree (0=staged, 1=amber1, 2=amber2, 3=green)
+  dragBlowoutRisk?: number; // 0..1 over-rev engine blowout risk
+  driftBankedScore?: number;
+  driftTargetScore?: number;
+  driftRivalScore?: number;
+  driftWallResetFlash?: number; // 0..1 flash when wall impact wipes unbanked combo
+  sectorIndex?: number;
+  sectorTotal?: number;
+  sectorDeltaSec?: number | null; // negative = ahead of gold (emerald), positive = behind (crimson)
+  targetGoldTimeSec?: number;
+  duelGapM?: number; // positive = player ahead of rival in meters, negative = behind
+  enduranceProgressPct?: number; // 0..100 marathon completion
   eliminatedCount: number;
   isPrologueSabotage: boolean;
   sabotageTriggered: boolean;
@@ -345,6 +393,10 @@ export interface ActiveRaceHud {
   challengeProgressText: string;
   isFinalEscape: boolean;
   distanceToGoalM: number;
+  bossSeriesLeg?: number;
+  bossSeriesTotal?: number;
+  bossRivalRank?: number;
+  bossRivalName?: string;
 }
 
 export interface MinimapEntity {
@@ -397,6 +449,9 @@ export interface RivalStandoffHud {
   eventName?: string;
   eventTypeLabel?: string;
   isBossShowdown?: boolean;
+  seriesLeg?: number;
+  seriesTotal?: number;
+  seriesRewardLabel?: string;
   shotIndex?: 1 | 2 | 3;
   countdownText: string;
   progress: number; // 0..1
@@ -512,6 +567,7 @@ export interface HudSnapshot {
   activeRoutePoints: Array<{ x: number; z: number }>;
   bannerText: string | null;
   bannerTone: 'amber' | 'red' | 'cyan' | 'emerald';
+  nowPlaying?: NowPlayingTrack | null;
 }
 
 export interface RaceFinishResult {
@@ -525,8 +581,13 @@ export interface RaceFinishResult {
   cashEarned: number;
   bountyEarned: number;
   speedtrapScore?: number;
+  driftScore?: number;
+  goldTimeSec?: number;
+  duelGapM?: number;
   isBossEvent?: boolean;
   bossRank?: number;
+  seriesLeg?: number;
+  seriesTotal?: number;
   isPrologueRazor?: boolean;
   isChallenge?: boolean;
   challengeId?: string;
@@ -542,6 +603,7 @@ export interface PursuitEndResult {
   copsDisabled: number;
   roadblocksPassed: number;
   spikeStripsEvaded: number;
+  breakersTriggered?: number;
   infractions: number;
   finePaid: number;
   strikeAdded: boolean;

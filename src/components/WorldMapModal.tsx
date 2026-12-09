@@ -20,24 +20,29 @@ import {
   Shield,
   Store,
   Sun,
+  Swords,
   TrainFront,
   Trash2,
   Undo2,
   Upload,
   X,
 } from 'lucide-react';
+import { getCurrentRival, getRivalProgress } from '../game/career';
 import {
   buildCustomTrackFromUserPoints,
   buildRaceEventFromCustomTrack,
   type CustomMapTrack,
 } from '../game/customMapParser';
 import {
+  ALL_RACE_CATEGORIES,
   BODY_SHOP_POS,
   BROKEN_BRIDGE_POS,
   DEALERSHIP_POS,
   FAIRHAVEN_HIDING_SHEDS,
   FAIRHAVEN_SAFEHOUSES,
+  getCarSpec,
   PERF_SHOP_POS,
+  RACE_CATEGORY_LABELS,
   RACE_EVENTS,
   SAFEHOUSE_POS,
 } from '../game/data';
@@ -74,7 +79,7 @@ import {
   type RouteTrackAnalysis,
   type UpcomingTurnGuidance,
 } from '../game/routeAnalysis';
-import type { CareerState, HudSnapshot, RaceEvent } from '../game/types';
+import type { BlacklistRival, CareerState, HudSnapshot, RaceEvent } from '../game/types';
 import { GameEmblem } from './GameLogo';
 import { TurnDirectionIcon } from './TurnDirectionIcon';
 
@@ -89,6 +94,7 @@ interface WorldMapModalProps {
   onDriveCustomTrack?: () => void;
   onClose: () => void;
   onLaunchEvent: (ev: RaceEvent) => void;
+  onChallengeBoss?: (rival: BlacklistRival) => void;
   onTeleport: (x: number, z: number, label: string) => void;
   onSetGps: (x: number, z: number, label: string) => void;
   onClearGps?: () => void;
@@ -164,21 +170,43 @@ export function WorldMapModal({
   onDriveCustomTrack,
   onClose,
   onLaunchEvent,
+  onChallengeBoss,
   onTeleport,
   onSetGps,
   onClearGps,
   onOpenSafehouseTab,
   closeLabel = 'Close',
 }: WorldMapModalProps) {
+  const activeBossRival = useMemo(() => getCurrentRival(career), [career]);
+  const activeBossProg = useMemo(
+    () => (activeBossRival ? getRivalProgress(career, activeBossRival) : null),
+    [career, activeBossRival],
+  );
+  const activeBossEvent = useMemo(
+    () =>
+      activeBossRival
+        ? RACE_EVENTS.find((e) => e.id === activeBossRival.bossEvents[0]) ?? null
+        : null,
+    [activeBossRival],
+  );
+
   const availableEvents = useMemo(
     () =>
       RACE_EVENTS.filter(
         (e) =>
           !e.isBossEvent &&
           !e.isPrologueRazor &&
-          e.unlockRank >= Math.max(1, career.currentTargetRank - 1),
+          e.unlockRank >= Math.max(1, career.currentTargetRank - 2),
       ),
     [career.currentTargetRank],
+  );
+  const [eventTypeFilter, setEventTypeFilter] = useState<'all' | RaceEvent['type']>('all');
+  const filteredEvents = useMemo(
+    () =>
+      eventTypeFilter === 'all'
+        ? availableEvents
+        : availableEvents.filter((e) => e.type === eventTypeFilter),
+    [availableEvents, eventTypeFilter],
   );
 
   const [selectedEvent, setSelectedEvent] = useState<RaceEvent | null>(() => {
@@ -755,7 +783,10 @@ export function WorldMapModal({
 
     if (selectedEvent) {
       const pts = selectedEvent.routePoints ?? selectedEvent.waypoints;
-      const isLoop = selectedEvent.type === 'circuit' || selectedEvent.type === 'knockout';
+      const isLoop =
+        selectedEvent.type === 'circuit' ||
+        selectedEvent.type === 'knockout' ||
+        selectedEvent.type === 'endurance';
       return {
         key: `ev_${selectedEvent.id}`,
         mode: 'event',
@@ -899,6 +930,9 @@ export function WorldMapModal({
     playerX,
     playerZ,
     playerHeading,
+    activeBossRival,
+    activeBossProg,
+    activeBossEvent,
     availableEvents,
     selectedEvent,
     selectedPlace,
@@ -940,6 +974,9 @@ export function WorldMapModal({
     playerX,
     playerZ,
     playerHeading,
+    activeBossRival,
+    activeBossProg,
+    activeBossEvent,
     availableEvents,
     selectedEvent,
     selectedPlace,
@@ -1203,6 +1240,9 @@ export function WorldMapModal({
         playerX,
         playerZ,
         playerHeading,
+        activeBossRival,
+        activeBossProg,
+        activeBossEvent,
         availableEvents,
         selectedEvent,
         selectedPlace,
@@ -3052,6 +3092,73 @@ export function WorldMapModal({
           ctx.restore();
         }
 
+        // 5K-2. Active Blacklist Boss Showdown Gate Marker
+        if (activeBossRival && activeBossEvent && activeBossProg) {
+          const bossStart = (activeBossEvent.routePoints ?? activeBossEvent.waypoints)[0];
+          if (bossStart) {
+            const { sx, sy, visible } = screenOf(bossStart.x, bossStart.z);
+            if (visible && sx >= -36 && sx <= w + 36 && sy >= -36 && sy <= h + 36) {
+              const ready = activeBossProg.canChallenge;
+              const isSelected = selectedEvent?.id === activeBossEvent.id;
+              const pulse = 15 + Math.sin(now * 0.006) * 3.5;
+
+              ctx.save();
+              ctx.translate(sx, sy);
+
+              // Outer crimson radar pulse ring
+              ctx.beginPath();
+              ctx.arc(0, 0, ready ? pulse : 13.5, 0, Math.PI * 2);
+              ctx.fillStyle = ready
+                ? 'rgba(230, 46, 45, 0.24)'
+                : 'rgba(230, 46, 45, 0.12)';
+              ctx.fill();
+              ctx.strokeStyle = ready ? '#E62E2D' : 'rgba(230, 46, 45, 0.65)';
+              ctx.lineWidth = isSelected ? 2.4 : 1.6;
+              if (!ready) ctx.setLineDash([4, 3]);
+              ctx.stroke();
+              ctx.setLineDash([]);
+
+              // Crimson Boss Gate Diamond
+              ctx.save();
+              ctx.rotate(Math.PI / 4);
+              const size = isSelected ? 10 : 8.6;
+              ctx.fillStyle = ready ? '#E62E2D' : '#1A1116';
+              ctx.strokeStyle = ready ? '#F59E0B' : '#E62E2D';
+              ctx.lineWidth = 2;
+              ctx.fillRect(-size, -size, size * 2, size * 2);
+              ctx.strokeRect(-size, -size, size * 2, size * 2);
+              ctx.restore();
+
+              // Rank inside diamond
+              ctx.fillStyle = '#FFFFFF';
+              ctx.font = '900 8.5px ui-monospace, SFMono-Regular, monospace';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(`#${activeBossRival.rank}`, 0, 0.5);
+
+              // Floating Boss Gate Callout Pill
+              const tagText = ready
+                ? `BOSS GATE · #${String(activeBossRival.rank).padStart(2, '0')} ${activeBossRival.name.toUpperCase()} READY`
+                : `BOSS GATE · #${String(activeBossRival.rank).padStart(2, '0')} ${activeBossRival.name.toUpperCase()}`;
+              ctx.font = '800 8.5px ui-sans-serif, system-ui, sans-serif';
+              const tw = ctx.measureText(tagText).width;
+              const bw = tw + 14;
+              const bh = 16;
+              const by = -25;
+              ctx.fillStyle = ready ? 'rgba(28, 7, 10, 0.94)' : 'rgba(13, 17, 25, 0.9)';
+              ctx.strokeStyle = ready ? '#E62E2D' : 'rgba(230, 46, 45, 0.65)';
+              ctx.lineWidth = 1.4;
+              ctx.beginPath();
+              ctx.roundRect(-bw * 0.5, by - bh * 0.5, bw, bh, 3);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = ready ? '#FEF2F2' : '#FCA5A5';
+              ctx.fillText(tagText, 0, by + 0.5);
+              ctx.restore();
+            }
+          }
+        }
+
         // 5L. Live Police Cruisers & Traffic Incidents
         const liveCops = (hud?.minimap ?? []).filter(
           (e) => e.kind === 'cop' || e.kind === 'rhino',
@@ -3300,7 +3407,19 @@ export function WorldMapModal({
       return;
     }
 
-    // Hover hit test on events, shops, landmarks, speed traps & drift zones
+    // Hover hit test on active Blacklist Boss Gate, events, shops, landmarks, speed traps & drift zones
+    if (activeBossRival && activeBossEvent && activeBossProg) {
+      const bPt = (activeBossEvent.routePoints ?? activeBossEvent.waypoints)[0];
+      if (bPt) {
+        const s = tf.worldToScreen(bPt.x, bPt.z);
+        if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 18) {
+          setHoveredLabel(
+            `Boss Showdown Gate · #${String(activeBossRival.rank).padStart(2, '0')} ${activeBossRival.name} (${activeBossProg.canChallenge ? 'READY' : 'LOCKED'})`,
+          );
+          return;
+        }
+      }
+    }
     for (const ev of availableEvents) {
       const pt = (ev.routePoints ?? ev.waypoints)[0];
       if (!pt) continue;
@@ -3392,7 +3511,20 @@ export function WorldMapModal({
 
     if (customTrack) return;
 
-    // 2. Hit test Race Start Flags
+    // 2. Hit test Active Blacklist Boss Showdown Gate
+    if (activeBossRival && activeBossEvent) {
+      const bPt = (activeBossEvent.routePoints ?? activeBossEvent.waypoints)[0];
+      if (bPt) {
+        const s = tf.worldToScreen(bPt.x, bPt.z);
+        if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 18) {
+          setSelectedEvent(activeBossEvent);
+          setSelectedPlace(null);
+          return;
+        }
+      }
+    }
+
+    // 2.2 Hit test Race Start Flags
     for (const ev of availableEvents) {
       const pt = (ev.routePoints ?? ev.waypoints)[0];
       if (!pt) continue;
@@ -4095,13 +4227,36 @@ export function WorldMapModal({
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 pt-0.5">
-                    <button
-                      onClick={() => onLaunchEvent(selectedEvent)}
-                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#ff2e4c] hover:bg-[#ff4763] text-white cursor-pointer whitespace-nowrap"
-                    >
-                      <Flag className="w-3.5 h-3.5" />
-                      <span>Start Race</span>
-                    </button>
+                    {selectedEvent.isBossEvent && activeBossRival && activeBossProg ? (
+                      <button
+                        disabled={!activeBossProg.canChallenge}
+                        onClick={() =>
+                          onChallengeBoss
+                            ? onChallengeBoss(activeBossRival)
+                            : onLaunchEvent(selectedEvent)
+                        }
+                        className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#E62E2D] hover:bg-[#f03c3b] disabled:bg-slate-800 disabled:text-slate-400 disabled:cursor-not-allowed text-white cursor-pointer whitespace-nowrap"
+                      >
+                        {activeBossProg.canChallenge ? (
+                          <Swords className="w-3.5 h-3.5" />
+                        ) : (
+                          <Lock className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {activeBossProg.canChallenge
+                            ? `Challenge (${activeBossRival.bossEvents.length}R)`
+                            : 'Locked (3 Pillars)'}
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => onLaunchEvent(selectedEvent)}
+                        className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#ff2e4c] hover:bg-[#ff4763] text-white cursor-pointer whitespace-nowrap"
+                      >
+                        <Flag className="w-3.5 h-3.5" />
+                        <span>Start Race</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         const sp = (selectedEvent.routePoints ?? selectedEvent.waypoints)[0];
@@ -4212,21 +4367,176 @@ export function WorldMapModal({
                 </section>
               )}
 
-              {/* TAB 1: STREET RACE ROUTES LIST */}
+              {/* TAB 1: ACTIVE BLACKLIST BOSS GATE + STREET RACE ROUTES LIST */}
               {!customTrack && sidebarTab === 'routes' && (
-                <section className="space-y-2">
-                  <div className="flex items-center justify-between">
+                <section className="space-y-3">
+                  {activeBossRival && activeBossProg && activeBossEvent && (
+                    <div
+                      className={`rounded-xl p-3 border space-y-2 ${
+                        activeBossProg.canChallenge
+                          ? 'bg-[#1f0a0e] border-[#E62E2D]/80'
+                          : 'bg-[#120d12] border-[#E62E2D]/35'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#E62E2D]">
+                            BOSS SHOWDOWN GATE · #{String(activeBossRival.rank).padStart(2, '0')} ·{' '}
+                            {activeBossRival.rank === 1
+                              ? '5-RACE FINALE'
+                              : `${activeBossRival.bossEvents.length}-RACE SERIES`}
+                          </div>
+                          <div className="text-sm font-bold text-white truncate mt-0.5">
+                            {activeBossRival.name} ({activeBossRival.alias})
+                          </div>
+                          <div className="text-[10px] font-mono-num text-slate-400 truncate">
+                            {getCarSpec(activeBossRival.carSpecId).brand}{' '}
+                            {getCarSpec(activeBossRival.carSpecId).name} ·{' '}
+                            {activeBossRival.territoryLabel || activeBossRival.district}
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[9px] font-mono-num font-bold uppercase shrink-0 ${
+                            activeBossProg.canChallenge ? 'text-[#10B981]' : 'text-[#F59E0B]'
+                          }`}
+                        >
+                          {activeBossProg.canChallenge ? 'READY' : 'LOCKED'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono-num">
+                        <div className="px-2 py-1 bg-black/35 border border-white/10">
+                          <div className="text-slate-400 text-[9px]">WINS</div>
+                          <div
+                            className={
+                              activeBossProg.winsMet ? 'text-[#10B981] font-bold' : 'text-white font-bold'
+                            }
+                          >
+                            {activeBossProg.winsCurrent}/{activeBossProg.winsRequired}
+                          </div>
+                        </div>
+                        <div className="px-2 py-1 bg-black/35 border border-white/10">
+                          <div className="text-slate-400 text-[9px]">MILES</div>
+                          <div
+                            className={
+                              activeBossProg.milestonesMet
+                                ? 'text-[#10B981] font-bold'
+                                : 'text-white font-bold'
+                            }
+                          >
+                            {activeBossProg.milestonesDone}/{activeBossProg.milestonesRequired}
+                          </div>
+                        </div>
+                        <div className="px-2 py-1 bg-black/35 border border-white/10">
+                          <div className="text-slate-400 text-[9px]">BOUNTY</div>
+                          <div
+                            className={
+                              activeBossProg.bountyMet
+                                ? 'text-[#10B981] font-bold'
+                                : 'text-white font-bold'
+                            }
+                          >
+                            {Math.round(activeBossProg.bountyCurrent / 1000)}k/
+                            {Math.round(activeBossProg.bountyRequired / 1000)}k
+                          </div>
+                        </div>
+                      </div>
+
+                      {activeBossProg.categoryChecklist.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {activeBossProg.categoryChecklist.map((cat) => (
+                            <span
+                              key={cat.type}
+                              className={`px-1.5 py-0.5 text-[9px] font-mono-num font-bold uppercase border ${
+                                cat.done
+                                  ? 'bg-[#10B981]/15 border-[#10B981]/50 text-[#10B981]'
+                                  : 'bg-black/35 border-white/12 text-slate-300'
+                              }`}
+                            >
+                              {cat.done ? '✓ ' : ''}
+                              {cat.short}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {activeBossProg.canChallenge ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChallengeBoss
+                                ? onChallengeBoss(activeBossRival)
+                                : onLaunchEvent(activeBossEvent)
+                            }
+                            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-[#E62E2D] hover:bg-[#f03c3b] text-white cursor-pointer whitespace-nowrap"
+                          >
+                            <Swords className="w-3.5 h-3.5" />
+                            <span>Launch Showdown</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedEvent(activeBossEvent);
+                              setSelectedPlace(null);
+                              const pt = (activeBossEvent.routePoints ?? activeBossEvent.waypoints)[0];
+                              if (pt) {
+                                setCamCenter({ x: pt.x, z: pt.z });
+                                setCamZoom((z) => Math.max(z, 1.8));
+                              }
+                            }}
+                            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 cursor-pointer whitespace-nowrap"
+                          >
+                            <Crosshair className="w-3.5 h-3.5 text-[#E62E2D]" />
+                            <span>Preview Gate</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const sp = (activeBossEvent.routePoints ?? activeBossEvent.waypoints)[0];
+                            if (sp) {
+                              onSetGps(
+                                sp.x,
+                                sp.z,
+                                `Boss Gate · #${activeBossRival.rank} ${activeBossRival.name}`,
+                              );
+                            }
+                          }}
+                          className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-[#141f33] hover:bg-[#1c2b45] text-[#67f6ff] border border-[#00f0ff]/35 cursor-pointer whitespace-nowrap"
+                        >
+                          <MapPin className="w-3.5 h-3.5" />
+                          <span>GPS to Gate</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
                     <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
-                      Street Race Routes ({availableEvents.length})
+                      Street Race Routes ({filteredEvents.length})
                     </h4>
-                    <span className="text-[10px] font-mono-num text-slate-500">
-                      Click to preview
-                    </span>
+                    <select
+                      aria-label="Filter race category"
+                      value={eventTypeFilter}
+                      onChange={(e) => setEventTypeFilter(e.target.value as 'all' | RaceEvent['type'])}
+                      className="bg-[#0c121e] border border-slate-700/90 text-[10px] font-mono-num font-bold uppercase text-slate-200 px-2 py-1 rounded cursor-pointer"
+                    >
+                      <option value="all">ALL 10 MODES</option>
+                      {ALL_RACE_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {RACE_CATEGORY_LABELS[cat].short}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   <div className="space-y-1.5">
-                    {availableEvents.map((ev) => {
+                    {filteredEvents.map((ev) => {
                       const isSel = selectedEvent?.id === ev.id;
                       const isDone = career.completedEventIds.includes(ev.id);
+                      const catMeta = RACE_CATEGORY_LABELS[ev.type];
                       return (
                         <button
                           key={ev.id}
@@ -4243,18 +4553,19 @@ export function WorldMapModal({
                           <div className="min-w-0">
                             <div className="text-xs font-bold truncate flex items-center gap-1.5">
                               <span
-                                className={`w-2 h-2 rounded-full shrink-0 ${
-                                  isSel
-                                    ? 'bg-[#00f0ff]'
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{
+                                  backgroundColor: isSel
+                                    ? '#00f0ff'
                                     : isDone
-                                      ? 'bg-emerald-400'
-                                      : 'bg-amber-400'
-                                }`}
+                                      ? '#10b981'
+                                      : catMeta?.accent ?? '#f59e0b',
+                                }}
                               />
                               <span className="truncate">{ev.name}</span>
                             </div>
                             <div className="text-[11px] font-mono-num text-slate-400 mt-0.5">
-                              {ev.type.toUpperCase()} · {ev.district} · ${ev.cashReward.toLocaleString()}
+                              {catMeta?.short ?? ev.type.toUpperCase()} · {ev.district} · ${ev.cashReward.toLocaleString()}
                             </div>
                           </div>
                           <span className="text-[10px] font-mono-num font-bold text-slate-400 shrink-0">
@@ -4263,6 +4574,7 @@ export function WorldMapModal({
                         </button>
                       );
                     })}
+                  </div>
                   </div>
                 </section>
               )}

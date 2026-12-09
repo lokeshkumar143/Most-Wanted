@@ -1,4 +1,11 @@
-import { BLACKLIST_RIVALS, DEFAULT_UPGRADES, getCarSpec, resolveCarSpecId } from './data';
+import {
+  BLACKLIST_RIVALS,
+  DEFAULT_UPGRADES,
+  getCarSpec,
+  RACE_CATEGORY_LABELS,
+  RACE_EVENTS,
+  resolveCarSpecId,
+} from './data';
 import type {
   BlacklistRival,
   CareerState,
@@ -143,6 +150,7 @@ export function createInitialCareer(): CareerState {
       racesWon: 0,
       racesEntered: 0,
       topSpeedMph: 0,
+      pursuitBreakersUsed: 0,
     },
   };
 }
@@ -213,11 +221,19 @@ export function loadCareer(): CareerState {
         typeof parsed.topSpeedKmh === 'number'
           ? parsed.topSpeedKmh
           : Math.round((parsed.rapSheet?.topSpeedMph ?? 0) * 1.609),
+      rapSheet: {
+        ...parsed.rapSheet,
+        pursuitBreakersUsed:
+          typeof parsed.rapSheet?.pursuitBreakersUsed === 'number'
+            ? parsed.rapSheet.pursuitBreakersUsed
+            : 0,
+      },
       ownedCars: parsed.ownedCars.map((c) => {
         const canonicalSpecId = resolveCarSpecId(c.specId);
         return {
           ...c,
           specId: canonicalSpecId,
+          upgrades: { ...DEFAULT_UPGRADES, ...(c.upgrades ?? {}) },
           visuals: normalizeCarVisuals(c.visuals, canonicalSpecId),
         };
       }),
@@ -251,78 +267,109 @@ export function getCurrentRival(career: CareerState): BlacklistRival | null {
 }
 
 export function getRivalProgress(career: CareerState, rival: BlacklistRival) {
-  // Count non-boss races won since previous rival or overall scaled progression
-  const defeatedCount = career.defeatedRanks.length;
   const totalWins = career.rapSheet.racesWon;
-  const winsNeededCumulative = Math.max(rival.requiredWins, (defeatedCount + 1) * 2);
-  const winsCurrent = Math.min(rival.requiredWins, Math.max(0, totalWins - defeatedCount * 2));
-  const winsMet = totalWins >= winsNeededCumulative || winsCurrent >= rival.requiredWins;
+  const winsCurrent = Math.min(rival.requiredWins, totalWins);
+  const winsMet = totalWins >= rival.requiredWins;
 
-  const milestonesDone = rival.milestones.filter((m) =>
+  // Evaluate Two-Step Blacklist curated race categories won across Fairhaven City
+  const completedTypes = new Set<string>();
+  for (const evId of career.completedEventIds) {
+    const ev = RACE_EVENTS.find((e) => e.id === evId);
+    if (ev) completedTypes.add(ev.type);
+  }
+  const requiredCats = rival.requiredCategories ?? ['circuit', 'sprint'];
+  const categoryChecklist = requiredCats.map((cat) => ({
+    type: cat,
+    label: RACE_CATEGORY_LABELS[cat]?.label ?? cat.toUpperCase(),
+    short: RACE_CATEGORY_LABELS[cat]?.short ?? cat.toUpperCase(),
+    done: completedTypes.has(cat),
+  }));
+  const categoriesDone = categoryChecklist.filter((c) => c.done).length;
+  const categoriesRequired = categoryChecklist.length;
+  const categoriesMet = categoriesDone >= categoriesRequired;
+
+  const rivalMilestonesDone = rival.milestones.filter((m) =>
     career.completedMilestoneIds.includes(m.id),
   ).length;
-  const milestonesMet = milestonesDone >= rival.requiredMilestones;
+  // Combine completed Blacklist pursuit/stunt milestones + Speed Traps + Drift Zones + Stunt Jumps + Pursuit Breakers
+  const totalMilestonesRaw =
+    career.completedMilestoneIds.length +
+    (career.speedTrapsCleared?.length ?? 0) +
+    (career.driftZonesCleared?.length ?? 0) +
+    Math.min(4, career.stuntJumpsCompleted ?? 0) +
+    Math.min(4, career.rapSheet.pursuitBreakersUsed ?? 0);
+  const milestonesDone = Math.min(rival.requiredMilestones, totalMilestonesRaw);
+  const milestonesMet = totalMilestonesRaw >= rival.requiredMilestones;
+
   const bountyMet = career.bounty >= rival.requiredBounty;
 
   return {
-    winsCurrent: winsMet ? rival.requiredWins : winsCurrent,
+    winsCurrent,
     winsRequired: rival.requiredWins,
     winsMet,
+    categoryChecklist,
+    categoriesDone,
+    categoriesRequired,
+    categoriesMet,
     milestonesDone,
+    milestonesTotalAchieved: totalMilestonesRaw,
+    rivalMilestonesDone,
     milestonesRequired: rival.requiredMilestones,
     milestonesMet,
     bountyCurrent: career.bounty,
     bountyRequired: rival.requiredBounty,
     bountyMet,
-    canChallenge: winsMet && milestonesMet && bountyMet,
+    canChallenge: (winsMet || categoriesMet) && milestonesMet && bountyMet,
   };
 }
 
 export function generateRewardMarkers(rival: BlacklistRival): RewardMarkerOption[] {
   const spec = getCarSpec(rival.carSpecId);
-  const cashBonus = Math.round((17 - rival.rank) * 9000);
+  const cashBonus = Math.round((17 - rival.rank) * 11000);
+  const signaturePartTitle = rival.seriesRewardLabel.includes('+')
+    ? rival.seriesRewardLabel.split('+')[1].trim()
+    : 'Unique Performance Part';
   const options: RewardMarkerOption[] = [
     {
       id: 'pink_slip',
       type: 'pinkSlip',
       title: `Pink Slip: ${spec.brand} ${spec.name}`,
-      detail: `Claim ${rival.name}'s custom ${spec.name} directly into your Safehouse.`,
+      detail: `Transfer ${rival.name}'s tuned ${spec.brand} ${spec.name} directly into your Safehouse Garage.`,
+    },
+    {
+      id: 'unique_perf',
+      type: 'uniquePerf',
+      title: `Signature Part: ${signaturePartTitle}`,
+      detail: `Grants ${rival.name}'s ${signaturePartTitle} + 1 Unique Performance Token for free top-tier install.`,
     },
     {
       id: 'cash_bonus',
       type: 'cash',
       title: `Bonus Cash: $${cashBonus.toLocaleString()}`,
-      detail: 'Underground syndicate payout straight to your career bankroll.',
+      detail: 'Underground syndicate payout deposited straight into your Fairhaven bankroll.',
       cashAmount: cashBonus,
-    },
-    {
-      id: 'unique_perf',
-      type: 'uniquePerf',
-      title: 'Junkman Performance Token',
-      detail: 'Free top-tier upgrade install on any performance category.',
     },
     {
       id: 'unique_visual',
       type: 'uniqueVisual',
       title: 'Unique Blacklist Visual Kit',
-      detail: 'Unlocks custom metallic finish & bonus $6,500 cash.',
-      cashAmount: 6500,
+      detail: `Unlocks ${rival.name}'s signature finish & bonus $8,500 street cash.`,
+      cashAmount: 8500,
     },
     {
       id: 'out_of_jail',
       type: 'outOfJail',
       title: 'Get Out of Jail Free Marker',
-      detail: 'Automatically waives arrest fine and impound strike once.',
+      detail: 'Automatically waives arrest fines and prevents vehicle impoundment once.',
     },
     {
       id: 'impound_clear',
       type: 'impoundPass',
-      title: 'Impound Strike Release',
-      detail: 'Clears all impound strikes on your active car + $5,000 cash.',
-      cashAmount: 5000,
+      title: 'Impound Release & Heat Reset Token',
+      detail: 'Clears all impound strikes, resets active car Police Heat to Level 1, + $6,000 cash.',
+      cashAmount: 6000,
     },
   ];
-  // Shuffle deterministically-ish with random order so player genuinely picks 2 hidden markers
   for (let i = options.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [options[i], options[j]] = [options[j], options[i]];

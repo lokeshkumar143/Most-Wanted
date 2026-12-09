@@ -38,6 +38,8 @@ import type {
   GarageFeedbackCue,
   HudSnapshot,
   MinimapEntity,
+  MusicMood,
+  NowPlayingTrack,
   OwnedCar,
   PursuitEndResult,
   PursuitStage,
@@ -163,6 +165,7 @@ interface AiRacer {
   finished: boolean;
   eliminated: boolean;
   speedtrapTotal: number;
+  driftScore: number;
   laneOffset: number;
 }
 
@@ -465,6 +468,12 @@ export class MostWantedEngine {
   private raceWpIdx = 1;
   private raceTimeRemaining = 0;
   private raceSpeedtrapTotal = 0;
+  private raceDriftBanked = 0;
+  private raceDriftWallResetFlash = 0;
+  private raceSectorIndex = 1;
+  private raceSectorDeltaSec: number | null = null;
+  private raceDragBlowoutRisk = 0;
+  private raceDuelGapM = 0;
   private dragShiftFeedback = '';
   private dragShiftFeedbackTimer = 0;
   private sabotageTriggered = false;
@@ -520,6 +529,7 @@ export class MostWantedEngine {
   private copsDisabled = 0;
   private roadblocksPassed = 0;
   private spikeStripsEvaded = 0;
+  private pursuitBreakersTriggered = 0;
   private infractions = 0;
   private evadeProgress = 0;
   private bustedProgress = 0;
@@ -540,12 +550,14 @@ export class MostWantedEngine {
   private helicopter: ReturnType<typeof buildPoliceHelicopter>;
   private heliActive = false;
 
-  // Civilian traffic, roaming Rockport PD Patrols, Roaming Blacklist Rivals & Live Road Accident Scenes
+  // Civilian traffic, roaming Fairhaven PD Patrols, Roaming Blacklist Rivals & Live Road Accident Scenes
   private traffic: TrafficCar[] = [];
   private patrolCops: TrafficCar[] = [];
   private roamingRivals: RoamingRival[] = [];
   private defeatedBlacklistRanks: number[] = [];
   private targetBlacklistRank = 15;
+  private activeBossSeriesLeg?: number;
+  private activeBossSeriesTotal?: number;
   private standoffTimer = 0;
   private standoffDuration = 5.2;
   private standoffLastBeepSec = 4;
@@ -560,6 +572,9 @@ export class MostWantedEngine {
     eventName?: string;
     eventTypeLabel?: string;
     isBossShowdown?: boolean;
+    seriesLeg?: number;
+    seriesTotal?: number;
+    seriesRewardLabel?: string;
   } | null = null;
   // AAA Smooth Time-Dilation & Context-Sensitive Cinematic Camera Director
   private timeScale = 1.0;
@@ -1851,6 +1866,22 @@ export class MostWantedEngine {
     this.sound.playUiConfirm();
   }
 
+  public skipSoundtrackTrack(): NowPlayingTrack {
+    this.sound.unlock();
+    const next = this.sound.skipTrack();
+    this.emitHudSnapshot();
+    return next;
+  }
+
+  public setMusicMood(mood: MusicMood, forceFreshTrack = false) {
+    this.sound.setMusicMood(mood, forceFreshTrack);
+    this.emitHudSnapshot();
+  }
+
+  public getNowPlaying(): NowPlayingTrack {
+    return this.sound.getNowPlaying();
+  }
+
   public setGarageCameraAngle(angle: GarageCameraAngle) {
     this.garageCameraAngle = angle;
     this.garageManualOrbit = false;
@@ -1909,6 +1940,11 @@ export class MostWantedEngine {
       mode === 'garage' || mode === 'title' || (mode === 'promo' && this.promoShotIndex === 4);
     if (mode !== 'playing') {
       this.clearKeys();
+    }
+    if (mode === 'garage' || mode === 'showroom' || mode === 'title') {
+      this.sound.setMusicMood('garage', prevMode !== mode && mode === 'garage');
+    } else if (mode === 'playing' && !this.currentRace && this.pursuitStage === 'none') {
+      this.sound.setMusicMood('cruising', false);
     }
     if (mode === 'playing' && this.isPreviewingVehicle) {
       this.rebuildPlayerCar(this.activeCar);
@@ -3038,7 +3074,11 @@ export class MostWantedEngine {
     }
   }
 
-  public startRaceEvent(event: RaceEvent, activeCar: OwnedCar) {
+  public startRaceEvent(
+    event: RaceEvent,
+    activeCar: OwnedCar,
+    seriesInfo?: { leg: number; total: number },
+  ) {
     this.clearActiveRace();
     this.endPursuitSilently();
     this.rebuildPlayerCar(activeCar);
@@ -3052,6 +3092,15 @@ export class MostWantedEngine {
     this.raceWpIdx = 1;
     this.raceTimeRemaining = event.startTimeLimit ?? 0;
     this.raceSpeedtrapTotal = 0;
+    this.raceDriftBanked = 0;
+    this.raceDriftWallResetFlash = 0;
+    this.raceSectorIndex = 1;
+    this.raceSectorDeltaSec = null;
+    this.raceDragBlowoutRisk = 0;
+    this.raceDuelGapM = 0;
+    this.pDriftScore = 0;
+    this.pDriftMultiplier = 1.0;
+    this.pDriftComboTimer = 0;
     this.sabotageTriggered = false;
     this.sabotageStage = 0;
     this.sabotageTimer = 0;
@@ -3067,6 +3116,15 @@ export class MostWantedEngine {
       : event.isPrologueRazor
         ? BLACKLIST_RIVALS.find((r) => r.rank === 1)
         : null;
+
+    if (event.isBossEvent && bossRival) {
+      const idxInSeries = bossRival.bossEvents.indexOf(event.id);
+      this.activeBossSeriesLeg = seriesInfo?.leg ?? (idxInSeries >= 0 ? idxInSeries + 1 : 1);
+      this.activeBossSeriesTotal = seriesInfo?.total ?? bossRival.bossEvents.length;
+    } else {
+      this.activeBossSeriesLeg = undefined;
+      this.activeBossSeriesTotal = undefined;
+    }
 
     const triggerStandoff = Boolean(bossRival && (event.isBossEvent || event.isPrologueRazor));
 
@@ -3137,6 +3195,7 @@ export class MostWantedEngine {
         finished: false,
         eliminated: false,
         speedtrapTotal: 0,
+        driftScore: 0,
         laneOffset: laneOff * 0.7,
       });
     }
@@ -3149,6 +3208,10 @@ export class MostWantedEngine {
       speedtrap: 'SPEED TRAP RUN',
       tollbooth: 'TOLLBOOTH TIME TRIAL',
       knockout: 'LAP KNOCKOUT',
+      drift: 'DRIFT SHOWDOWN',
+      timeTrial: 'GOLD SECTOR TIME TRIAL',
+      endurance: 'FAIRHAVEN ENDURANCE',
+      duel: '1V1 HEAD-TO-HEAD DUEL',
     };
     const districtLabel =
       event.district === 'downtown'
@@ -3165,25 +3228,38 @@ export class MostWantedEngine {
       this.standoffTimer = this.standoffDuration;
       this.standoffLastBeepSec = 4;
       if (triggerStandoff && bossRival) {
-        const intel = getRivalIntel(bossRival.rank);
         const spec = event.isPrologueRazor
           ? getCarSpec('mustang_gt')
           : getCarSpec(bossRival.carSpecId);
+        const leg = this.activeBossSeriesLeg;
+        const total = this.activeBossSeriesTotal;
+        const isRazorFinale = bossRival.rank === 1 && !event.isPrologueRazor;
         this.standoffRival = {
           rank: bossRival.rank,
           name: bossRival.name,
           alias: bossRival.alias,
           carLabel: `${spec.brand} ${spec.name}`,
-          territory: event.isPrologueRazor ? 'Fairhaven Docks Pink-Slip Run' : intel.territoryLabel,
+          territory: event.isPrologueRazor
+            ? 'Fairhaven Docks Pink-Slip Run'
+            : bossRival.territoryLabel,
           quote: event.isPrologueRazor
             ? 'Nice BMW M3 GTR. Pink-slip rules—winner takes the loser’s ride. Let’s see if your engine lasts the stretch.'
             : bossRival.quote,
           stakesLabel: event.isPrologueRazor
             ? 'PINK-SLIP STAKES · WINNER TAKES THE LOSER’S CAR'
-            : `BLACKLIST #${bossRival.rank} SHOWDOWN · PINK-SLIP STAKES`,
+            : isRazorFinale
+              ? `5-RACE GRAND FINALE · RACE ${leg ?? 1} OF ${total ?? 5} · RECLAIM YOUR BMW M3 GTR`
+              : `BLACKLIST #${bossRival.rank} SHOWDOWN · RACE ${leg ?? 1} OF ${total ?? 2} · ${bossRival.seriesRewardLabel.toUpperCase()}`,
           eventName: event.name,
-          eventTypeLabel: event.isPrologueRazor ? 'PROLOGUE PINK-SLIP' : 'BLACKLIST BOSS BATTLE',
+          eventTypeLabel: event.isPrologueRazor
+            ? 'PROLOGUE PINK-SLIP'
+            : isRazorFinale
+              ? `GRAND FINALE · RACE ${leg ?? 1}/${total ?? 5}`
+              : `BOSS SERIES · RACE ${leg ?? 1}/${total ?? 2}`,
           isBossShowdown: true,
+          seriesLeg: leg,
+          seriesTotal: total,
+          seriesRewardLabel: event.isPrologueRazor ? 'BMW M3 GTR Pink Slip' : bossRival.seriesRewardLabel,
         };
       } else {
         const leadRival = this.aiRacers[0];
@@ -3203,12 +3279,20 @@ export class MostWantedEngine {
           territory: districtLabel,
           quote:
             event.type === 'drag'
-              ? 'Hold revs at the line and shift clean in the green zone when lights drop.'
+              ? 'Watch the 3-light launch tree and hit [E] inside the green RPM shift window without blowing the engine.'
               : event.type === 'speedtrap'
                 ? 'Carry maximum exit velocity through every radar gantry across Fairhaven.'
                 : event.type === 'tollbooth'
                   ? 'Beat the clock to every Fairhaven checkpoint—every second counts.'
-                  : 'Engines live on the Fairhaven grid. Claim the apex out of turn one.',
+                  : event.type === 'drift'
+                    ? 'Pitch the tail wide, chain high-angle multipliers, and bank cleanly—wall hits wipe unbanked points.'
+                    : event.type === 'timeTrial'
+                      ? 'Solo clock attack across Fairhaven sectors—keep every split green to beat Gold Target.'
+                      : event.type === 'endurance'
+                        ? 'Multi-district marathon across Fairhaven City—manage Nitrous and survive dense highway traffic.'
+                        : event.type === 'duel'
+                          ? 'One-on-one street outrun—pull clear and break your rival on the Fairhaven asphalt.'
+                          : 'Engines live on the Fairhaven grid. Claim the apex out of turn one.',
           stakesLabel: `$${purse.toLocaleString()} PURSE · +${bounty.toLocaleString()} BOUNTY`,
           eventName: event.name,
           eventTypeLabel: eventTypeLabels[event.type],
@@ -3224,6 +3308,7 @@ export class MostWantedEngine {
     this.updateCheckpointGateMesh();
     this.viewMode = 'playing';
     this.sound.unlock();
+    this.sound.setMusicMood('race', true);
     if (this.standoffTimer <= 0) {
       this.showBanner(
         event.type === 'drag'
@@ -3233,6 +3318,7 @@ export class MostWantedEngine {
         3.0,
       );
     }
+    this.emitHudSnapshot();
   }
 
   public skipStandoff() {
@@ -3252,6 +3338,7 @@ export class MostWantedEngine {
       'amber',
       2.4,
     );
+    this.emitHudSnapshot();
   }
 
   public setDefeatedBlacklistRanks(defeatedRanks: number[], targetRank: number) {
@@ -3512,7 +3599,7 @@ export class MostWantedEngine {
     if (this.isFinalEscape) {
       const startNode = NODE_BY_ID.rw_central;
       this.teleportTo(startNode.x, startNode.z, getOutgoingHeadingFromNode('rw_central'));
-      this.gpsTarget = { x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, label: 'OLD ROCKPORT BRIDGE' };
+      this.gpsTarget = { x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, label: 'OLD FAIRHAVEN BROKEN BRIDGE' };
     } else if (mission.district === 'camden') {
       const n = NODE_BY_ID.pc_coast_e;
       this.teleportTo(n.x, n.z, getOutgoingHeadingFromNode('pc_coast_e'));
@@ -3541,12 +3628,12 @@ export class MostWantedEngine {
     this.world.setBridgeOpen(true);
     const startNode = NODE_BY_ID.rw_bridge_jct;
     this.teleportTo(startNode.x, startNode.z, getOutgoingHeadingFromNode('rw_bridge_jct'));
-    this.gpsTarget = { x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, label: 'OLD ROCKPORT BROKEN BRIDGE' };
+    this.gpsTarget = { x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, label: 'OLD FAIRHAVEN BROKEN BRIDGE' };
     this.recomputeDynamicRoute();
     this.triggerPursuit(6);
     this.viewMode = 'playing';
     this.sound.unlock();
-    this.showBanner('MIA: FOLLOW THE ROUTE WEST TO THE OLD ROCKPORT BRIDGE!', 'red', 4.5);
+    this.showBanner('MIA: CITY-WIDE HEAT 5+ LOCKDOWN! JUMP THE OLD FAIRHAVEN BROKEN BRIDGE!', 'red', 4.8);
   }
 
   public triggerPursuit(initialHeat = 1) {
@@ -3563,6 +3650,7 @@ export class MostWantedEngine {
     this.copsDisabled = 0;
     this.roadblocksPassed = 0;
     this.spikeStripsEvaded = 0;
+    this.pursuitBreakersTriggered = 0;
     this.infractions = 1;
     this.evadeProgress = 0;
     this.bustedProgress = 0;
@@ -3572,6 +3660,7 @@ export class MostWantedEngine {
     this.lastKnownZ = this.pz;
     this.broadcastRadio(RADIO_LINES[Math.min(RADIO_LINES.length - 1, this.heatLevel - 1)]);
     this.syncPoliceUnitCount();
+    this.sound.setMusicMood('pursuit', true);
   }
 
   public cancelCurrentActivity() {
@@ -3616,6 +3705,9 @@ export class MostWantedEngine {
     this.heliActive = false;
     this.helicopter.group.visible = false;
     this.inHidingSpot = false;
+    if (!this.currentRace && this.viewMode === 'playing') {
+      this.sound.setMusicMood('cruising', false);
+    }
   }
 
   private broadcastRadio(msg: string) {
@@ -3736,7 +3828,7 @@ export class MostWantedEngine {
       e.preventDefault();
       this.keys.handbrake = true;
     }
-    if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyN') this.keys.nitrous = true;
+    if (code === 'ShiftLeft' || code === 'ShiftRight') this.keys.nitrous = true;
     if (code === 'KeyX' || code === 'ControlLeft' || code === 'ControlRight') this.keys.speedbreaker = true;
 
     // Continuous 360° Free-Look Orbit via Q / E keys (when not in a drag race)
@@ -3761,6 +3853,9 @@ export class MostWantedEngine {
     // Edge-triggered actions
     if (e.repeat) return;
 
+    if (code === 'KeyN') {
+      this.skipSoundtrackTrack();
+    }
     if (code === 'KeyC') {
       this.cycleCameraMode();
     }
@@ -3799,7 +3894,7 @@ export class MostWantedEngine {
     if (code === 'KeyA' || code === 'ArrowLeft') this.keys.left = false;
     if (code === 'KeyD' || code === 'ArrowRight') this.keys.right = false;
     if (code === 'Space') this.keys.handbrake = false;
-    if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyN') this.keys.nitrous = false;
+    if (code === 'ShiftLeft' || code === 'ShiftRight') this.keys.nitrous = false;
     if (code === 'KeyX' || code === 'ControlLeft' || code === 'ControlRight') this.keys.speedbreaker = false;
     if (code === 'KeyQ') this.orbitKeyLeft = false;
     if (code === 'KeyE') this.orbitKeyRight = false;
@@ -3810,15 +3905,19 @@ export class MostWantedEngine {
       if (this.pRpm >= 6200 && this.pRpm <= 7400) {
         this.dragShiftFeedback = 'PERFECT SHIFT! +BOOST';
         this.pSpeed = Math.min(this.pMaxSpeedMs * 1.18, this.pSpeed + 6.5);
+        this.raceDragBlowoutRisk = Math.max(0, this.raceDragBlowoutRisk - 0.45);
         this.sound.playChime('shift');
       } else if (this.pRpm >= 5200 && this.pRpm < 6200) {
         this.dragShiftFeedback = 'GOOD SHIFT';
         this.pSpeed += 2.0;
+        this.raceDragBlowoutRisk = Math.max(0, this.raceDragBlowoutRisk - 0.35);
       } else if (this.pRpm > 7400) {
         this.dragShiftFeedback = 'OVER-REV!';
         this.pSpeed *= 0.94;
+        this.raceDragBlowoutRisk = Math.min(0.95, this.raceDragBlowoutRisk + 0.12);
       } else {
         this.dragShiftFeedback = 'EARLY SHIFT';
+        this.raceDragBlowoutRisk = Math.max(0, this.raceDragBlowoutRisk - 0.25);
       }
       this.pGear++;
       this.pRpm = Math.max(2800, this.pRpm - 2500);
@@ -4531,7 +4630,14 @@ export class MostWantedEngine {
         this.postFx?.triggerImpactFlash(impactStr * 0.55);
         this.sound.playImpact(impactStr * 0.8);
         this.emitParticles(this.px, this.py + 0.65, this.pz, 5, 0xfbbf24, 8.5, 0.28);
-        if (impactStr > 0.52 && this.pDriftScore > 0) {
+        if (this.currentRace?.type === 'drift' && impactStr > 0.32 && this.pDriftScore > 25) {
+          // Drift event rule: wall impact wipes unbanked combo!
+          this.pDriftScore = 0;
+          this.pDriftMultiplier = 1.0;
+          this.pDriftComboTimer = 0;
+          this.raceDriftWallResetFlash = 1.0;
+          this.showBanner('WALL IMPACT — UNBANKED DRIFT LOST!', 'red', 1.6);
+        } else if (impactStr > 0.52 && this.pDriftScore > 0) {
           this.pDriftScore = Math.round(this.pDriftScore * 0.5);
           this.pDriftComboTimer = Math.min(this.pDriftComboTimer, 0.35);
         }
@@ -4544,11 +4650,12 @@ export class MostWantedEngine {
 
     // Live Drift & High-Speed Score Multiplier Engine
     const activelyDrifting = driftActive || (Math.abs(this.pDriftSlip) > 0.13 && speedKmhNow > 52);
-    const highSpeedStreak = speedKmhNow >= 165 && !col.hit;
+    const highSpeedStreak = speedKmhNow >= 165 && !col.hit && this.currentRace?.type !== 'drift';
     if (activelyDrifting) {
-      const slipBoost = 1 + Math.min(1.6, Math.abs(this.pDriftSlip) * 3.8);
-      this.pDriftScore += (120 + speedKmhNow * 1.45) * slipBoost * simDt;
-      this.pDriftComboTimer = 2.45;
+      const slipBoost = 1 + Math.min(1.85, Math.abs(this.pDriftSlip) * 4.2);
+      const driftModeMult = this.currentRace?.type === 'drift' ? 1.55 : 1.0;
+      this.pDriftScore += (120 + speedKmhNow * 1.45) * slipBoost * driftModeMult * simDt;
+      this.pDriftComboTimer = 2.25;
       this.pDriftMultiplier = Math.min(5.0, 1.0 + Math.floor(this.pDriftScore / 650) * 0.5);
     } else if (highSpeedStreak) {
       this.pDriftScore += (speedKmhNow - 135) * 0.95 * simDt;
@@ -4559,6 +4666,13 @@ export class MostWantedEngine {
       if (this.pDriftComboTimer === 0 && this.pDriftScore >= 25) {
         const banked = Math.round(this.pDriftScore * this.pDriftMultiplier);
         this.pTotalStuntScore += banked;
+        if (this.currentRace?.type === 'drift') {
+          this.raceDriftBanked += banked;
+          this.sound.playChime('shift');
+          if (banked >= 500) {
+            this.showBanner(`+${banked.toLocaleString()} PTS DRIFT BANKED!`, 'emerald', 1.4);
+          }
+        }
         if (banked >= 150) {
           this.callbacks.onRepEarned?.(Math.min(1800, Math.round(banked * 0.35)), 'DRIFT & SPEED COMBO');
         }
@@ -4889,6 +5003,7 @@ export class MostWantedEngine {
             knockedOut++;
           }
         }
+        this.pursuitBreakersTriggered++;
         this.pursuitCost += 4500 + knockedOut * 3000;
         this.pursuitBounty += 2500 + knockedOut * 2500;
         this.triggerDirectorCut({
@@ -5712,7 +5827,9 @@ export class MostWantedEngine {
     const isLoop =
       (this.customTrack !== null && !this.currentRace && this.customTrack.isLoop) ||
       (this.currentRace !== null &&
-        (this.currentRace.type === 'circuit' || this.currentRace.type === 'knockout'));
+        (this.currentRace.type === 'circuit' ||
+          this.currentRace.type === 'knockout' ||
+          this.currentRace.type === 'endurance'));
 
     // Find closest projection of player onto the active route polyline
     let bestDistSq = Infinity;
@@ -6030,8 +6147,26 @@ export class MostWantedEngine {
       if (this.dragShiftFeedbackTimer === 0) this.dragShiftFeedback = '';
     }
 
+    if (this.raceDriftWallResetFlash > 0) {
+      this.raceDriftWallResetFlash = Math.max(0, this.raceDriftWallResetFlash - dt * 1.4);
+    }
+
     const ev = this.currentRace;
     const wps = ev.waypoints;
+
+    // Drag over-rev engine blowout risk
+    if (ev.type === 'drag') {
+      if (this.pRpm > 7450 && this.keys.forward) {
+        this.raceDragBlowoutRisk = Math.min(1, this.raceDragBlowoutRisk + dt * 0.34);
+        if (this.raceDragBlowoutRisk >= 1) {
+          this.emitParticles(this.px, this.py + 0.85, this.pz, 18, 0xf97316, 10, 0.7);
+          this.finishRace(false, 'Engine over-revved and blew a head gasket! Shift earlier in the green RPM zone.');
+          return;
+        }
+      } else {
+        this.raceDragBlowoutRisk = Math.max(0, this.raceDragBlowoutRisk - dt * 0.16);
+      }
+    }
 
     // Tollbooth countdown
     if (ev.type === 'tollbooth') {
@@ -6092,7 +6227,25 @@ export class MostWantedEngine {
         this.sound.playChime('checkpoint');
       }
 
-      const isLoop = ev.type === 'circuit' || ev.type === 'knockout';
+      const isLoop = ev.type === 'circuit' || ev.type === 'knockout' || ev.type === 'endurance';
+      if (ev.type === 'timeTrial') {
+        const sectorTotal = Math.max(2, ev.sectorCount ?? 4);
+        const targetGold = ev.targetGoldTimeSec ?? 76;
+        const progressFrac = Math.min(1, this.raceWpIdx / Math.max(1, wps.length - 1));
+        const newSector = Math.min(sectorTotal, Math.max(1, Math.ceil(progressFrac * sectorTotal)));
+        if (newSector > this.raceSectorIndex || this.raceWpIdx >= wps.length - 1) {
+          const expectedSec = targetGold * progressFrac;
+          const delta = Math.round((this.raceElapsed - expectedSec) * 10) / 10;
+          this.raceSectorDeltaSec = delta;
+          this.raceSectorIndex = newSector;
+          this.showBanner(
+            `SECTOR S${newSector}/${sectorTotal} · ${delta <= 0 ? '' : '+'}${delta.toFixed(1)}s ${delta <= 0 ? 'AHEAD OF GOLD' : 'BEHIND GOLD'}`,
+            delta <= 0 ? 'emerald' : 'red',
+            2.0,
+          );
+        }
+      }
+
       if (isLoop) {
         this.raceWpIdx++;
         if (this.raceWpIdx >= wps.length) {
@@ -6107,7 +6260,13 @@ export class MostWantedEngine {
             return;
           }
           this.raceLap++;
-          this.showBanner(`LAP ${this.raceLap} / ${ev.laps}`, 'amber', 1.8);
+          this.showBanner(
+            ev.type === 'endurance'
+              ? `ENDURANCE · LAP ${this.raceLap} / ${ev.laps}`
+              : `LAP ${this.raceLap} / ${ev.laps}`,
+            'amber',
+            1.8,
+          );
         }
       } else {
         this.raceWpIdx++;
@@ -6115,6 +6274,30 @@ export class MostWantedEngine {
           if (ev.type === 'speedtrap') {
             const bestAi = Math.max(0, ...this.aiRacers.map((a) => a.speedtrapTotal));
             this.finishRace(this.raceSpeedtrapTotal >= bestAi);
+          } else if (ev.type === 'drift') {
+            if (this.pDriftScore >= 25) {
+              this.raceDriftBanked += Math.round(this.pDriftScore * this.pDriftMultiplier);
+              this.pDriftScore = 0;
+              this.pDriftMultiplier = 1.0;
+            }
+            const targetScore = ev.targetDriftScore ?? 18000;
+            const bestAiDrift = Math.max(0, ...this.aiRacers.map((a) => Math.round(a.driftScore)));
+            const wonDrift = this.raceDriftBanked >= Math.min(targetScore, Math.max(targetScore * 0.75, bestAiDrift));
+            this.finishRace(
+              wonDrift,
+              wonDrift
+                ? `Banked ${this.raceDriftBanked.toLocaleString()} PTS to dominate the drift run.`
+                : `Banked ${this.raceDriftBanked.toLocaleString()} PTS — needed ${targetScore.toLocaleString()} PTS to win.`,
+            );
+          } else if (ev.type === 'timeTrial') {
+            const targetGold = ev.targetGoldTimeSec ?? 76;
+            const wonGold = this.raceElapsed <= targetGold;
+            this.finishRace(
+              wonGold,
+              wonGold
+                ? `Beat Gold Target (${targetGold.toFixed(1)}s) in ${this.raceElapsed.toFixed(1)}s!`
+                : `Finished in ${this.raceElapsed.toFixed(1)}s — Gold Target was ${targetGold.toFixed(1)}s.`,
+            );
           } else {
             const pos = this.computePlayerRacePosition();
             this.finishRace(pos === 1);
@@ -6126,7 +6309,7 @@ export class MostWantedEngine {
     }
 
     // Update AI Racers
-    const isLoop = ev.type === 'circuit' || ev.type === 'knockout';
+    const isLoop = ev.type === 'circuit' || ev.type === 'knockout' || ev.type === 'endurance';
     for (const ai of this.aiRacers) {
       if (ai.finished || ai.eliminated) continue;
       const wp = wps[ai.waypointIdx % wps.length];
@@ -6197,6 +6380,13 @@ export class MostWantedEngine {
         }
       }
 
+      // Simulate AI drift scoring through corners in drift showdowns
+      if (ev.type === 'drift') {
+        const cornerRate = Math.min(1.6, Math.abs(angleDiff) * 2.4 + 0.18);
+        const targetDrift = ev.targetDriftScore ?? 18000;
+        ai.driftScore += (targetDrift / 68) * cornerRate * dt;
+      }
+
       // Car-to-car bump with player
       const pd = Math.hypot(this.px - ai.x, this.pz - ai.z);
       if (pd < 3.2 && Math.abs(this.py - aiY) < 1.6) {
@@ -6209,6 +6399,14 @@ export class MostWantedEngine {
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.25);
         this.sound.playImpact(0.35);
       }
+    }
+
+    // Compute live 1v1 Duel gap in meters against lead rival
+    if (ev.type === 'duel' && this.aiRacers.length > 0) {
+      const rival = this.aiRacers[0];
+      const distPlayerToRival = Math.hypot(this.px - rival.x, this.pz - rival.z);
+      const aheadSign = this.getPlayerProgressScore() >= this.getAiProgressScore(rival) ? 1 : -1;
+      this.raceDuelGapM = Math.round(distPlayerToRival * aheadSign);
     }
   }
 
@@ -6260,6 +6458,14 @@ export class MostWantedEngine {
       }
       return pos;
     }
+    if (this.currentRace.type === 'drift') {
+      const playerTotal = this.raceDriftBanked + Math.round(this.pDriftScore * this.pDriftMultiplier);
+      let pos = 1;
+      for (const ai of this.aiRacers) {
+        if (ai.driftScore > playerTotal) pos++;
+      }
+      return pos;
+    }
     const pScore = this.getPlayerProgressScore();
     let pos = 1;
     for (const ai of this.aiRacers) {
@@ -6275,11 +6481,21 @@ export class MostWantedEngine {
     const challenge = this.currentChallenge;
     const elapsed = this.raceElapsed;
     const speedScore = ev.type === 'speedtrap' ? this.raceSpeedtrapTotal : undefined;
+    const driftScore = ev.type === 'drift' ? this.raceDriftBanked : undefined;
+    const goldTimeSec = ev.type === 'timeTrial' ? (ev.targetGoldTimeSec ?? 76) : undefined;
+    const duelGapM = ev.type === 'duel' ? this.raceDuelGapM : undefined;
 
     if (won) this.sound.playChime('victory');
     else this.sound.playImpact(0.75);
 
+    const seriesLeg = this.activeBossSeriesLeg;
+    const seriesTotal = this.activeBossSeriesTotal;
+    this.activeBossSeriesLeg = undefined;
+    this.activeBossSeriesTotal = undefined;
     this.clearActiveRace();
+    if (this.pursuitStage === 'none') {
+      this.sound.setMusicMood('cruising', false);
+    }
 
     this.callbacks.onRaceFinish({
       won,
@@ -6292,8 +6508,13 @@ export class MostWantedEngine {
       cashEarned: won ? ev.cashReward : Math.round(ev.cashReward * 0.2),
       bountyEarned: won ? ev.bountyReward : Math.round(ev.bountyReward * 0.25),
       speedtrapScore: speedScore,
+      driftScore,
+      goldTimeSec,
+      duelGapM,
       isBossEvent: ev.isBossEvent,
       bossRank: ev.bossRank,
+      seriesLeg,
+      seriesTotal,
       isPrologueRazor: ev.isPrologueRazor,
       isChallenge: !!challenge,
       challengeId: challenge?.id,
@@ -7012,6 +7233,7 @@ export class MostWantedEngine {
       copsDisabled: this.copsDisabled,
       roadblocksPassed: this.roadblocksPassed,
       spikeStripsEvaded: this.spikeStripsEvaded,
+      breakersTriggered: this.pursuitBreakersTriggered,
       infractions: this.infractions,
       finePaid: escaped ? 0 : 1200 * this.heatLevel,
       strikeAdded: !escaped,
@@ -8686,6 +8908,19 @@ export class MostWantedEngine {
         }
       }
 
+      const dragLightStage: 0 | 1 | 2 | 3 =
+        ev?.type !== 'drag'
+          ? 3
+          : this.standoffTimer > 2.4
+            ? 0
+            : this.standoffTimer > 1.3
+              ? 1
+              : this.standoffTimer > 0.2
+                ? 2
+                : 3;
+      const totalEnduranceSteps = ev ? Math.max(1, ev.laps * ev.waypoints.length) : 1;
+      const doneEnduranceSteps = ev ? (this.raceLap - 1) * ev.waypoints.length + this.raceWpIdx : 0;
+
       raceHud = {
         eventId: ev ? ev.id : this.currentChallenge ? this.currentChallenge.id : 'final_escape',
         eventName: ev ? ev.name : this.currentChallenge ? this.currentChallenge.title : 'Chapter 7: The Final Escape',
@@ -8702,6 +8937,24 @@ export class MostWantedEngine {
         bestSpeedtrapRivalMph: Math.max(0, ...this.aiRacers.map((a) => a.speedtrapTotal)),
         dragShiftZone: dragZone,
         dragShiftFeedback: this.dragShiftFeedback,
+        dragLightStage,
+        dragBlowoutRisk: ev?.type === 'drag' ? this.raceDragBlowoutRisk : 0,
+        driftBankedScore: ev?.type === 'drift' ? this.raceDriftBanked : undefined,
+        driftTargetScore: ev?.type === 'drift' ? (ev.targetDriftScore ?? 18000) : undefined,
+        driftRivalScore:
+          ev?.type === 'drift'
+            ? Math.max(0, ...this.aiRacers.map((a) => Math.round(a.driftScore)))
+            : undefined,
+        driftWallResetFlash: ev?.type === 'drift' ? this.raceDriftWallResetFlash : 0,
+        sectorIndex: ev?.type === 'timeTrial' ? this.raceSectorIndex : undefined,
+        sectorTotal: ev?.type === 'timeTrial' ? (ev.sectorCount ?? 4) : undefined,
+        sectorDeltaSec: ev?.type === 'timeTrial' ? this.raceSectorDeltaSec : undefined,
+        targetGoldTimeSec: ev?.type === 'timeTrial' ? (ev.targetGoldTimeSec ?? 76) : undefined,
+        duelGapM: ev?.type === 'duel' ? this.raceDuelGapM : undefined,
+        enduranceProgressPct:
+          ev?.type === 'endurance'
+            ? Math.min(100, Math.round((doneEnduranceSteps / totalEnduranceSteps) * 100))
+            : undefined,
         eliminatedCount: this.aiRacers.filter((a) => a.eliminated).length,
         isPrologueSabotage: !!ev?.isPrologueRazor,
         sabotageTriggered: this.sabotageTriggered,
@@ -8715,6 +8968,12 @@ export class MostWantedEngine {
         challengeProgressText: challengeProg,
         isFinalEscape: this.isFinalEscape,
         distanceToGoalM: distGoal,
+        bossSeriesLeg: this.activeBossSeriesLeg,
+        bossSeriesTotal: this.activeBossSeriesTotal,
+        bossRivalRank: ev?.bossRank,
+        bossRivalName: ev?.bossRank
+          ? BLACKLIST_RIVALS.find((r) => r.rank === ev.bossRank)?.name
+          : undefined,
       };
     }
 
@@ -8833,6 +9092,7 @@ export class MostWantedEngine {
       activeRoutePoints: this.cachedRoutePoints,
       bannerText: this.bannerTimer > 0 ? this.bannerText : null,
       bannerTone: this.bannerTone,
+      nowPlaying: this.sound.getNowPlaying(),
       weather: this.getWeatherHudState(),
       timeScale: this.timeScale,
       cinematicCut:
@@ -8866,6 +9126,9 @@ export class MostWantedEngine {
                 eventName: this.standoffRival.eventName,
                 eventTypeLabel: this.standoffRival.eventTypeLabel,
                 isBossShowdown: this.standoffRival.isBossShowdown,
+                seriesLeg: this.standoffRival.seriesLeg,
+                seriesTotal: this.standoffRival.seriesTotal,
+                seriesRewardLabel: this.standoffRival.seriesRewardLabel,
                 shotIndex,
                 progress: prog,
                 countdownText:

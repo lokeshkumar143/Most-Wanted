@@ -8,11 +8,13 @@ import {
   Home,
   Map as MapIcon,
   Moon,
+  Music,
   Orbit,
   Pause,
   Radio,
   Shield,
   ShieldAlert,
+  SkipForward,
   Sun,
   Sunset,
   Trophy,
@@ -44,7 +46,7 @@ import {
   projectDistAlongRoute,
   sliceRouteAroundDist,
 } from '../game/routeAnalysis';
-import { getActiveCar } from '../game/career';
+import { getActiveCar, getCurrentRival, getRivalProgress } from '../game/career';
 import { getCarSpec } from '../game/data';
 import type {
   CameraMode,
@@ -62,6 +64,7 @@ interface GameHudProps {
   muted: boolean;
   customTrack?: CustomMapTrack | null;
   onToggleMute: () => void;
+  onSkipTrack?: () => void;
   onCycleCamera?: () => void;
   onSetCameraMode?: (mode: CameraMode) => void;
   onToggleFreeLook?: () => void;
@@ -121,6 +124,7 @@ export function GameHud({
   muted,
   customTrack = null,
   onToggleMute,
+  onSkipTrack,
   onCycleCamera,
   onSetCameraMode,
   onToggleFreeLook,
@@ -179,6 +183,11 @@ export function GameHud({
     career.ownedCars.find((c) => c.instanceId === career.activeCarId) || career.ownedCars[0];
   const displayHeat =
     hud.pursuit.stage !== 'none' ? hud.pursuit.heatLevel : activeCar.heatLevel || 1;
+  const activeBlacklistTarget = useMemo(() => getCurrentRival(career), [career]);
+  const activeBlacklistProgress = useMemo(
+    () => (activeBlacklistTarget ? getRivalProgress(career, activeBlacklistTarget) : null),
+    [career, activeBlacklistTarget],
+  );
 
   // --- HYBRID DIGITAL / ANALOG SPEEDOMETER & RPM ARC MATH ---
   const rpmRatio = Math.min(1, Math.max(0, hud.rpm / 8200));
@@ -193,7 +202,9 @@ export function GameHud({
   const isLoopRoute = customTrack
     ? customTrack.isLoop
     : hud.race
-      ? hud.race.type === 'circuit' || hud.race.type === 'knockout'
+      ? hud.race.type === 'circuit' ||
+        hud.race.type === 'knockout' ||
+        hud.race.type === 'endurance'
       : false;
 
   const routeAnalysis = useMemo(() => {
@@ -1270,6 +1281,113 @@ export function GameHud({
             </div>
           </div>
         )}
+
+        {/* Compact Live Free-Roam Blacklist 15 Three-Pillar Tracker */}
+        {!openingMission?.active &&
+          !hud.race &&
+          hud.pursuit.stage === 'none' &&
+          activeBlacklistTarget &&
+          activeBlacklistProgress && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenBlacklist ? onOpenBlacklist() : onOpenSafehouse('blacklist')
+              }
+              title="Open Blacklist 15 Dossier (Hotkey: B)"
+              className="pointer-events-auto w-[252px] text-left glass-panel chamfer-4 px-3 py-2.5 hover:border-[#E62E2D]/70 transition-colors cursor-pointer space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/10">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-mono-num text-[10px] font-bold text-[#E62E2D] shrink-0">
+                    #{String(activeBlacklistTarget.rank).padStart(2, '0')}
+                  </span>
+                  <span className="font-display font-bold text-xs uppercase tracking-[0.08em] text-[#F4F5F7] truncate">
+                    {activeBlacklistTarget.name}
+                  </span>
+                </div>
+                <span
+                  className={`font-mono-num text-[9px] font-bold uppercase tracking-[0.14em] shrink-0 ${
+                    activeBlacklistProgress.canChallenge ? 'text-[#10B981]' : 'text-[#8A909E]'
+                  }`}
+                >
+                  {activeBlacklistProgress.canChallenge ? 'READY [B]' : '[B]'}
+                </span>
+              </div>
+              <div className="space-y-1">
+                {[
+                  {
+                    label: 'WINS',
+                    val: `${activeBlacklistProgress.winsCurrent}/${activeBlacklistProgress.winsRequired}`,
+                    pct: Math.min(
+                      100,
+                      (activeBlacklistProgress.winsCurrent /
+                        Math.max(1, activeBlacklistProgress.winsRequired)) *
+                        100,
+                    ),
+                    met: activeBlacklistProgress.winsMet,
+                  },
+                  {
+                    label: 'MILESTONES',
+                    val: `${activeBlacklistProgress.milestonesDone}/${activeBlacklistProgress.milestonesRequired}`,
+                    pct: Math.min(
+                      100,
+                      (activeBlacklistProgress.milestonesDone /
+                        Math.max(1, activeBlacklistProgress.milestonesRequired)) *
+                        100,
+                    ),
+                    met: activeBlacklistProgress.milestonesMet,
+                  },
+                  {
+                    label: 'BOUNTY',
+                    val: `${activeBlacklistProgress.bountyCurrent.toLocaleString()}/${activeBlacklistProgress.bountyRequired.toLocaleString()}`,
+                    pct: Math.min(
+                      100,
+                      (activeBlacklistProgress.bountyCurrent /
+                        Math.max(1, activeBlacklistProgress.bountyRequired)) *
+                        100,
+                    ),
+                    met: activeBlacklistProgress.bountyMet,
+                  },
+                ].map((row) => (
+                  <div key={row.label} className="space-y-0.5">
+                    <div className="flex items-center justify-between font-mono-num text-[9px]">
+                      <span className={row.met ? 'text-[#10B981]' : 'text-[#8A909E]'}>
+                        {row.label}
+                      </span>
+                      <span className={row.met ? 'text-[#10B981] font-bold' : 'text-[#F4F5F7]'}>
+                        {row.val}
+                      </span>
+                    </div>
+                    <div className="h-[3px] bg-white/10">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          row.met ? 'bg-[#10B981]' : 'bg-[#E62E2D]'
+                        }`}
+                        style={{ width: `${row.pct}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {activeBlacklistProgress.categoryChecklist.length > 0 && (
+                <div className="pt-1.5 border-t border-white/10 flex flex-wrap gap-1">
+                  {activeBlacklistProgress.categoryChecklist.map((cat) => (
+                    <span
+                      key={cat.type}
+                      className={`px-1.5 py-0.5 font-mono-num text-[8px] font-bold uppercase tracking-[0.1em] border ${
+                        cat.done
+                          ? 'bg-[#10B981]/15 border-[#10B981]/50 text-[#10B981]'
+                          : 'bg-white/[0.03] border-white/12 text-[#8A909E]'
+                      }`}
+                    >
+                      {cat.done ? '✓ ' : ''}
+                      {cat.short}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </button>
+          )}
         </div>
 
         {/* TOP-CENTER: Weather & Time-of-Day Toggle Bar + Fading Zone Banner + Active Event Telemetry */}
@@ -1398,14 +1516,29 @@ export function GameHud({
           {/* Active Race Telemetry Bar */}
           {hud.race && (
             <div className="w-full glass-panel corner-brackets chamfer-4 px-4 py-2.5">
+              {hud.race.bossSeriesTotal && hud.race.bossSeriesTotal > 1 && (
+                <div className="mb-1.5 pb-1 border-b border-white/10 flex items-center justify-between gap-2 font-mono-num text-[10px] uppercase tracking-[0.18em]">
+                  <span className="text-[#E62E2D] font-bold truncate">
+                    {hud.race.bossRivalRank === 1
+                      ? 'BLACKLIST #01 · RAZOR GRAND FINALE'
+                      : `BLACKLIST #${String(hud.race.bossRivalRank ?? 0).padStart(2, '0')} · ${hud.race.bossRivalName ?? 'RIVAL'}`}
+                  </span>
+                  <span className="text-[#F59E0B] font-bold shrink-0">
+                    RACE {hud.race.bossSeriesLeg ?? 1} / {hud.race.bossSeriesTotal}
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-baseline gap-2.5 min-w-0">
-                  {!hud.race.isFinalEscape && !hud.race.isChallenge && hud.race.type !== 'tollbooth' && (
-                    <span className="font-display font-bold text-2xl leading-none text-[#E62E2D] tabular-nums">
-                      {ordinalPos(hud.race.position)}
-                      <span className="text-xs text-[#8A909E]">/{hud.race.totalRacers}</span>
-                    </span>
-                  )}
+                  {!hud.race.isFinalEscape &&
+                    !hud.race.isChallenge &&
+                    hud.race.type !== 'tollbooth' &&
+                    hud.race.type !== 'timeTrial' && (
+                      <span className="font-display font-bold text-2xl leading-none text-[#E62E2D] tabular-nums">
+                        {ordinalPos(hud.race.position)}
+                        <span className="text-xs text-[#8A909E]">/{hud.race.totalRacers}</span>
+                      </span>
+                    )}
                   <span className="font-display font-bold text-base tracking-[0.08em] text-[#F4F5F7] uppercase truncate">
                     {hud.race.eventName}
                   </span>
@@ -1440,6 +1573,65 @@ export function GameHud({
                     </span>
                     <span className="text-[#F59E0B]">{formatDist(hud.race.distanceToGoalM)}</span>
                   </>
+                ) : hud.race.type === 'drift' ? (
+                  <>
+                    <span className="text-[#a855f7] font-bold">
+                      BANKED {(hud.race.driftBankedScore ?? 0).toLocaleString()} PTS
+                    </span>
+                    <span className="text-[#F4F5F7]">
+                      TARGET {(hud.race.driftTargetScore ?? 18000).toLocaleString()}
+                    </span>
+                    <span className="text-[#8A909E]">
+                      RIVAL {(hud.race.driftRivalScore ?? 0).toLocaleString()}
+                    </span>
+                  </>
+                ) : hud.race.type === 'timeTrial' ? (
+                  <>
+                    <span className="text-[#F4F5F7]">
+                      SECTOR S{hud.race.sectorIndex ?? 1}/{hud.race.sectorTotal ?? 4}
+                    </span>
+                    <span
+                      className={
+                        hud.race.sectorDeltaSec == null
+                          ? 'text-[#8A909E]'
+                          : hud.race.sectorDeltaSec <= 0
+                            ? 'text-[#10B981] font-bold'
+                            : 'text-[#E62E2D] font-bold'
+                      }
+                    >
+                      {hud.race.sectorDeltaSec == null
+                        ? 'SPLIT --.-s'
+                        : `${hud.race.sectorDeltaSec <= 0 ? '' : '+'}${hud.race.sectorDeltaSec.toFixed(1)}s`}
+                    </span>
+                    <span className="text-[#F59E0B]">
+                      GOLD {formatTime(hud.race.targetGoldTimeSec ?? 76)}
+                    </span>
+                  </>
+                ) : hud.race.type === 'endurance' ? (
+                  <>
+                    <span className="text-[#3b82f6] font-bold">
+                      ENDURANCE · LAP {hud.race.lap}/{hud.race.totalLaps}
+                    </span>
+                    <span className="text-[#F4F5F7]">
+                      {hud.race.enduranceProgressPct ?? 0}% COMPLETE
+                    </span>
+                    <span className="text-[#F59E0B]">{formatDist(hud.race.distanceToGoalM)}</span>
+                  </>
+                ) : hud.race.type === 'duel' ? (
+                  <>
+                    <span className="text-[#E62E2D] font-bold">1V1 HEAD-TO-HEAD DUEL</span>
+                    <span
+                      className={
+                        (hud.race.duelGapM ?? 0) >= 0
+                          ? 'text-[#10B981] font-bold'
+                          : 'text-[#E62E2D] font-bold'
+                      }
+                    >
+                      GAP {(hud.race.duelGapM ?? 0) >= 0 ? '+' : ''}
+                      {hud.race.duelGapM ?? 0}m
+                    </span>
+                    <span className="text-[#F59E0B]">{formatDist(hud.race.distanceToGoalM)}</span>
+                  </>
                 ) : (
                   <>
                     {(hud.race.type === 'circuit' || hud.race.type === 'knockout') && (
@@ -1454,6 +1646,27 @@ export function GameHud({
                   </>
                 )}
               </div>
+
+              {hud.race.type === 'drift' && (
+                <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between gap-3 text-[11px] font-mono-num">
+                  {(hud.race.driftWallResetFlash ?? 0) > 0.05 ? (
+                    <span className="text-[#E62E2D] font-bold uppercase tracking-[0.14em]">
+                      WALL IMPACT — UNBANKED COMBO WIPED!
+                    </span>
+                  ) : hud.driftScore > 20 ? (
+                    <span className="text-[#F59E0B] font-bold">
+                      LIVE COMBO +{hud.driftScore.toLocaleString()} ×{hud.driftMultiplier.toFixed(1)}
+                    </span>
+                  ) : (
+                    <span className="text-[#8A909E]">
+                      PITCH WIDE [SPACE] · BANK CLEANLY ON EXIT
+                    </span>
+                  )}
+                  <span className="text-[#8A909E]">
+                    CP {hud.race.checkpointIndex}/{hud.race.totalCheckpoints}
+                  </span>
+                </div>
+              )}
 
               {hud.race.isPrologueSabotage && (
                 <div className="mt-2 pt-1.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-num">
@@ -1473,24 +1686,61 @@ export function GameHud({
               )}
 
               {hud.race.type === 'drag' && (
-                <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between gap-3 text-[11px] font-mono-num">
-                  <span
-                    className={
-                      hud.race.dragShiftZone === 'perfect'
-                        ? 'text-[#10B981] font-bold'
-                        : hud.race.dragShiftZone === 'overrev'
-                          ? 'text-[#E62E2D] font-bold'
-                          : 'text-[#F59E0B]'
-                    }
-                  >
-                    {hud.race.dragShiftFeedback ||
-                      (hud.race.dragShiftZone === 'perfect'
-                        ? 'SHIFT UP NOW [E] — OPTIMAL'
-                        : hud.race.dragShiftZone === 'overrev'
-                          ? 'REDLINE — SHIFT [E]'
-                          : 'HOLD W · PRESS [E] TO SHIFT')}
-                  </span>
-                  <span className="text-[#8A909E]">GEAR {hud.gear}/6</span>
+                <div className="mt-2 pt-1.5 border-t border-white/10 space-y-1.5 text-[11px] font-mono-num">
+                  <div className="flex items-center justify-between gap-3">
+                    {/* 3-Light Drag Launch Tree */}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {[1, 2, 3].map((stage) => {
+                        const cur = hud.race?.dragLightStage ?? 3;
+                        const lit = cur >= stage;
+                        const color =
+                          stage === 3
+                            ? lit
+                              ? '#10B981'
+                              : 'rgba(255,255,255,0.12)'
+                            : lit
+                              ? '#F59E0B'
+                              : 'rgba(255,255,255,0.12)';
+                        return (
+                          <span
+                            key={stage}
+                            className="w-2.5 h-2.5 rounded-full border border-white/20"
+                            style={{ backgroundColor: color }}
+                          />
+                        );
+                      })}
+                      <span
+                        className={
+                          hud.race.dragShiftZone === 'perfect'
+                            ? 'ml-1 text-[#10B981] font-bold'
+                            : hud.race.dragShiftZone === 'overrev'
+                              ? 'ml-1 text-[#E62E2D] font-bold'
+                              : 'ml-1 text-[#F59E0B]'
+                        }
+                      >
+                        {hud.race.dragShiftFeedback ||
+                          (hud.race.dragShiftZone === 'perfect'
+                            ? 'SHIFT UP NOW [E] — OPTIMAL'
+                            : hud.race.dragShiftZone === 'overrev'
+                              ? 'REDLINE — SHIFT [E]!'
+                              : 'HOLD W · PRESS [E] TO SHIFT')}
+                      </span>
+                    </div>
+                    <span className="text-[#8A909E] shrink-0">GEAR {hud.gear}/6</span>
+                  </div>
+                  {(hud.race.dragBlowoutRisk ?? 0) > 0.04 && (
+                    <div className="flex items-center gap-2 text-[9px]">
+                      <span className="text-[#E62E2D] font-bold uppercase tracking-[0.14em] shrink-0">
+                        ENGINE TEMP
+                      </span>
+                      <div className="h-1 flex-1 bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-[#E62E2D] transition-all duration-75"
+                          style={{ width: `${Math.round((hud.race.dragBlowoutRisk ?? 0) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2237,6 +2487,39 @@ export function GameHud({
           );
         })()}
       </div>
+
+      {/* BOTTOM-CENTER: Sleek Obsidian-Glass Now Playing Dynamic Soundtrack Strip */}
+      {hud.nowPlaying && (
+        <div className="pointer-events-auto fixed bottom-4 left-1/2 -translate-x-1/2 hidden md:flex items-center gap-3 px-3 py-1.5 glass-panel-dense chamfer-4 border border-white/12 max-w-[390px]">
+          <Music className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-[9px] font-mono-num uppercase tracking-[0.16em] text-[#8A909E]">
+              <span className="text-[#F59E0B] font-bold">{hud.nowPlaying.mood}</span>
+              <span>·</span>
+              <span>
+                {String(hud.nowPlaying.index).padStart(2, '0')}/{hud.nowPlaying.total}
+              </span>
+              <span>·</span>
+              <span>{hud.nowPlaying.bpm} BPM</span>
+            </div>
+            <div className="text-[11px] font-medium text-[#F4F5F7] truncate leading-tight">
+              <span className="font-bold">{hud.nowPlaying.title}</span>
+              <span className="text-[#8A909E]"> — {hud.nowPlaying.artist}</span>
+            </div>
+          </div>
+          {onSkipTrack && (
+            <button
+              type="button"
+              onClick={onSkipTrack}
+              title="Skip Soundtrack Track (Hotkey: N)"
+              className="flex items-center gap-1 px-2 py-1 text-[10px] font-mono-num font-bold uppercase tracking-[0.12em] text-[#F4F5F7] bg-white/[0.06] hover:bg-[#E62E2D]/25 border border-white/12 hover:border-[#E62E2D]/60 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <SkipForward className="w-3 h-3 text-[#F59E0B]" />
+              <span>[N]</span>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

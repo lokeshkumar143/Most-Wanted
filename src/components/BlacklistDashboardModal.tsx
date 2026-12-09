@@ -17,7 +17,7 @@ import {
   getRivalIntel,
   getRivalMapPosition,
 } from '../game/blacklistIntel';
-import { getRivalProgress, getActiveCar } from '../game/career';
+import { getRivalProgress, getActiveCar, normalizeCarVisuals } from '../game/career';
 import { getCarSilhouette } from '../game/carSilhouettes';
 import { getRivalRapSheet } from '../game/castPortraits';
 import { BLACKLIST_RIVALS, getCarSpec, RACE_EVENTS } from '../game/data';
@@ -264,11 +264,12 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
   const callbacksRef = useRef({ onPreviewRivalCar, onClose, onUiHover });
   callbacksRef.current = { onPreviewRivalCar, onClose, onUiHover };
 
-  // Sync live 3D car preview when selected rival changes
+  // Sync live 3D car preview with each rival's signature livery when selected rival changes
   useEffect(() => {
     const spec = getCarSpec(selectedRival.carSpecId);
-    callbacksRef.current.onPreviewRivalCar?.(spec, spec.defaultVisuals);
-  }, [selectedRival.carSpecId]);
+    const rivalVisuals = normalizeCarVisuals(selectedRival.visuals, selectedRival.carSpecId);
+    callbacksRef.current.onPreviewRivalCar?.(spec, rivalVisuals);
+  }, [selectedRival.rank, selectedRival.carSpecId]);
 
   // Smooth scroll selected card into center of horizontal strip
   useEffect(() => {
@@ -398,7 +399,9 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                     : `LOCKED — DEFEAT #${String(career.currentTargetRank).padStart(2, '0')}`}
               </span>
               <span className="text-white/20">/</span>
-              <span className="text-[#8A909E]">{selectedIntel.territoryLabel}</span>
+              <span className="text-[#8A909E]">
+                {selectedRival.territoryLabel || selectedIntel.territoryLabel}
+              </span>
             </div>
             <div className="mt-1 flex items-baseline gap-3">
               <span className="font-display font-bold text-6xl sm:text-7xl leading-none text-[#E62E2D] tabular-nums">
@@ -417,6 +420,14 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                 </div>
               </div>
             </div>
+            {selectedRival.rank === 1 && (
+              <div className="mt-3 inline-flex items-center gap-2.5 bg-[#E62E2D]/18 border border-[#E62E2D]/70 px-3 py-1.5 chamfer-4">
+                <span className="w-2 h-2 bg-[#E62E2D] shrink-0" />
+                <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.18em] text-[#F4F5F7]">
+                  ULTIMATE TARGET · YOUR STOLEN BMW M3 GTR · 5-RACE GRAND FINALE
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="hidden md:flex items-center gap-2 pointer-events-auto">
@@ -465,8 +476,8 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   </div>
                 )}
                 <div className="min-w-0">
-                  <div className="font-mono-num text-[10px] uppercase tracking-[0.18em] text-[#8A909E]">
-                    RACE BRIEFING · {selectedRival.district}
+                  <div className="font-mono-num text-[10px] uppercase tracking-[0.18em] text-[#8A909E] truncate">
+                    {selectedRival.territoryLabel || selectedRival.district}
                   </div>
                   <div className="font-display font-bold text-lg uppercase text-[#F4F5F7] truncate">
                     {selectedRival.name} ({selectedRival.alias})
@@ -499,14 +510,45 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                 </p>
               </div>
 
-              {/* 3 Required Blacklist Milestones with Live Progress Ticks */}
+              {/* Three-Pillar Blacklist Unlock Requirements */}
               <div className="pt-3 border-t border-white/10 space-y-2.5">
                 <div className="flex items-center justify-between text-[10px] font-mono-num uppercase tracking-[0.18em]">
-                  <span className="text-[#8A909E]">REQUIRED MILESTONES</span>
+                  <span className="text-[#8A909E]">STEP 1 · QUALIFYING &amp; UNLOCK</span>
                   <span className={rivalProgress.canChallenge ? 'text-[#10B981]' : 'text-[#F59E0B]'}>
-                    {rivalProgress.canChallenge ? 'READY FOR SHOWDOWN' : 'IN PROGRESS'}
+                    {rivalProgress.canChallenge ? 'STEP 2 READY' : 'IN PROGRESS'}
                   </span>
                 </div>
+
+                {/* Curated 2–3 Race Categories Checklist for this Blacklist Rival */}
+                {rivalProgress.categoryChecklist.length > 0 && (
+                  <div className="p-2.5 bg-white/[0.025] border border-white/10 space-y-1.5">
+                    <div className="flex items-center justify-between font-mono-num text-[9px] uppercase tracking-[0.16em]">
+                      <span className="text-[#8A909E]">CURATED RACE CATEGORIES</span>
+                      <span className={rivalProgress.categoriesMet ? 'text-[#10B981] font-bold' : 'text-[#F59E0B]'}>
+                        {rivalProgress.categoriesDone}/{rivalProgress.categoriesRequired} WON
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {rivalProgress.categoryChecklist.map((cat) => (
+                        <span
+                          key={cat.type}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 font-mono-num text-[10px] font-bold uppercase tracking-[0.1em] border ${
+                            cat.done
+                              ? 'bg-[#10B981]/15 border-[#10B981]/60 text-[#10B981]'
+                              : 'bg-black/30 border-white/15 text-[#CBD5E1]'
+                          }`}
+                        >
+                          {cat.done ? (
+                            <Check className="w-2.5 h-2.5 text-[#10B981]" />
+                          ) : (
+                            <span className="w-1.5 h-1.5 bg-[#E62E2D]" />
+                          )}
+                          {cat.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {[
                   {
@@ -519,7 +561,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                     ),
                   },
                   {
-                    label: 'PURSUIT MILESTONES',
+                    label: 'PURSUIT & STUNT MILESTONES',
                     met: rivalProgress.milestonesMet,
                     val: `${rivalProgress.milestonesDone} / ${rivalProgress.milestonesRequired}`,
                     pct: Math.min(
@@ -530,7 +572,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                     ),
                   },
                   {
-                    label: 'TOTAL BOUNTY',
+                    label: 'POLICE BOUNTY',
                     met: rivalProgress.bountyMet,
                     val: `${rivalProgress.bountyCurrent.toLocaleString()} / ${rivalProgress.bountyRequired.toLocaleString()}`,
                     pct: Math.min(
@@ -567,15 +609,84 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   </div>
                 ))}
 
-                {/* Street Intel Bonus Checklist */}
-                <div className="pt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] font-mono-num text-[#8A909E]">
-                  {challengeEval.requirements.slice(1, 3).map((req) => (
-                    <span key={req.id} className={req.met ? 'text-[#10B981]' : ''}>
-                      {req.met ? '✓ ' : '· '}
-                      {req.label}
-                    </span>
-                  ))}
+                {/* Rival Specific Pursuit & Stunt Milestone Checklist */}
+                <div className="pt-2 space-y-1">
+                  <div className="text-[9px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E]">
+                    RIVAL MILESTONES
+                  </div>
+                  {selectedRival.milestones.map((ms) => {
+                    const done = career.completedMilestoneIds.includes(ms.id);
+                    return (
+                      <div
+                        key={ms.id}
+                        className="flex items-center justify-between gap-2 text-[10px] font-mono-num"
+                      >
+                        <span
+                          className={`truncate inline-flex items-center gap-1.5 ${
+                            done ? 'text-[#10B981]' : 'text-[#CBD5E1]'
+                          }`}
+                        >
+                          {done ? (
+                            <Check className="w-2.5 h-2.5 text-[#10B981] shrink-0" />
+                          ) : (
+                            <span className="w-1 h-1 bg-white/40 shrink-0" />
+                          )}
+                          <span className="truncate">{ms.label}</span>
+                        </span>
+                        <span className={done ? 'text-[#10B981] shrink-0' : 'text-[#F59E0B] shrink-0'}>
+                          +{ms.bountyReward.toLocaleString()}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
+              </div>
+
+              {/* Multi-Race Boss Series Schedule & Signature Reward */}
+              <div className="pt-3 border-t border-white/10 space-y-2">
+                <div className="flex items-center justify-between text-[10px] font-mono-num uppercase tracking-[0.18em]">
+                  <span className="text-[#8A909E]">
+                    {selectedRival.rank === 1
+                      ? '5-RACE GRAND FINALE'
+                      : `${selectedRival.bossEvents.length}-RACE BOSS SERIES`}
+                  </span>
+                  <span className="text-[#E62E2D] font-bold">
+                    {selectedRival.rank === 1 ? 'M3 GTR RECLAIM' : '2 OF 6 MARKERS'}
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {selectedRival.bossEvents.map((evId, legIdx) => {
+                    const ev = RACE_EVENTS.find((e) => e.id === evId);
+                    if (!ev) return null;
+                    return (
+                      <div
+                        key={ev.id}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white/[0.03] border border-white/8 text-[10px] font-mono-num"
+                      >
+                        <span className="text-[#F4F5F7] truncate">
+                          <span className="text-[#E62E2D] font-bold mr-1.5">
+                            R{legIdx + 1}
+                          </span>
+                          {ev.name}
+                        </span>
+                        <span className="text-[#8A909E] uppercase shrink-0">{ev.type}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {selectedRival.seriesRewardLabel && (
+                  <div className="px-2.5 py-1.5 bg-[#F59E0B]/10 border border-[#F59E0B]/30 flex items-center justify-between gap-2 text-[10px] font-mono-num">
+                    <span className="text-[#8A909E] uppercase">REWARD</span>
+                    <span className="text-[#F59E0B] font-bold truncate">
+                      {selectedRival.seriesRewardLabel}
+                    </span>
+                  </div>
+                )}
+                {challengeEval.requirements.length > 0 && !rivalProgress.canChallenge && (
+                  <div className="text-[10px] font-mono-num text-[#8A909E]">
+                    Clear all 3 pillars above to unlock the Boss Showdown Gate.
+                  </div>
+                )}
               </div>
 
               {/* Signature Vehicle Telemetry */}
@@ -607,11 +718,11 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   }}
                   className="w-full py-2.5 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.14em] chamfer-4 flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
-                  <Swords className="w-4 h-4" />
-                  <span>
+                  <Swords className="w-4 h-4 shrink-0" />
+                  <span className="truncate">
                     {isDefeated
-                      ? `REMATCH #${String(selectedRival.rank).padStart(2, '0')} ${selectedRival.name}`
-                      : `CHALLENGE #${String(selectedRival.rank).padStart(2, '0')} ${selectedRival.name}`}
+                      ? `REMATCH #${String(selectedRival.rank).padStart(2, '0')} ${selectedRival.name} (${selectedRival.bossEvents.length}R)`
+                      : `CHALLENGE #${String(selectedRival.rank).padStart(2, '0')} ${selectedRival.name} (${selectedRival.bossEvents.length}R)`}
                   </span>
                 </button>
               ) : isCurrentTarget ? (

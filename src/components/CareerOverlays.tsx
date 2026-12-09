@@ -340,16 +340,34 @@ export function RewardMarkersModal({
   const pickedOptions = markers.filter((o) => pickedIds.includes(o.id));
   const done = pickedIds.length >= maxPicks;
 
+  const markerCategoryLabel = (kind: RewardMarkerOption['type']) => {
+    switch (kind) {
+      case 'pinkSlip':
+        return 'PINK SLIP';
+      case 'uniquePerf':
+        return 'SIGNATURE PART';
+      case 'cash':
+        return 'BONUS CASH';
+      case 'impoundPass':
+        return 'HEAT RESET TOKEN';
+      case 'outOfJail':
+        return 'JAIL PASS';
+      case 'uniqueVisual':
+        return 'VISUAL KIT';
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-[#0B0C0E]/82 backdrop-blur-lg flex items-center justify-center p-4 animate-fade-in">
       <div className="w-full max-w-3xl glass-panel-dense corner-brackets chamfer-6 p-6 sm:p-8 animate-slide-up">
         <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-white/10">
           <div>
             <div className="font-mono-num text-[10px] uppercase tracking-[0.24em] text-[#10B981]">
-              BLACKLIST #{String(rival.rank).padStart(2, '0')} DEFEATED
+              BLACKLIST #{String(rival.rank).padStart(2, '0')} DEFEATED ·{' '}
+              {rival.seriesRewardLabel || 'BOSS SERIES CLEARED'}
             </div>
             <h2 className="mt-1 font-display font-bold text-3xl sm:text-4xl uppercase tracking-[0.04em] text-[#F4F5F7]">
-              {rival.name} — SELECT {maxPicks} MARKERS
+              {rival.name} — SELECT {maxPicks} OF {markers.length} MARKERS
             </h2>
           </div>
           <span className="font-mono-num text-xs text-[#F59E0B]">
@@ -361,6 +379,7 @@ export function RewardMarkersModal({
           {markers.map((opt, idx) => {
             const revealed = pickedIds.includes(opt.id) || done;
             const chosen = pickedIds.includes(opt.id);
+            const isPinkSlip = opt.type === 'pinkSlip';
             return (
               <button
                 key={opt.id}
@@ -369,15 +388,25 @@ export function RewardMarkersModal({
                 onClick={() => togglePick(opt.id)}
                 className={`p-5 text-left border transition-all chamfer-4 ${
                   chosen
-                    ? 'bg-white/[0.08] border-[#10B981] text-[#F4F5F7]'
+                    ? isPinkSlip
+                      ? 'bg-[#E62E2D]/14 border-[#E62E2D] text-[#F4F5F7]'
+                      : 'bg-white/[0.08] border-[#10B981] text-[#F4F5F7]'
                     : done
                       ? 'bg-white/[0.02] border-white/10 opacity-45'
                       : 'bg-white/[0.03] border-white/15 hover:border-[#E62E2D] cursor-pointer'
                 }`}
               >
                 <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.18em]">
-                  <span className={chosen ? 'text-[#10B981]' : 'text-[#8A909E]'}>
-                    MARKER 0{idx + 1}
+                  <span
+                    className={
+                      chosen
+                        ? isPinkSlip
+                          ? 'text-[#E62E2D] font-bold'
+                          : 'text-[#10B981] font-bold'
+                        : 'text-[#8A909E]'
+                    }
+                  >
+                    {revealed ? markerCategoryLabel(opt.type) : `MARKER 0${idx + 1}`}
                   </span>
                   {chosen && <Check className="w-3.5 h-3.5 text-[#10B981]" />}
                 </div>
@@ -399,7 +428,12 @@ export function RewardMarkersModal({
           })}
         </div>
 
-        <div className="mt-6 pt-4 border-t border-white/10 flex justify-end">
+        <div className="mt-6 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+          <span className="font-mono-num text-[10px] uppercase tracking-[0.16em] text-[#8A909E]">
+            {rival.rank > 1
+              ? `UNLOCKS BLACKLIST #${String(rival.rank - 1).padStart(2, '0')} & AUTO-SAVES AT SAFEHOUSE`
+              : 'M3 GTR RECLAIMED · AUTO-SAVES AT SAFEHOUSE'}
+          </span>
           <button
             type="button"
             disabled={!done}
@@ -421,13 +455,25 @@ export function RewardMarkersModal({
 /* ========================================================================== */
 /* 4. RACE SUMMARY MODAL                                                      */
 /* ========================================================================== */
+export interface BossSeriesNextInfo {
+  rivalName: string;
+  rivalRank: number;
+  nextLeg: number;
+  totalLegs: number;
+  nextEventName: string;
+  nextEventType: string;
+  onLaunchNextLeg: () => void;
+}
+
 export function RaceSummaryModal({
   result,
+  bossSeriesNext,
   onContinue,
   onRetry,
   onOpenSafehouse,
 }: {
   result: RaceFinishResult;
+  bossSeriesNext?: BossSeriesNextInfo;
   onContinue: () => void;
   onRetry?: () => void;
   onOpenSafehouse: () => void;
@@ -449,6 +495,9 @@ export function RaceSummaryModal({
               }`}
             >
               {result.won ? 'EVENT VICTORY' : 'RACE COMPLETE'} · {result.eventType.toUpperCase()}
+              {result.seriesLeg && result.seriesTotal
+                ? ` · SERIES RACE ${result.seriesLeg}/${result.seriesTotal}`
+                : ''}
             </div>
             <h2 className="mt-1 font-display font-bold text-3xl sm:text-4xl uppercase tracking-[0.04em] text-[#F4F5F7]">
               {result.eventName}
@@ -497,13 +546,61 @@ export function RaceSummaryModal({
           </div>
         )}
 
+        {result.driftScore !== undefined && (
+          <div className="mt-3 p-3 bg-white/[0.03] border border-white/10 flex items-center justify-between text-xs font-mono-num">
+            <span className="text-[#8A909E]">DRIFT SCORE BANKED</span>
+            <span className="text-[#a855f7] font-bold">
+              {Math.round(result.driftScore).toLocaleString()} PTS
+            </span>
+          </div>
+        )}
+
+        {result.goldTimeSec !== undefined && (
+          <div className="mt-3 p-3 bg-white/[0.03] border border-white/10 flex items-center justify-between text-xs font-mono-num">
+            <span className="text-[#8A909E]">GOLD TARGET TIME</span>
+            <span className={result.won ? 'text-[#10B981] font-bold' : 'text-[#E62E2D] font-bold'}>
+              {formatTime(result.goldTimeSec)}
+            </span>
+          </div>
+        )}
+
+        {result.duelGapM !== undefined && (
+          <div className="mt-3 p-3 bg-white/[0.03] border border-white/10 flex items-center justify-between text-xs font-mono-num">
+            <span className="text-[#8A909E]">1V1 DUEL FINISH GAP</span>
+            <span className={result.duelGapM >= 0 ? 'text-[#10B981] font-bold' : 'text-[#E62E2D] font-bold'}>
+              {result.duelGapM >= 0 ? '+' : ''}
+              {result.duelGapM}m
+            </span>
+          </div>
+        )}
+
+        {bossSeriesNext && (
+          <div className="mt-4 p-3.5 bg-[#E62E2D]/12 border border-[#E62E2D]/50 chamfer-4 space-y-1">
+            <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.18em]">
+              <span className="text-[#10B981] font-bold">
+                BLACKLIST #{String(bossSeriesNext.rivalRank).padStart(2, '0')} · RACE{' '}
+                {bossSeriesNext.nextLeg - 1}/{bossSeriesNext.totalLegs} WON
+              </span>
+              <span className="text-[#F59E0B] font-bold">
+                NEXT: RACE {bossSeriesNext.nextLeg}/{bossSeriesNext.totalLegs}
+              </span>
+            </div>
+            <div className="font-display font-bold text-lg uppercase text-[#F4F5F7] truncate">
+              {bossSeriesNext.nextEventName}
+              <span className="ml-2 font-mono-num text-[10px] text-[#8A909E]">
+                ({bossSeriesNext.nextEventType.toUpperCase()})
+              </span>
+            </div>
+          </div>
+        )}
+
         {result.reason && (
           <div className="mt-3 text-xs text-[#8A909E]">{result.reason}</div>
         )}
 
         <div className="mt-6 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            {onRetry && (
+            {onRetry && !bossSeriesNext && (
               <button
                 type="button"
                 onClick={onRetry}
@@ -513,23 +610,46 @@ export function RaceSummaryModal({
                 <span>RETRY</span>
               </button>
             )}
+            {bossSeriesNext ? (
+              <button
+                type="button"
+                onClick={onContinue}
+                className="px-4 py-2.5 border border-white/15 hover:border-white/35 text-[#8A909E] hover:text-[#F4F5F7] font-display font-bold text-xs uppercase tracking-[0.14em] cursor-pointer"
+              >
+                EXIT SERIES
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenSafehouse}
+                className="px-4 py-2.5 border border-white/15 hover:border-white/35 text-[#F4F5F7] font-display font-bold text-xs uppercase tracking-[0.14em] inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span>SAFEHOUSE</span>
+              </button>
+            )}
+          </div>
+          {bossSeriesNext ? (
             <button
               type="button"
-              onClick={onOpenSafehouse}
-              className="px-4 py-2.5 border border-white/15 hover:border-white/35 text-[#F4F5F7] font-display font-bold text-xs uppercase tracking-[0.14em] inline-flex items-center gap-2 cursor-pointer"
+              onClick={bossSeriesNext.onLaunchNextLeg}
+              className="px-6 py-2.5 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.14em] chamfer-4 inline-flex items-center gap-2 cursor-pointer"
             >
-              <Wrench className="w-3.5 h-3.5" />
-              <span>SAFEHOUSE</span>
+              <Trophy className="w-4 h-4" />
+              <span>
+                NEXT SERIES RACE ({bossSeriesNext.nextLeg}/{bossSeriesNext.totalLegs})
+              </span>
             </button>
-          </div>
-          <button
-            type="button"
-            onClick={onContinue}
-            className="px-6 py-2.5 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.14em] chamfer-4 inline-flex items-center gap-2 cursor-pointer"
-          >
-            {result.won ? <Trophy className="w-4 h-4" /> : <Flag className="w-4 h-4" />}
-            <span>CONTINUE</span>
-          </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onContinue}
+              className="px-6 py-2.5 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.14em] chamfer-4 inline-flex items-center gap-2 cursor-pointer"
+            >
+              {result.won ? <Trophy className="w-4 h-4" /> : <Flag className="w-4 h-4" />}
+              <span>CONTINUE</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

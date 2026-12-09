@@ -1449,7 +1449,7 @@ export function SafehouseModal({
                         <div>
                           <div className="font-mono-num text-[10px] uppercase tracking-[0.2em] text-[#E62E2D]">
                             BLACKLIST #{String(selectedRival.rank).padStart(2, '0')} ·{' '}
-                            {selectedRival.district}
+                            {selectedRival.territoryLabel || selectedRival.district}
                           </div>
                           <h3 className="font-display font-bold text-3xl uppercase tracking-[0.04em] text-[#F4F5F7] mt-0.5">
                             {selectedRival.name}
@@ -1459,16 +1459,32 @@ export function SafehouseModal({
                             {getCarSpec(selectedRival.carSpecId).name}
                           </div>
                         </div>
-                        {isDefeated && (
-                          <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.16em] text-[#10B981]">
-                            DEFEATED
+                        <div className="text-right shrink-0">
+                          {isDefeated && (
+                            <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.16em] text-[#10B981] block">
+                              DEFEATED
+                            </span>
+                          )}
+                          <span className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#F59E0B]">
+                            {selectedRival.rank === 1
+                              ? '5-RACE FINALE'
+                              : `${selectedRival.bossEvents.length}-RACE SERIES`}
                           </span>
-                        )}
+                        </div>
                       </div>
 
                       <p className="text-xs text-[#F4F5F7]/80 italic mt-3">
                         &ldquo;{selectedRival.quote}&rdquo;
                       </p>
+
+                      {selectedRival.seriesRewardLabel && (
+                        <div className="mt-3 px-3 py-1.5 bg-[#F59E0B]/10 border border-[#F59E0B]/30 flex items-center justify-between gap-2 font-mono-num text-[10px]">
+                          <span className="text-[#8A909E] uppercase">SERIES REWARD</span>
+                          <span className="text-[#F59E0B] font-bold truncate">
+                            {selectedRival.seriesRewardLabel}
+                          </span>
+                        </div>
+                      )}
 
                       <div className="mt-4 pt-4 border-t border-white/10 space-y-2.5 font-mono-num text-xs">
                         {[
@@ -1482,7 +1498,7 @@ export function SafehouseModal({
                             ),
                           },
                           {
-                            label: 'PURSUIT MILESTONES',
+                            label: 'PURSUIT & STUNT MILESTONES',
                             met: rivalProg.milestonesMet,
                             text: `${rivalProg.milestonesDone} / ${rivalProg.milestonesRequired}`,
                             pct: Math.min(
@@ -1493,7 +1509,7 @@ export function SafehouseModal({
                             ),
                           },
                           {
-                            label: 'BOUNTY TARGET',
+                            label: 'POLICE BOUNTY',
                             met: rivalProg.bountyMet,
                             text: `${rivalProg.bountyCurrent.toLocaleString()} / ${rivalProg.bountyRequired.toLocaleString()}`,
                             pct: Math.min(
@@ -1521,6 +1537,29 @@ export function SafehouseModal({
                           </div>
                         ))}
                       </div>
+
+                      <div className="mt-3 pt-3 border-t border-white/10 space-y-1">
+                        <div className="font-mono-num text-[9px] uppercase tracking-[0.18em] text-[#8A909E]">
+                          RIVAL MILESTONES
+                        </div>
+                        {selectedRival.milestones.map((ms) => {
+                          const cleared = career.completedMilestoneIds.includes(ms.id);
+                          return (
+                            <div
+                              key={ms.id}
+                              className="flex items-center justify-between gap-2 text-[11px] font-mono-num"
+                            >
+                              <span className={cleared ? 'text-[#10B981] truncate' : 'text-[#CBD5E1] truncate'}>
+                                {cleared ? '✓ ' : '· '}
+                                {ms.label}
+                              </span>
+                              <span className={cleared ? 'text-[#10B981] shrink-0' : 'text-[#F59E0B] shrink-0'}>
+                                +{ms.bountyReward.toLocaleString()}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
 
                     <div className="mt-5 pt-4 border-t border-white/10 flex items-center justify-between gap-3">
@@ -1536,7 +1575,7 @@ export function SafehouseModal({
                           className="w-full py-2.5 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.14em] chamfer-4 cursor-pointer"
                         >
                           CHALLENGE #{String(selectedRival.rank).padStart(2, '0')}{' '}
-                          {selectedRival.name}
+                          {selectedRival.name} ({selectedRival.bossEvents.length}R)
                         </button>
                       ) : isCurrentTarget ? (
                         <>
