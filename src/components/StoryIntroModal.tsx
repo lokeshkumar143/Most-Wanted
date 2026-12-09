@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Flame, Play, User } from 'lucide-react';
 import { getCarSpec } from '../game/data';
 import { DRIVER_CALLSIGN_PRESETS } from '../game/prologueData';
@@ -29,9 +29,12 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
     return clean.length > 0 ? clean : 'PHANTOM';
   }, [callsign]);
 
+  const callbacksRef = useRef({ onBeatChange, onStartPinkSlipRace, onSkipPrologue });
+  callbacksRef.current = { onBeatChange, onStartPinkSlipRace, onSkipPrologue };
+
   useEffect(() => {
-    onBeatChange(2);
-  }, [onBeatChange]);
+    callbacksRef.current.onBeatChange(2);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -47,15 +50,15 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
 
       if (e.code === 'Escape') {
         e.preventDefault();
-        onSkipPrologue(normalizedCallsign);
+        callbacksRef.current.onSkipPrologue(normalizedCallsign);
       } else if (e.code === 'Enter') {
         e.preventDefault();
-        onStartPinkSlipRace(normalizedCallsign);
+        callbacksRef.current.onStartPinkSlipRace(normalizedCallsign);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [normalizedCallsign, onSkipPrologue, onStartPinkSlipRace]);
+  }, [normalizedCallsign]);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between text-[#F4F5F7] select-none">

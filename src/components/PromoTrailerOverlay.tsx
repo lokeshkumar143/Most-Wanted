@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Play, SkipForward } from 'lucide-react';
 import type { CarSpec } from '../game/types';
 
@@ -75,12 +75,14 @@ export function PromoTrailerOverlay({
 }: PromoTrailerOverlayProps) {
   const [beatIdx, setBeatIdx] = useState(0);
   const [progress, setProgress] = useState(0);
+  const onChangeShotRef = useRef(onChangeShot);
+  onChangeShotRef.current = onChangeShot;
 
   const beat = PROMO_BEATS[beatIdx] ?? PROMO_BEATS[0];
 
   useEffect(() => {
-    onChangeShot(beat.shotIndex);
-  }, [beat.shotIndex, onChangeShot]);
+    onChangeShotRef.current(beat.shotIndex);
+  }, [beat.shotIndex]);
 
   useEffect(() => {
     const start = performance.now();

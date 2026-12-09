@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import {
   BODY_SHOP_POS,
   DEALERSHIP_POS,
+  FAIRHAVEN_HIDING_SHEDS,
+  FAIRHAVEN_SAFEHOUSES,
   PERF_SHOP_POS,
-  SAFEHOUSE_POS,
 } from './data';
 import {
   EDGE_POLYLINES,
@@ -56,8 +57,18 @@ import {
   buildFairhavenMetropolisLandmarks,
   type FairhavenServiceStation,
 } from './fairhavenLandmarks';
+import {
+  buildFairhavenShelters,
+  type HidingSpot3D,
+  type SafehouseGarage3D,
+} from './fairhavenShelters';
 import type { DistrictId } from './types';
-export type { FairhavenBillboardJump, FairhavenServiceStation };
+export type {
+  FairhavenBillboardJump,
+  FairhavenServiceStation,
+  HidingSpot3D,
+  SafehouseGarage3D,
+};
 
 export interface ChaosProp {
   id: string;
@@ -106,13 +117,7 @@ export interface PursuitBreaker {
   fallProgress: number;
 }
 
-export interface HidingSpot {
-  id: string;
-  x: number;
-  z: number;
-  radius: number;
-  ringMesh: THREE.Mesh;
-}
+export type HidingSpot = HidingSpot3D;
 
 export interface WorldBeacon {
   id: string;
@@ -208,6 +213,7 @@ export interface RockportWorld {
   stuntRamps: StuntRamp[];
   breakableBarriers: BreakableBarrier[];
   hidingSpots: HidingSpot[];
+  safehouses: SafehouseGarage3D[];
   beacons: WorldBeacon[];
   chaosProps: ChaosProp[];
   trafficSignals: TrafficSignal[];
@@ -3711,7 +3717,10 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   const villageFoliageColors = [0x2d6a4f, 0x40916c, 0x52b788, 0xd97706, 0xe76f51, 0xb5651d];
 
   // Track placed building centers to avoid overlapping structures along junctions
-  const placedBuildings: Array<{ x: number; z: number; r: number }> = [];
+  const placedBuildings: Array<{ x: number; z: number; r: number }> = [
+    ...FAIRHAVEN_SAFEHOUSES.map((s) => ({ x: s.x, z: s.z, r: 24 })),
+    ...FAIRHAVEN_HIDING_SHEDS.map((s) => ({ x: s.x, z: s.z, r: 20 })),
+  ];
   let plotSeed = 23;
   let buildingCount = 0;
 
@@ -4563,43 +4572,14 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     });
   }
 
-  // 8. Hiding Spots placed directly on real Rockport road alcoves
-  const hideNodeIds = [
-    'rw_college_n',
-    'rw_forest_nw',
-    'rw_south_west',
-    'gp_cove_e',
-    'pc_south_bay',
-    'dt_sw_ramp',
-    'dt_south_stadium',
-    'dt_marina_s',
-  ];
+  // 8. 3D Safehouse Garages (4 across districts) & Covered Hiding Sheds (8 across Fairhaven)
+  const { safehouses, hidingSpots: builtHidingSpots } = buildFairhavenShelters(
+    root,
+    getRockportGroundHeight,
+  );
+  hidingSpots.push(...builtHidingSpots);
 
-  const hideRingMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
-    transparent: true,
-    opacity: 0.72,
-    side: THREE.DoubleSide,
-  });
-
-  for (const nodeId of hideNodeIds) {
-    const node = NODE_BY_ID[nodeId];
-    if (!node) continue;
-    const ringMesh = new THREE.Mesh(new THREE.RingGeometry(10, 12, 32), hideRingMat);
-    ringMesh.rotation.x = -Math.PI / 2;
-    ringMesh.position.set(node.x, getRockportGroundHeight(node.x, node.z) + 0.14, node.z);
-    ringMesh.visible = false;
-    root.add(ringMesh);
-    hidingSpots.push({
-      id: `hide_${nodeId}`,
-      x: node.x,
-      z: node.z,
-      radius: 16,
-      ringMesh,
-    });
-  }
-
-  // 9. World Beacons (Safehouse, Car Lot, Performance Shop, Body Shop)
+  // 9. World Beacons (Car Lot, Performance Shop, Body Shop — Safehouses have full 3D Drive-In Garages!)
   const beaconSpecs: Array<{
     id: string;
     type: 'safehouse' | 'shop';
@@ -4609,15 +4589,6 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     z: number;
     color: number;
   }> = [
-    {
-      id: 'safehouse',
-      type: 'safehouse',
-      title: 'Fairhaven Hillside Safehouse',
-      subtitle: 'Press E to open Garage, Blacklist & Career',
-      x: SAFEHOUSE_POS.x,
-      z: SAFEHOUSE_POS.z,
-      color: 0x38bdf8,
-    },
     {
       id: 'dealership',
       type: 'shop',
@@ -4787,6 +4758,16 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       let tooClose = false;
       for (const b of beacons) {
         if (Math.hypot(cx - b.x, cz - b.z) < 22) tooClose = true;
+      }
+      for (const sh of safehouses) {
+        if (Math.hypot(cx - sh.roadX, cz - sh.roadZ) < 26 || Math.hypot(cx - sh.x, cz - sh.z) < 24) {
+          tooClose = true;
+        }
+      }
+      for (const hs of hidingSpots) {
+        if (Math.hypot(cx - hs.roadX, cz - hs.roadZ) < 22 || Math.hypot(cx - hs.x, cz - hs.z) < 20) {
+          tooClose = true;
+        }
       }
       for (const pb of pursuitBreakers) {
         if (Math.hypot(cx - pb.x, cz - pb.z) < 18) tooClose = true;
@@ -5469,6 +5450,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     stuntRamps,
     breakableBarriers,
     hidingSpots,
+    safehouses,
     beacons,
     chaosProps,
     trafficSignals,

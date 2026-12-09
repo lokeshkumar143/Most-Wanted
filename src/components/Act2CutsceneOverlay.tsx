@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { CAST_PORTRAITS } from '../game/castPortraits';
 import type { Act2CutsceneStage } from '../game/engine';
@@ -80,8 +80,11 @@ export const Act2CutsceneOverlay: React.FC<Act2CutsceneOverlayProps> = ({
   const beat = ACT2_BEATS[beatIdx] ?? ACT2_BEATS[ACT2_BEATS.length - 1];
   const isSirenBeat = beat.accent === 'siren';
 
+  const callbacksRef = useRef({ onStageChange, onComplete, onSkipIntro });
+  callbacksRef.current = { onStageChange, onComplete, onSkipIntro };
+
   useEffect(() => {
-    onStageChange(beat.stage);
+    callbacksRef.current.onStageChange(beat.stage);
     setProgress(0);
     const start = performance.now();
     let raf = 0;
@@ -93,7 +96,7 @@ export const Act2CutsceneOverlay: React.FC<Act2CutsceneOverlayProps> = ({
         if (beatIdx < ACT2_BEATS.length - 1) {
           setBeatIdx((prev) => prev + 1);
         } else {
-          onComplete();
+          callbacksRef.current.onComplete();
         }
         return;
       }
@@ -102,7 +105,7 @@ export const Act2CutsceneOverlay: React.FC<Act2CutsceneOverlayProps> = ({
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [beatIdx, beat.stage, beat.durationMs, onStageChange, onComplete]);
+  }, [beatIdx, beat.stage, beat.durationMs]);
 
   useEffect(() => {
     if (!isSirenBeat) return;
@@ -114,16 +117,16 @@ export const Act2CutsceneOverlay: React.FC<Act2CutsceneOverlayProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         e.preventDefault();
-        onSkipIntro();
+        callbacksRef.current.onSkipIntro();
       } else if (e.code === 'Enter' || e.code === 'ArrowRight') {
         e.preventDefault();
         if (beatIdx < ACT2_BEATS.length - 1) setBeatIdx((prev) => prev + 1);
-        else onComplete();
+        else callbacksRef.current.onComplete();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [beatIdx, onComplete, onSkipIntro]);
+  }, [beatIdx]);
 
   const speakerAccent =
     beat.accent === 'crimson'

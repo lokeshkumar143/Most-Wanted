@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { SoundEngine } from './audio';
 import { getDifficultyConfig } from './career';
+import { PostFxPipeline, buildDuskCityEnvironment } from './postFx';
 import {
   buildCommercialTrafficRig,
   buildPoliceHelicopter,
@@ -44,6 +44,8 @@ import type {
   RaceEvent,
   RaceFinishResult,
   RivalStandoffHud,
+  SafehouseId,
+  ShelterHudState,
   WeatherHudState,
   WeatherMode,
 } from './types';
@@ -56,6 +58,7 @@ import {
   getEscapeBridgeProgress,
   getNearestRoadNode,
   getOutgoingHeadingFromNode,
+  getRoadEdgeHalfWidth,
   getStreetNameForEdge,
   NODE_BY_ID,
   projectOntoRoadNetwork,
@@ -126,6 +129,15 @@ const _waterSunsetCol = new THREE.Color(0x2c4a73);
 const _waterNightCol = new THREE.Color(0x081629);
 const _waterRainCol = new THREE.Color(0x1b3042);
 
+// Pre-allocated shelter indicator colors (zero GC per frame)
+const _shelterEmerald = new THREE.Color(0x10b981);
+const _shelterBrightEmerald = new THREE.Color(0x34d399);
+const _shelterCrimson = new THREE.Color(0xe62e2d);
+const _shelterCyan = new THREE.Color(0x06b6d4);
+const _shelterAmber = new THREE.Color(0xf59e0b);
+const _shedSpotOn = new THREE.Color(0xfde68a);
+const _shedSpotDim = new THREE.Color(0x1c212b);
+
 interface InputState {
   forward: boolean;
   backward: boolean;
@@ -163,8 +175,19 @@ interface PoliceUnit {
   heading: number;
   speed: number;
   maxSpeed: number;
+  laneOffset: number;
+  patrolTargetX: number;
+  patrolTargetZ: number;
+  patrolTimer: number;
   disabled: boolean;
   disableTimer: number;
+  hitCooldown: number;
+}
+
+interface RoadblockCruiserBox {
+  localX: number;
+  halfX: number;
+  halfZ: number;
   hitCooldown: number;
 }
 
@@ -173,9 +196,22 @@ interface RoadblockEntity {
   x: number;
   z: number;
   heading: number;
+  dirX: number;
+  dirZ: number;
+  roadHalfW: number;
+  flankSide: 1 | -1;
+  flankGapMinX: number;
+  flankGapMaxX: number;
   hasSpikes: boolean;
+  hazardMinX: number;
+  hazardMaxX: number;
+  hazardHalfZ: number;
+  cruisers: RoadblockCruiserBox[];
+  prevPlayerAlong: number | null;
   passed: boolean;
   hitSpikes: boolean;
+  hitCruiser: boolean;
+  barricadeSmashed: boolean;
   group: THREE.Group;
   barricadeMesh?: THREE.Mesh;
 }
@@ -275,6 +311,17 @@ export interface EngineCallbacks {
     bountyReward: number;
     repReward: number;
   }) => void;
+  onShelterAutoSave?: (info: {
+    kind: 'safehouse' | 'shed';
+    id: string;
+    safehouseId?: SafehouseId;
+    name: string;
+    districtName: string;
+    x: number;
+    z: number;
+    heading: number;
+    timeOfDay: number;
+  }) => void;
 }
 
 export type EngineViewMode =
@@ -304,6 +351,9 @@ export class MostWantedEngine {
   private camera: THREE.PerspectiveCamera;
   private isSoftwareGl: boolean;
   private maxAniso: number;
+  private envMapTex: THREE.Texture | null = null;
+  private postFx: PostFxPipeline | null = null;
+  private postFxEnabled = false;
   private world: RockportWorld;
   public sound: SoundEngine;
   private callbacks: EngineCallbacks;
@@ -355,6 +405,7 @@ export class MostWantedEngine {
   private pVy = 0;
   private pHeading = getOutgoingHeadingFromNode('rw_safehouse');
   private pSpeed = 0; // m/s (1 m/s ≈ 2.237 mph)
+  private pSteerInput = 0;
   private pSteerVisual = 0;
   private pDriftSlip = 0;
   private pNitrous = 1.0;
@@ -474,11 +525,18 @@ export class MostWantedEngine {
   private bustedProgress = 0;
   private cooldownProgress = 0;
   private inHidingSpot = false;
+  private isShelteredInside = false;
+  private activeShelterKind: 'safehouse' | 'shed' | null = null;
+  private activeShelterId: string | null = null;
+  private savedShelterVisitId: string | null = null;
+  private currentShelterState: ShelterHudState | null = null;
   private radioMessage = '';
   private radioTimer = 0;
   private policeUnits: PoliceUnit[] = [];
   private roadblocks: RoadblockEntity[] = [];
   private roadblockSpawnTimer = 14;
+  private lastKnownX = 0;
+  private lastKnownZ = 0;
   private helicopter: ReturnType<typeof buildPoliceHelicopter>;
   private heliActive = false;
 
@@ -633,18 +691,33 @@ export class MostWantedEngine {
     this.scene.background = new THREE.Color(horizonHex);
     this.scene.fog = new THREE.FogExp2(horizonHex, 0.00024);
 
-    // Procedural Studio Environment Map for glossy PBR car paint reflections
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    // Procedural Dusk-City Environment Map (sodium-orange horizon, deep-blue sky, street-lamp light boxes)
+    this.envMapTex = buildDuskCityEnvironment(this.renderer);
+    this.scene.environment = this.envMapTex;
+    this.scene.environmentIntensity = 1.0;
 
     // Camera (near 0.6 for sharp depth precision across roads/curbs; far 6200m for distant mountain skyline)
+    const initW = container.clientWidth || window.innerWidth;
+    const initH = container.clientHeight || window.innerHeight;
     this.camera = new THREE.PerspectiveCamera(
       64,
-      (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight),
+      initW / initH,
       0.6,
       6200,
     );
+
+    // Post-processing FX: enabled on hardware GPU by default, with ?fx=1 / ?fx=0 URL overrides
+    const fxParam = (() => {
+      try {
+        return new URLSearchParams(window.location.search).get('fx');
+      } catch {
+        return null;
+      }
+    })();
+    this.postFxEnabled = fxParam === '1' ? true : fxParam === '0' ? false : !this.isSoftwareGl;
+    if (this.postFxEnabled) {
+      this.postFx = new PostFxPipeline(this.renderer, this.scene, this.camera, initW, initH);
+    }
 
     // Rich Retro Twilight Hemisphere + Warm Sunset Key + Electric Cyan Rim Fill + Tunnel Interior Fill
     this.hemiLight = new THREE.HemisphereLight(0xb886e8, 0x1c1433, 1.18);
@@ -834,6 +907,10 @@ export class MostWantedEngine {
       sound: this.sound,
       maxAniso: this.maxAniso,
     });
+
+    if (import.meta.env.DEV) {
+      (window as unknown as { __mw?: MostWantedEngine }).__mw = this;
+    }
 
     this.lastTime = performance.now();
     this.tick();
@@ -2384,6 +2461,7 @@ export class MostWantedEngine {
     this.pVy = 0;
     this.pHeading = startAngle;
     this.pSpeed = 0;
+    this.pSteerInput = 0;
     this.pDriftSlip = 0;
     this.pGear = 1;
     this.pPrevGear = 1;
@@ -2403,6 +2481,7 @@ export class MostWantedEngine {
       this.pVy = 0;
       this.pHeading = heading !== undefined ? heading : Math.atan2(proj.dirX, proj.dirZ);
       this.pSpeed = 0;
+      this.pSteerInput = 0;
       this.pDriftSlip = 0;
       this.pGear = 1;
       this.pPrevGear = 1;
@@ -2422,6 +2501,7 @@ export class MostWantedEngine {
     this.pVy = 0;
     this.pHeading = heading !== undefined ? heading : Math.atan2(proj.dirX, proj.dirZ);
     this.pSpeed = 0;
+    this.pSteerInput = 0;
     this.pDriftSlip = 0;
     this.pGear = 1;
     this.pPrevGear = 1;
@@ -2594,6 +2674,13 @@ export class MostWantedEngine {
       rain: { text: 'FAIRHAVEN WEATHER · EVENING STORM', tone: 'cyan' },
     };
     this.showBanner(labels[mode].text, labels[mode].tone, 1.8);
+    this.emitHudSnapshot();
+  }
+
+  public setTimeOfDayHours(hours: number) {
+    if (!Number.isFinite(hours)) return;
+    this.timeOfDay = ((hours % 24) + 24) % 24;
+    this.targetTimeOfDay = null;
     this.emitHudSnapshot();
   }
 
@@ -2875,6 +2962,8 @@ export class MostWantedEngine {
       0.86,
     );
     this.world.updateCityNightLighting(this.nightCityGlow);
+    // Lower environment reflection intensity at night so dark cars stay moody instead of glowing artificially
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(1.05, 0.42, this.nightCityGlow);
 
     const headlightBoost = Math.max(this.nightCityGlow, this.tunnelFactor);
     const hlMat = this.headlightGlowMesh.material as THREE.MeshBasicMaterial;
@@ -3479,6 +3568,8 @@ export class MostWantedEngine {
     this.bustedProgress = 0;
     this.cooldownProgress = 0;
     this.roadblockSpawnTimer = 11;
+    this.lastKnownX = this.px;
+    this.lastKnownZ = this.pz;
     this.broadcastRadio(RADIO_LINES[Math.min(RADIO_LINES.length - 1, this.heatLevel - 1)]);
     this.syncPoliceUnitCount();
   }
@@ -3524,9 +3615,7 @@ export class MostWantedEngine {
     this.roadblocks = [];
     this.heliActive = false;
     this.helicopter.group.visible = false;
-    for (const hs of this.world.hidingSpots) {
-      hs.ringMesh.visible = false;
-    }
+    this.inHidingSpot = false;
   }
 
   private broadcastRadio(msg: string) {
@@ -3617,7 +3706,22 @@ export class MostWantedEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.postFx?.resize(w, h, this.renderer.getPixelRatio());
   };
+
+  public togglePostFx() {
+    this.postFxEnabled = !this.postFxEnabled;
+    if (this.postFxEnabled && !this.postFx) {
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = this.container.clientHeight || window.innerHeight;
+      this.postFx = new PostFxPipeline(this.renderer, this.scene, this.camera, w, h);
+    }
+    this.showBanner(
+      this.postFxEnabled ? 'POST-FX: CINEMATIC ON [G]' : 'POST-FX: DIRECT RENDER [G]',
+      this.postFxEnabled ? 'cyan' : 'amber',
+      1.8,
+    );
+  }
 
   private handleKeyDown = (e: KeyboardEvent) => {
     if (this.viewMode !== 'playing') return;
@@ -3662,6 +3766,9 @@ export class MostWantedEngine {
     }
     if (code === 'KeyT') {
       this.cycleWeatherMode();
+    }
+    if (code === 'KeyG') {
+      this.togglePostFx();
     }
     if (code === 'KeyR') {
       // Quick unstuck reset onto nearest real Rockport road intersection
@@ -3841,11 +3948,13 @@ export class MostWantedEngine {
     this.airflowMesh.instanceMatrix.needsUpdate = true;
   }
 
-  // Strictly constrains any vehicle to the curved Rockport road corridors (guardrail sliding)
+  // Strictly constrains any vehicle to the curved Rockport road corridors (guardrail sliding),
+  // while cleanly permitting the player to drive straight into Safehouse Garages & Covered Hiding Sheds!
   private constrainToRoadCorridor(
     x: number,
     z: number,
     allowBridgeJump: boolean,
+    allowShelters = false,
   ): { x: number; z: number; hit: boolean; dirX: number; dirZ: number } {
     // Allow airborne flight over the West Rosewood Old Broken Bridge chasm during Final Escape!
     if (allowBridgeJump) {
@@ -3870,6 +3979,84 @@ export class MostWantedEngine {
         dirX: cproj.dirX,
         dirZ: cproj.dirZ,
       };
+    }
+
+    // Allow player car to pull smoothly off the road shoulder into any Safehouse Garage or Covered Hiding Shed
+    if (allowShelters) {
+      const checkBay = (
+        sx: number,
+        sz: number,
+        heading: number,
+        bayWidth: number,
+        bayDepth: number,
+        lockedShut: boolean,
+      ): { x: number; z: number; hit: boolean; dirX: number; dirZ: number } | null => {
+        const dx = x - sx;
+        const dz = z - sz;
+        if (dx * dx + dz * dz > 625) return null; // >25m quick reject
+        const outX = Math.sin(heading);
+        const outZ = Math.cos(heading);
+        const rightX = Math.cos(heading);
+        const rightZ = -Math.sin(heading);
+        const localZ = dx * outX + dz * outZ;
+        const localX = dx * rightX + dz * rightZ;
+        const halfW = bayWidth * 0.5;
+        const halfD = bayDepth * 0.5;
+
+        // Inside driveway apron or covered bay corridor
+        if (Math.abs(localX) <= halfW + 1.6 && localZ >= -halfD - 1.5 && localZ <= halfD + 14.5) {
+          let clampedX = localX;
+          let clampedZ = localZ;
+          let hit = false;
+
+          // Physical stop against closed steel garage shutter when locked by active police line-of-sight!
+          if (lockedShut && clampedZ < halfD + 1.55) {
+            clampedZ = halfD + 1.55;
+            hit = true;
+          }
+
+          // Side walls inside the bay
+          if (clampedZ < halfD + 1.2) {
+            const maxX = halfW - 1.45;
+            if (clampedX > maxX) {
+              clampedX = maxX;
+              hit = true;
+            } else if (clampedX < -maxX) {
+              clampedX = -maxX;
+              hit = true;
+            }
+          }
+
+          // Rear wall stop inside the bay
+          const minZ = -halfD + 2.2;
+          if (clampedZ < minZ) {
+            clampedZ = minZ;
+            hit = true;
+          }
+
+          return {
+            x: sx + rightX * clampedX + outX * clampedZ,
+            z: sz + rightZ * clampedX + outZ * clampedZ,
+            hit,
+            dirX: outX,
+            dirZ: outZ,
+          };
+        }
+        return null;
+      };
+
+      const pursuitLocked = this.pursuitStage === 'pursuit';
+      for (let i = 0; i < this.world.safehouses.length; i++) {
+        const sh = this.world.safehouses[i];
+        const lockedNow = pursuitLocked && this.activeShelterId !== sh.id;
+        const res = checkBay(sh.x, sh.z, sh.heading, sh.bayWidth, sh.bayDepth, lockedNow);
+        if (res) return res;
+      }
+      for (let i = 0; i < this.world.hidingSpots.length; i++) {
+        const hs = this.world.hidingSpots[i];
+        const res = checkBay(hs.x, hs.z, hs.heading, hs.bayWidth, hs.bayDepth, false);
+        if (res) return res;
+      }
     }
 
     const proj = projectOntoRoadNetwork(x, z, allowBridgeJump);
@@ -4207,13 +4394,35 @@ export class MostWantedEngine {
     // Physical aerodynamic downforce/wind load (kN): 0.5 * rho(1.225) * A_eff(1.15) * v^2 / 1000
     this.pAeroForceKn = Math.round(((0.5 * 1.225 * 1.15 * this.pSpeed * this.pSpeed) / 1000) * 10) / 10;
 
-    // Steering + Handbrake Drift
-    const steerInput = (this.keys.left ? 1 : 0) - (this.keys.right ? 1 : 0);
-    this.pSteerVisual = THREE.MathUtils.damp(this.pSteerVisual, steerInput * 0.44, 12, simDt);
+    // Analog-style Smoothed Steering + Lateral Grip Budget + Handbrake Drift
+    const rawSteer = (this.keys.left ? 1 : 0) - (this.keys.right ? 1 : 0);
+    const speedSteerScale = 1 - Math.min(0.42, absSpeed / 125);
+    let steerRate: number;
+    if (rawSteer === 0) {
+      // Quick self-centering when released
+      steerRate = 7.5;
+    } else if (this.pSteerInput !== 0 && Math.sign(rawSteer) !== Math.sign(this.pSteerInput)) {
+      // Fast counter-steer when correcting a slide or switching lock
+      steerRate = 9.0;
+    } else {
+      // Ramp in smoothly over ~0.25s, slightly slower at high highway speeds
+      steerRate = 4.0 * speedSteerScale;
+    }
+    const maxSteerStep = steerRate * simDt;
+    const steerDelta = rawSteer - this.pSteerInput;
+    if (Math.abs(steerDelta) <= maxSteerStep) {
+      this.pSteerInput = rawSteer;
+    } else {
+      this.pSteerInput += Math.sign(steerDelta) * maxSteerStep;
+    }
+    this.pSteerInput = THREE.MathUtils.clamp(this.pSteerInput, -1, 1);
 
-    const speedRatio = Math.min(1, Math.abs(this.pSpeed) / 14);
-    const highSpeedDamp = 1 - Math.min(0.42, Math.abs(this.pSpeed) / 130);
-    const driftActive = this.keys.handbrake && Math.abs(this.pSpeed) > 12;
+    const steerInput = this.pSteerInput;
+    this.pSteerVisual = THREE.MathUtils.damp(this.pSteerVisual, steerInput * 0.44, 16, simDt);
+
+    const speedRatio = Math.min(1, absSpeed / 14);
+    const highSpeedDamp = 1 - Math.min(0.42, absSpeed / 130);
+    const driftActive = this.keys.handbrake && absSpeed > 12;
     const turnRate =
       (driftActive ? 2.85 : 2.15) *
       this.pHandlingFactor *
@@ -4221,14 +4430,50 @@ export class MostWantedEngine {
       (speedbreakerOn ? 1.58 : 1.0) *
       (isDrag ? 0.55 : 1.0);
 
-    if (Math.abs(this.pSpeed) > 0.35) {
+    // Physical lateral grip budget (rain cuts grip by ~22%; handbrake unlocks higher yaw rotation)
+    const wetGrip = 1 - 0.22 * THREE.MathUtils.clamp(this.rainIntensity, 0, 1);
+    const gripAccel =
+      17.0 *
+      this.pHandlingFactor *
+      wetGrip *
+      (driftActive ? 1.24 : 1.0) *
+      (speedbreakerOn ? 1.48 : 1.0);
+
+    let understeerExcessRatio = 0;
+    if (absSpeed > 0.35) {
       const dirSign = this.pSpeed >= 0 ? 1 : -1;
-      this.pHeading += steerInput * turnRate * speedRatio * dirSign * simDt;
+      const demandedYawMag = Math.abs(steerInput) * turnRate * speedRatio;
+      const maxYawRate = gripAccel / Math.max(absSpeed, 1.0);
+      let actualYawMag = demandedYawMag;
+
+      if (demandedYawMag > maxYawRate) {
+        const excessYaw = demandedYawMag - maxYawRate;
+        understeerExcessRatio = THREE.MathUtils.clamp(
+          excessYaw / Math.max(0.25, demandedYawMag),
+          0,
+          1,
+        );
+        // Allow only a small ~12% leak above grip limit so high-speed turns stay ~2.0-2.7 g
+        actualYawMag = maxYawRate + Math.min(maxYawRate * 0.16, excessYaw * 0.12);
+
+        // Scrub speed when pushing past front tyre grip (up to ~6.5 m/s^2)
+        if (!driftActive && Math.abs(steerInput) > 0.1) {
+          const scrubDecel = 6.5 * understeerExcessRatio * (1 + this.rainIntensity * 0.15);
+          if (this.pSpeed > 0) {
+            this.pSpeed = Math.max(0, this.pSpeed - scrubDecel * simDt);
+          } else {
+            this.pSpeed = Math.min(0, this.pSpeed + scrubDecel * simDt);
+          }
+        }
+      }
+
+      this.pHeading += Math.sign(steerInput) * actualYawMag * dirSign * simDt;
     }
 
     if (driftActive) {
       const wetSlipBoost = 1 + this.rainIntensity * 0.22;
-      this.pSpeed *= Math.max(0.95, 1 - (0.52 - this.rainIntensity * 0.08) * simDt);
+      // Reduced handbrake speed decay (0.40/s vs 0.52/s) so drifts carry momentum through corners
+      this.pSpeed *= Math.max(0.95, 1 - (0.40 - this.rainIntensity * 0.06) * simDt);
       this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, steerInput * 0.32 * wetSlipBoost, 8, simDt);
       if (Math.random() < 0.55) {
         const sprayHex = this.rainIntensity > 0.35 ? 0x9ec5de : 0xc8c3ba;
@@ -4236,10 +4481,20 @@ export class MostWantedEngine {
       }
     } else {
       const wetCornerSlip =
-        this.rainIntensity > 0.25 && Math.abs(this.pSpeed) > 22
-          ? steerInput * 0.085 * this.rainIntensity
+        this.rainIntensity > 0.25 && absSpeed > 22
+          ? steerInput * 0.045 * this.rainIntensity
           : 0;
-      this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, wetCornerSlip, 10, simDt);
+      // Understeer slip pushes the velocity vector slightly wide, strictly below the 0.13 drift-score threshold
+      const understeerSlip =
+        understeerExcessRatio > 0.02
+          ? Math.sign(steerInput) * Math.min(0.095, understeerExcessRatio * 0.095)
+          : 0;
+      const targetNonDriftSlip = THREE.MathUtils.clamp(
+        understeerSlip + wetCornerSlip,
+        -0.115,
+        0.115,
+      );
+      this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, targetNonDriftSlip, 10, simDt);
     }
 
     // Move along velocity vector
@@ -4251,7 +4506,7 @@ export class MostWantedEngine {
     const nextX = this.px + vx * simDt;
     const nextZ = this.pz + vz * simDt;
 
-    const col = this.constrainToRoadCorridor(nextX, nextZ, this.world.isBridgeOpen());
+    const col = this.constrainToRoadCorridor(nextX, nextZ, this.world.isBridgeOpen(), true);
     this.px = col.x;
     this.pz = col.z;
 
@@ -4273,6 +4528,7 @@ export class MostWantedEngine {
 
       if (impactStr > 0.26) {
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.42 * impactStr);
+        this.postFx?.triggerImpactFlash(impactStr * 0.55);
         this.sound.playImpact(impactStr * 0.8);
         this.emitParticles(this.px, this.py + 0.65, this.pz, 5, 0xfbbf24, 8.5, 0.28);
         if (impactStr > 0.52 && this.pDriftScore > 0) {
@@ -6045,9 +6301,23 @@ export class MostWantedEngine {
     });
   }
 
+  private assignCooldownPatrolTarget(cop: PoliceUnit, idx: number) {
+    const count = Math.max(1, this.policeUnits.length);
+    const baseAngle = (idx / count) * Math.PI * 2;
+    const angle = baseAngle + (Math.random() - 0.5) * 1.1;
+    const radius = 65 + Math.random() * 115;
+    const rawX = this.lastKnownX + Math.cos(angle) * radius;
+    const rawZ = this.lastKnownZ + Math.sin(angle) * radius;
+    const snap = projectOntoRoadNetwork(rawX, rawZ, false);
+    cop.patrolTargetX = snap.closestX;
+    cop.patrolTargetZ = snap.closestZ;
+    cop.patrolTimer = 6.5 + Math.random() * 3.5;
+  }
+
   private syncPoliceUnitCount() {
     const desired = Math.min(6, 2 + Math.floor(this.heatLevel * 0.75));
     const baseSpec = getCarSpec('alfa_giulia');
+    const flankOffsets = [-4.2, 4.2, -2.2, 2.2, -5.2, 5.2];
 
     while (this.policeUnits.length < desired) {
       const idx = this.policeUnits.length;
@@ -6061,13 +6331,25 @@ export class MostWantedEngine {
         policeVariant: kind,
         maxAniso: this.maxAniso,
       });
+
+      const laneOffset = kind === 'rhino' ? 0 : flankOffsets[idx % flankOffsets.length];
       const angle = (idx / desired) * Math.PI * 2 + 0.5;
-      const rawX = this.px + Math.cos(angle) * 78;
-      const rawZ = this.pz + Math.sin(angle) * 78;
+      const distSpawn = 74 + idx * 14;
+      const rawX = this.px + Math.cos(angle) * distSpawn;
+      const rawZ = this.pz + Math.sin(angle) * distSpawn;
       const snap = projectOntoRoadNetwork(rawX, rawZ, false);
-      const sx = snap.closestX;
-      const sz = snap.closestZ;
-      rig.group.position.set(sx, 0, sz);
+      const roadH = Math.atan2(snap.dirX, snap.dirZ);
+      const rX = Math.cos(roadH);
+      const rZ = -Math.sin(roadH);
+      const clampedLane = THREE.MathUtils.clamp(
+        laneOffset,
+        -(snap.edgeHalfWidth - 2.2),
+        snap.edgeHalfWidth - 2.2,
+      );
+      const sx = snap.closestX + rX * clampedLane;
+      const sz = snap.closestZ + rZ * clampedLane;
+      const sy = this.customTrack ? 0 : getRockportGroundHeight(sx, sz);
+      rig.group.position.set(sx, sy, sz);
       this.scene.add(rig.group);
 
       const maxSpeed =
@@ -6090,6 +6372,10 @@ export class MostWantedEngine {
         heading: Math.atan2(this.px - sx, this.pz - sz),
         speed: 25,
         maxSpeed,
+        laneOffset,
+        patrolTargetX: sx,
+        patrolTargetZ: sz,
+        patrolTimer: 0,
         disabled: false,
         disableTimer: 0,
         hitCooldown: 0,
@@ -6097,33 +6383,88 @@ export class MostWantedEngine {
     }
   }
 
-  private spawnRoadblockAhead() {
-    if (this.roadblocks.length >= 2) return;
+  private spawnRoadblockAhead(forceSpikes?: boolean): RoadblockEntity | null {
+    if (this.roadblocks.length >= 2) return null;
     const distAhead = 135;
     const rawX = this.px + Math.sin(this.pHeading) * distAhead;
     const rawZ = this.pz + Math.cos(this.pHeading) * distAhead;
     const snap = projectOntoRoadNetwork(rawX, rawZ, false);
     const rx = snap.closestX;
     const rz = snap.closestZ;
-    const rbHeading = Math.atan2(snap.dirX, snap.dirZ);
+    const ry = this.customTrack ? 0 : getRockportGroundHeight(rx, rz);
 
-    const hasSpikes = this.heatLevel >= 3;
+    // Orient roadblock forward axis (+Z local) along the player's travel direction
+    const pFwdX = Math.sin(this.pHeading);
+    const pFwdZ = Math.cos(this.pHeading);
+    const dot = snap.dirX * pFwdX + snap.dirZ * pFwdZ;
+    const dirX = dot >= 0 ? snap.dirX : -snap.dirX;
+    const dirZ = dot >= 0 ? snap.dirZ : -snap.dirZ;
+    const rbHeading = Math.atan2(dirX, dirZ);
+
+    // Size layout from actual road width so there is ALWAYS a passable flank gap (~4.4 m)
+    const roadHalfW = getRoadEdgeHalfWidth(snap.edgeId);
+    const roadW = roadHalfW * 2;
+    const flankGapWidth = 4.4;
+    const flankSide: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+    const flankGapMinX = flankSide === 1 ? roadHalfW - flankGapWidth : -roadHalfW;
+    const flankGapMaxX = flankSide === 1 ? roadHalfW : -roadHalfW + flankGapWidth;
+    const blockedMinX = flankSide === 1 ? -roadHalfW : -roadHalfW + flankGapWidth;
+    const blockedMaxX = flankSide === 1 ? roadHalfW - flankGapWidth : roadHalfW;
+    const blockedWidth = Math.max(6.0, roadW - flankGapWidth);
+
+    const hasSpikes = forceSpikes ?? this.heatLevel >= 3;
     const group = new THREE.Group();
-    group.position.set(rx, 0, rz);
+    group.position.set(rx, ry, rz);
     group.rotation.y = rbHeading;
 
     const barMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.5 });
     const baseSpec = getCarSpec('alfa_giulia');
 
-    for (const sx of [-7.5, 7.5]) {
+    const cruiserHalfX = 2.25;
+    const cruiserHalfZ = 1.05;
+    const cruisers: RoadblockCruiserBox[] = [];
+    let hazardMinX: number;
+    let hazardMaxX: number;
+
+    if (blockedWidth >= 13.0) {
+      // Standard avenues & highways: two parked cruisers flanking the center hazard
+      const c1X = blockedMinX + cruiserHalfX + 0.2;
+      const c2X = blockedMaxX - cruiserHalfX - 0.2;
+      cruisers.push(
+        { localX: c1X, halfX: cruiserHalfX, halfZ: cruiserHalfZ, hitCooldown: 0 },
+        { localX: c2X, halfX: cruiserHalfX, halfZ: cruiserHalfZ, hitCooldown: 0 },
+      );
+      hazardMinX = c1X + cruiserHalfX;
+      hazardMaxX = c2X - cruiserHalfX;
+    } else {
+      // Narrow shortcuts: one parked cruiser on the far side + hazard next to it, preserving the ~4.4m flank gap
+      const c1X =
+        flankSide === 1
+          ? blockedMinX + cruiserHalfX + 0.2
+          : blockedMaxX - cruiserHalfX - 0.2;
+      cruisers.push({ localX: c1X, halfX: cruiserHalfX, halfZ: cruiserHalfZ, hitCooldown: 0 });
+      if (flankSide === 1) {
+        hazardMinX = c1X + cruiserHalfX;
+        hazardMaxX = blockedMaxX;
+      } else {
+        hazardMinX = blockedMinX;
+        hazardMaxX = c1X - cruiserHalfX;
+      }
+    }
+
+    for (const cr of cruisers) {
       const car = buildVehicleMesh(baseSpec, baseSpec.defaultVisuals, {
         policeVariant: this.heatLevel >= 5 ? 'corvette' : 'civic',
         maxAniso: this.maxAniso,
       });
-      car.group.position.set(sx, 0, 0);
+      car.group.position.set(cr.localX, 0, 0);
       car.group.rotation.y = Math.PI * 0.5;
       group.add(car.group);
     }
+
+    const hazardWidth = Math.max(2.6, hazardMaxX - hazardMinX);
+    const hazardCenterX = (hazardMinX + hazardMaxX) * 0.5;
+    const hazardHalfZ = hasSpikes ? 0.7 : 0.55;
 
     let barricadeMesh: THREE.Mesh | undefined;
     if (hasSpikes) {
@@ -6133,33 +6474,55 @@ export class MostWantedEngine {
         emissiveIntensity: 0.9,
         roughness: 0.4,
       });
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.25, 1.3), spikeMat);
-      strip.position.set(0, 0.14, 0);
+      const strip = new THREE.Mesh(
+        new THREE.BoxGeometry(hazardWidth, 0.24, hazardHalfZ * 2),
+        spikeMat,
+      );
+      strip.position.set(hazardCenterX, 0.13, 0);
       group.add(strip);
     } else {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.4, 0.8), barMat);
-      bar.position.set(0, 0.7, 0);
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(hazardWidth, 1.4, hazardHalfZ * 2),
+        barMat,
+      );
+      bar.position.set(hazardCenterX, 0.7, 0);
       group.add(bar);
       barricadeMesh = bar;
     }
 
+    const initialAlong = (this.px - rx) * dirX + (this.pz - rz) * dirZ;
     this.scene.add(group);
-    this.roadblocks.push({
+    const entity: RoadblockEntity = {
       id: `rb_${Date.now()}`,
       x: rx,
       z: rz,
       heading: rbHeading,
+      dirX,
+      dirZ,
+      roadHalfW,
+      flankSide,
+      flankGapMinX,
+      flankGapMaxX,
       hasSpikes,
+      hazardMinX,
+      hazardMaxX,
+      hazardHalfZ,
+      cruisers,
+      prevPlayerAlong: initialAlong,
       passed: false,
       hitSpikes: false,
+      hitCruiser: false,
+      barricadeSmashed: false,
       group,
       barricadeMesh,
-    });
+    };
+    this.roadblocks.push(entity);
     this.broadcastRadio(
       hasSpikes
-        ? 'Dispatch: Roadblock & SPIKE STRIP deployed ahead! Stay clear of center lane!'
+        ? 'Dispatch: Roadblock & SPIKE STRIP deployed ahead! Watch for the flank gap!'
         : 'Dispatch: Police roadblock established ahead on suspect vector!',
     );
+    return entity;
   }
 
   private updatePursuit(dt: number) {
@@ -6170,6 +6533,8 @@ export class MostWantedEngine {
 
     // Passive bounty growth while actively pursued
     if (this.pursuitStage === 'pursuit') {
+      this.lastKnownX = this.px;
+      this.lastKnownZ = this.pz;
       const heatMult = 1 + (this.heatLevel - 1) * 0.75;
       this.pursuitBounty += Math.round(140 * heatMult * dt);
 
@@ -6195,8 +6560,9 @@ export class MostWantedEngine {
       }
     }
 
-    // Helicopter overhead tracking at Heat 4+
-    this.heliActive = this.heatLevel >= 4 && this.pursuitStage !== 'cooldown';
+    // Helicopter overhead tracking at Heat 4+ (loses lock immediately when sheltered under a garage or shed!)
+    this.heliActive =
+      this.heatLevel >= 4 && this.pursuitStage !== 'cooldown' && !this.isShelteredInside;
     this.helicopter.group.visible = this.heliActive;
     if (this.heliActive) {
       const hx = this.px + Math.cos(this.pursuitDuration * 0.55) * 26;
@@ -6209,10 +6575,13 @@ export class MostWantedEngine {
 
     // Update Police Units AI
     const strobeOn = Math.floor(performance.now() / 160) % 2 === 0;
+    const pRightX = Math.cos(this.pHeading);
+    const pRightZ = -Math.sin(this.pHeading);
     let closestCopDist = Infinity;
     let activeCops = 0;
 
-    for (const cop of this.policeUnits) {
+    for (let idx = 0; idx < this.policeUnits.length; idx++) {
+      const cop = this.policeUnits[idx];
       if (cop.rig.lightBarRed && cop.rig.lightBarBlue) {
         cop.rig.lightBarRed.emissiveIntensity = strobeOn ? 3.5 : 0.2;
         cop.rig.lightBarBlue.emissiveIntensity = strobeOn ? 0.2 : 3.5;
@@ -6223,14 +6592,23 @@ export class MostWantedEngine {
         cop.disableTimer -= dt;
         if (cop.disableTimer <= 0) {
           cop.disabled = false;
-          // Respawn unit snapped onto real Rockport road nearby
-          const snap = projectOntoRoadNetwork(
-            this.px + (Math.random() - 0.5) * 200,
-            this.pz + (Math.random() - 0.5) * 200,
-            false,
+          // Respawn disabled cop 120-190 m behind the player along the road
+          const backDist = 120 + Math.random() * 70;
+          const rawX = this.px - Math.sin(this.pHeading) * backDist;
+          const rawZ = this.pz - Math.cos(this.pHeading) * backDist;
+          const snap = projectOntoRoadNetwork(rawX, rawZ, false);
+          const roadH = Math.atan2(snap.dirX, snap.dirZ);
+          const rX = Math.cos(roadH);
+          const rZ = -Math.sin(roadH);
+          const clampedLane = THREE.MathUtils.clamp(
+            cop.laneOffset,
+            -(snap.edgeHalfWidth - 2.2),
+            snap.edgeHalfWidth - 2.2,
           );
-          cop.x = snap.closestX;
-          cop.z = snap.closestZ;
+          cop.x = snap.closestX + rX * clampedLane;
+          cop.z = snap.closestZ + rZ * clampedLane;
+          cop.heading = Math.atan2(this.px - cop.x, this.pz - cop.z);
+          cop.speed = 24;
         }
         continue;
       }
@@ -6239,21 +6617,51 @@ export class MostWantedEngine {
       const dx = this.px - cop.x;
       const dz = this.pz - cop.z;
       const dist = Math.hypot(dx, dz);
-      if (dist < closestCopDist) closestCopDist = dist;
 
-      // Predict intercept point slightly ahead of player
-      const lead = cop.kind === 'rhino' ? 0.6 : 0.35;
-      const tx = this.px + Math.sin(this.pHeading) * this.pSpeed * lead;
-      const tz = this.pz + Math.cos(this.pHeading) * this.pSpeed * lead;
+      let targetHeading: number;
+      let targetV: number;
 
-      const targetHeading = Math.atan2(tx - cop.x, tz - cop.z);
+      if (this.pursuitStage === 'cooldown') {
+        // Cooldown AI: stop homing on player; patrol search waypoints around last known position at slow speed (~26 m/s)
+        cop.patrolTimer -= dt;
+        const distToPatrol = Math.hypot(cop.patrolTargetX - cop.x, cop.patrolTargetZ - cop.z);
+        if (cop.patrolTimer <= 0 || distToPatrol < 18) {
+          this.assignCooldownPatrolTarget(cop, idx);
+        }
+        if (this.isShelteredInside && dist < 52) {
+          // Sweep past along the road without snapping onto sheltered car
+          const roadP = projectOntoRoadNetwork(cop.x, cop.z, false);
+          const dot = Math.sin(cop.heading) * roadP.dirX + Math.cos(cop.heading) * roadP.dirZ;
+          const rx = dot >= 0 ? roadP.dirX : -roadP.dirX;
+          const rz = dot >= 0 ? roadP.dirZ : -roadP.dirZ;
+          targetHeading = Math.atan2(rx, rz);
+        } else {
+          targetHeading = Math.atan2(cop.patrolTargetX - cop.x, cop.patrolTargetZ - cop.z);
+        }
+        targetV = Math.min(cop.maxSpeed * 0.65, 26);
+      } else {
+        // Active pursuit: lead intercept + per-cop flank lane offset so units fan out instead of stacking
+        const lead = cop.kind === 'rhino' ? 0.6 : 0.35;
+        const flankScale = THREE.MathUtils.clamp(dist / 22, 0.45, 1.0);
+        const tx =
+          this.px +
+          Math.sin(this.pHeading) * this.pSpeed * lead +
+          pRightX * cop.laneOffset * flankScale;
+        const tz =
+          this.pz +
+          Math.cos(this.pHeading) * this.pSpeed * lead +
+          pRightZ * cop.laneOffset * flankScale;
+        targetHeading = Math.atan2(tx - cop.x, tz - cop.z);
+
+        const catchup = dist > 60 ? 1.15 : dist < 16 ? 0.92 : 1.0;
+        targetV = Math.min(cop.maxSpeed * catchup, Math.max(36, Math.abs(this.pSpeed) * 1.06 + 8));
+      }
+
       let diff = targetHeading - cop.heading;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       cop.heading += THREE.MathUtils.clamp(diff, -3.1 * dt, 3.1 * dt);
 
-      const catchup = dist > 60 ? 1.15 : dist < 16 ? 0.92 : 1.0;
-      const targetV = Math.min(cop.maxSpeed * catchup, Math.max(36, Math.abs(this.pSpeed) * 1.06 + 8));
       cop.speed = THREE.MathUtils.damp(cop.speed, targetV, 2.0, dt);
 
       const nx = cop.x + Math.sin(cop.heading) * cop.speed * dt;
@@ -6261,7 +6669,36 @@ export class MostWantedEngine {
       const col = this.constrainToRoadCorridor(nx, nz, false);
       cop.x = col.x;
       cop.z = col.z;
+    }
 
+    // Pairwise cop-to-cop separation push (~5.4 m) to prevent overlapping cop blobs
+    const sepMin = 5.4;
+    for (let i = 0; i < this.policeUnits.length; i++) {
+      const copA = this.policeUnits[i];
+      if (copA.disabled) continue;
+      for (let j = i + 1; j < this.policeUnits.length; j++) {
+        const copB = this.policeUnits[j];
+        if (copB.disabled) continue;
+        const sdx = copB.x - copA.x;
+        const sdz = copB.z - copA.z;
+        const sDist = Math.hypot(sdx, sdz);
+        if (sDist < sepMin) {
+          const nx = sDist > 1e-4 ? sdx / sDist : Math.cos(i * 1.7 + j * 0.9);
+          const nz = sDist > 1e-4 ? sdz / sDist : Math.sin(i * 1.7 + j * 0.9);
+          const push = (sepMin - sDist) * 0.52;
+          const colA = this.constrainToRoadCorridor(copA.x - nx * push, copA.z - nz * push, false);
+          const colB = this.constrainToRoadCorridor(copB.x + nx * push, copB.z + nz * push, false);
+          copA.x = colA.x;
+          copA.z = colA.z;
+          copB.x = colB.x;
+          copB.z = colB.z;
+        }
+      }
+    }
+
+    // Sync separated cop transforms + evaluate cop vs player collisions & closest distance
+    for (const cop of this.policeUnits) {
+      if (cop.disabled) continue;
       const copY = this.customTrack ? 0 : getRockportGroundHeight(cop.x, cop.z);
       cop.rig.group.position.set(cop.x, copY, cop.z);
       cop.rig.group.rotation.order = 'YXZ';
@@ -6274,12 +6711,16 @@ export class MostWantedEngine {
       );
       for (const w of cop.rig.wheels) w.rotation.x += (cop.speed * dt) / 0.36;
 
+      const dist = Math.hypot(this.px - cop.x, this.pz - cop.z);
+      if (dist < closestCopDist) closestCopDist = dist;
+
       // Cop vs Player ramming / takedown
       if (dist < 3.6 && Math.abs(this.py - copY) < 1.8 && cop.hitCooldown <= 0) {
         cop.hitCooldown = 0.8;
         const playerFaster = Math.abs(this.pSpeed) > cop.speed * 0.85;
         this.sound.playImpact(0.75);
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
+        this.postFx?.triggerImpactFlash(0.6);
         this.emitParticles((this.px + cop.x) * 0.5, copY + 0.9, (this.pz + cop.z) * 0.5, 9, 0xf59e0b, 10, 0.35);
 
         if (playerFaster && cop.kind !== 'rhino' && Math.abs(this.pSpeed) > 26) {
@@ -6299,33 +6740,126 @@ export class MostWantedEngine {
       }
     }
 
-    // Roadblock & Spike Strip evaluation
+    // Roadblock & Spike Strip evaluation (solid cruisers, smashable solid barricade, exact spike overlap, road-axis line crossing)
+    const carHalfX = 1.05;
+    const carHalfZ = 2.15;
     for (let i = this.roadblocks.length - 1; i >= 0; i--) {
       const rb = this.roadblocks[i];
+      const cosH = Math.cos(rb.heading);
+      const sinH = Math.sin(rb.heading);
+      const toLocal = (wx: number, wz: number) => {
+        const ddx = wx - rb.x;
+        const ddz = wz - rb.z;
+        return {
+          lx: ddx * cosH - ddz * sinH,
+          lz: ddx * sinH + ddz * cosH,
+        };
+      };
+
+      let { lx: localX, lz: localZ } = toLocal(this.px, this.pz);
+      const prevAlong = rb.prevPlayerAlong ?? localZ;
       const dist = Math.hypot(this.px - rb.x, this.pz - rb.z);
-      if (!rb.passed && dist < 16) {
-        // Compute local X across roadblock to see if player hit center spike strip vs dodged around flank
-        const dx = this.px - rb.x;
-        const dz = this.pz - rb.z;
-        const localX = dx * Math.cos(rb.heading) - dz * Math.sin(rb.heading);
-        if (rb.hasSpikes && Math.abs(localX) < 3.8 && !rb.hitSpikes) {
+
+      // 1. Solid parked police cruisers: push player out along shallowest local axis + big speed loss + Cost to State
+      for (const cr of rb.cruisers) {
+        if (cr.hitCooldown > 0) cr.hitCooldown = Math.max(0, cr.hitCooldown - dt);
+        const dxBox = localX - cr.localX;
+        const dzBox = localZ;
+        const overlapX = cr.halfX + carHalfX - Math.abs(dxBox);
+        const overlapZ = cr.halfZ + carHalfZ - Math.abs(dzBox);
+        if (overlapX > 0 && overlapZ > 0) {
+          let pushLX = 0;
+          let pushLZ = 0;
+          if (overlapX < overlapZ) {
+            pushLX = (dxBox >= 0 ? 1 : -1) * (overlapX + 0.08);
+          } else {
+            pushLZ = (dzBox >= 0 ? 1 : -1) * (overlapZ + 0.08);
+          }
+          this.px += pushLX * cosH + pushLZ * sinH;
+          this.pz += -pushLX * sinH + pushLZ * cosH;
+          ({ lx: localX, lz: localZ } = toLocal(this.px, this.pz));
+          rb.hitCruiser = true;
+
+          if (cr.hitCooldown <= 0) {
+            cr.hitCooldown = 0.65;
+            this.pSpeed *= 0.42;
+            this.pursuitCost += 1800;
+            this.pursuitBounty += 550;
+            this.sound.playImpact(0.92);
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
+            this.postFx?.triggerImpactFlash(0.8);
+            const hitY = this.customTrack ? 0.9 : getRockportGroundHeight(this.px, this.pz) + 0.9;
+            this.emitParticles(this.px, hitY, this.pz, 14, 0xf59e0b, 12, 0.42);
+            this.showBanner('ROADBLOCK CRUISER RAMMED!', 'amber', 1.8);
+          }
+        }
+      }
+
+      // 2. Solid barricade (non-spike roadblock): push out along shallowest axis, big speed loss, Cost to State, and smash on contact
+      if (!rb.hasSpikes && !rb.barricadeSmashed) {
+        const barCenterX = (rb.hazardMinX + rb.hazardMaxX) * 0.5;
+        const barHalfX = (rb.hazardMaxX - rb.hazardMinX) * 0.5;
+        const dxBox = localX - barCenterX;
+        const dzBox = localZ;
+        const overlapX = barHalfX + carHalfX - Math.abs(dxBox);
+        const overlapZ = rb.hazardHalfZ + carHalfZ - Math.abs(dzBox);
+        if (overlapX > 0 && overlapZ > 0) {
+          let pushLX = 0;
+          let pushLZ = 0;
+          if (overlapX < overlapZ) {
+            pushLX = (dxBox >= 0 ? 1 : -1) * (overlapX + 0.08);
+          } else {
+            pushLZ = (dzBox >= 0 ? 1 : -1) * (overlapZ + 0.08);
+          }
+          this.px += pushLX * cosH + pushLZ * sinH;
+          this.pz += -pushLX * sinH + pushLZ * cosH;
+          ({ lx: localX, lz: localZ } = toLocal(this.px, this.pz));
+
+          rb.barricadeSmashed = true;
+          if (rb.barricadeMesh) rb.barricadeMesh.visible = false;
+          this.pSpeed *= 0.52;
+          this.pursuitCost += 2200;
+          const barWx = rb.x + barCenterX * cosH;
+          const barWz = rb.z - barCenterX * sinH;
+          const barWy = this.customTrack ? 1.1 : getRockportGroundHeight(barWx, barWz) + 1.1;
+          this.emitParticles(barWx, barWy, barWz, 20, 0xfbbf24, 15, 0.55);
+          this.sound.playImpact(0.85);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.65);
+          this.postFx?.triggerImpactFlash(0.7);
+          this.showBanner('BARRICADE SMASHED!', 'amber', 2.0);
+        }
+      }
+
+      // 3. Spike strip: puncture tyres ONLY when player actually overlaps the spike strip span
+      if (rb.hasSpikes && !rb.hitSpikes) {
+        const sweptMinZ = Math.min(prevAlong, localZ) - carHalfZ;
+        const sweptMaxZ = Math.max(prevAlong, localZ) + carHalfZ;
+        const overlapsZ = sweptMaxZ >= -rb.hazardHalfZ && sweptMinZ <= rb.hazardHalfZ;
+        const overlapsX =
+          localX + carHalfX >= rb.hazardMinX && localX - carHalfX <= rb.hazardMaxX;
+        if (overlapsZ && overlapsX) {
           rb.hitSpikes = true;
           this.pTirePunctureSec = 5.5;
           this.pSpeed *= 0.45;
           this.sound.playImpact(0.95);
           this.shakeIntensity = 0.85;
+          this.postFx?.triggerImpactFlash(0.9);
           this.showBanner('TIRE PUNCTURED BY SPIKE STRIP!', 'red', 3.0);
-        } else {
-          rb.passed = true;
+        }
+      }
+
+      // 4. Detect roadblock line crossing using previous vs current position along the road axis
+      const crossedLine = (prevAlong < 0 && localZ >= 0) || (prevAlong > 0 && localZ <= 0);
+      if (!rb.passed && crossedLine && Math.abs(localX) <= rb.roadHalfW + 3.5) {
+        rb.passed = true;
+        // Pay crossing reward ONLY on a clean crossing (no spike puncture, no cruiser/barricade collision)
+        const cleanCrossing = !rb.hitSpikes && !rb.hitCruiser && !rb.barricadeSmashed;
+        if (cleanCrossing) {
           this.roadblocksPassed++;
           if (rb.hasSpikes) {
             this.spikeStripsEvaded++;
             this.sound.playChime('checkpoint');
           } else {
-            // Shatter the wooden/steel roadblock barricade into flying sparks & amber debris!
-            if (rb.barricadeMesh) rb.barricadeMesh.visible = false;
-            this.emitParticles(rb.x, 1.1, rb.z, 18, 0xfbbf24, 14, 0.55);
-            this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
             this.sound.playChime('breaker');
           }
           this.pursuitCost += 3200;
@@ -6338,18 +6872,21 @@ export class MostWantedEngine {
             focusY: getRockportGroundHeight(rb.x, rb.z) + 1.1,
             focusZ: rb.z,
             focusHeading: rb.heading,
-            label: rb.hasSpikes ? 'SPIKE STRIP EVADED' : 'ROADBLOCK BREACHED',
+            label: rb.hasSpikes ? 'SPIKE STRIP EVADED' : 'ROADBLOCK EVADED',
             subtitle: `+$${(3200).toLocaleString()} COST TO STATE · +${(2200 * this.heatLevel).toLocaleString()} BOUNTY`,
             letterbox: true,
             priority: 'high',
           });
           this.showBanner(
-            rb.hasSpikes ? 'SPIKE STRIP EVADED! +BOUNTY' : 'ROADBLOCK SMASHED! +BOUNTY',
+            rb.hasSpikes ? 'SPIKE STRIP EVADED! +BOUNTY' : 'ROADBLOCK EVADED! +BOUNTY',
             'cyan',
             2.0,
           );
         }
       }
+
+      rb.prevPlayerAlong = localZ;
+
       if (dist > 260) {
         this.scene.remove(rb.group);
         this.roadblocks.splice(i, 1);
@@ -6371,36 +6908,73 @@ export class MostWantedEngine {
       this.bustedProgress = Math.max(0, this.bustedProgress - dt * 0.5);
     }
 
-    // Evade & Cooldown logic (disabled during Final Escape so pursuit stays relentless until bridge jump)
+    // Evade & Cooldown logic with Sheltered Hiding Immunity (disabled during Final Escape)
     if (!this.isFinalEscape) {
       if (this.pursuitStage === 'pursuit' || this.pursuitStage === 'evade') {
-        if (closestCopDist > 85) {
+        // Slipping into a Covered Hiding Shed or Safehouse once line-of-sight is broken immediately enters Cooldown!
+        if (this.isShelteredInside && (this.pursuitStage === 'evade' || closestCopDist > 48)) {
+          this.pursuitStage = 'cooldown';
+          this.evadeProgress = 1;
+          this.cooldownProgress = Math.max(this.cooldownProgress, 0.14);
+          this.inHidingSpot = true;
+          this.lastKnownX = this.px;
+          this.lastKnownZ = this.pz;
+          for (let ci = 0; ci < this.policeUnits.length; ci++) {
+            this.assignCooldownPatrolTarget(this.policeUnits[ci], ci);
+          }
+          this.broadcastRadio(
+            'Air-1: Lost thermal lock under roadside structure! Patrol units sweep the block!',
+          );
+          this.showBanner(
+            'SHELTERED — COOLDOWN ACCELERATED · STAY HIDDEN UNTIL HEAT CLEARS',
+            'emerald',
+            3.0,
+          );
+        } else if (closestCopDist > 85) {
           this.pursuitStage = 'evade';
           this.evadeProgress = Math.min(1, this.evadeProgress + dt * 0.22);
           if (this.evadeProgress >= 1) {
             this.pursuitStage = 'cooldown';
             this.cooldownProgress = 0;
-            for (const hs of this.world.hidingSpots) hs.ringMesh.visible = true;
+            this.lastKnownX = this.px;
+            this.lastKnownZ = this.pz;
+            for (let ci = 0; ci < this.policeUnits.length; ci++) {
+              this.assignCooldownPatrolTarget(this.policeUnits[ci], ci);
+            }
             this.broadcastRadio('Dispatch: Visual lost on suspect. Units searching last known district.');
-            this.showBanner('COOLDOWN — DRIVE TO A BLUE HIDING SPOT TO ESCAPE FASTER', 'cyan', 3.2);
+            this.showBanner(
+              'COOLDOWN — SLIP INTO A SAFEHOUSE GARAGE OR COVERED SHED TO ESCAPE FAST',
+              'cyan',
+              3.2,
+            );
           }
         } else {
           this.pursuitStage = 'pursuit';
           this.evadeProgress = Math.max(0, this.evadeProgress - dt * 0.35);
         }
       } else if (this.pursuitStage === 'cooldown') {
-        if (closestCopDist < 42) {
+        // When sheltered inside a Garage or Covered Shed, passing patrol cruisers speed past without spotting you!
+        if (closestCopDist < 42 && !this.isShelteredInside) {
           this.pursuitStage = 'pursuit';
           this.evadeProgress = 0;
           this.cooldownProgress = 0;
-          for (const hs of this.world.hidingSpots) hs.ringMesh.visible = false;
+          this.inHidingSpot = false;
+          this.lastKnownX = this.px;
+          this.lastKnownZ = this.pz;
           this.broadcastRadio('Unit 2: Suspect re-acquired! Resuming pursuit!');
         } else {
-          // Check if inside any Hiding Spot
-          this.inHidingSpot = this.world.hidingSpots.some(
-            (hs) => Math.hypot(this.px - hs.x, this.pz - hs.z) < hs.radius,
-          );
-          const rate = this.inHidingSpot ? 0.32 : 0.09;
+          this.inHidingSpot =
+            this.isShelteredInside ||
+            this.world.hidingSpots.some(
+              (hs) => Math.hypot(this.px - hs.x, this.pz - hs.z) < hs.radius,
+            );
+          const rate = this.isShelteredInside
+            ? this.activeShelterKind === 'safehouse'
+              ? 0.56
+              : 0.45
+            : this.inHidingSpot
+              ? 0.34
+              : 0.09;
           this.cooldownProgress = Math.min(1, this.cooldownProgress + dt * rate);
           if (this.cooldownProgress >= 1) {
             this.finishPursuit(true);
@@ -6483,8 +7057,296 @@ export class MostWantedEngine {
     this.callbacks.onPursuitEnd(result);
   }
 
+  private updateSheltersAndSafehouses(dt: number) {
+    const playerSpeedMph = Math.abs(this.pSpeed) * 2.237;
+    const isSpottedPursuit = this.pursuitStage === 'pursuit';
+    const isCooldownOrEvade = this.pursuitStage === 'evade' || this.pursuitStage === 'cooldown';
+
+    let nextActiveId: string | null = null;
+    let nextActiveKind: 'safehouse' | 'shed' | null = null;
+    let nextSheltered = false;
+    let bestHud: ShelterHudState | null = null;
+    let bestPriority = -1;
+
+    // 1. Update all 4 Main Safehouse Garages (Animated Roll-Up Steel Shutters + Auto-Save + Pursuit Lock)
+    for (let i = 0; i < this.world.safehouses.length; i++) {
+      const sh = this.world.safehouses[i];
+      const dx = this.px - sh.x;
+      const dz = this.pz - sh.z;
+      const distSq = dx * dx + dz * dz;
+
+      const outX = Math.sin(sh.heading);
+      const outZ = Math.cos(sh.heading);
+      const rightX = Math.cos(sh.heading);
+      const rightZ = -Math.sin(sh.heading);
+      const localZ = dx * outX + dz * outZ;
+      const localX = dx * rightX + dz * rightZ;
+      const halfW = sh.bayWidth * 0.5;
+      const halfD = sh.bayDepth * 0.5;
+
+      const isInsideBay =
+        distSq < 400 &&
+        Math.abs(localX) <= halfW - 0.5 &&
+        localZ >= -halfD - 0.5 &&
+        localZ <= halfD - 0.2;
+      const isApproaching =
+        distSq < 1600 &&
+        Math.abs(localX) <= halfW + 7.0 &&
+        localZ >= -halfD &&
+        localZ <= halfD + 22.0;
+
+      const lockedByPursuit = isSpottedPursuit && !isInsideBay;
+      const parkedInside = isInsideBay && playerSpeedMph < 10.5;
+
+      // Smooth roll-up steel garage door animation
+      let targetShutter = 0.28;
+      if (lockedByPursuit) {
+        targetShutter = 1.0; // Slams shut while police have visual line-of-sight!
+      } else if (parkedInside) {
+        targetShutter = 1.0; // Automatically lowers steel shutter to shelter the car!
+      } else if (isInsideBay || isApproaching) {
+        targetShutter = 0.06; // Smoothly rolls open as player drives up or pulls out
+      }
+      sh.shutterClosed = THREE.MathUtils.damp(
+        sh.shutterClosed,
+        targetShutter,
+        lockedByPursuit ? 8.5 : 5.2,
+        dt,
+      );
+      sh.shutterMesh.scale.y = Math.max(0.05, sh.shutterClosed);
+
+      // Update live status lights & holographic entry zone colors (zero GC)
+      if (lockedByPursuit) {
+        sh.statusBarMat.color.copy(_shelterCrimson);
+        sh.entryRingMat.color.copy(_shelterCrimson);
+        sh.beaconBeamMat.color.copy(_shelterCrimson);
+        sh.entryPadMat.color.copy(_shelterCrimson);
+        sh.interiorLight.intensity = 0.8;
+      } else if (isInsideBay && sh.shutterClosed > 0.55) {
+        sh.statusBarMat.color.copy(_shelterBrightEmerald);
+        sh.entryRingMat.color.copy(_shelterBrightEmerald);
+        sh.beaconBeamMat.color.copy(_shelterEmerald);
+        sh.entryPadMat.color.setHex(0xffffff);
+        sh.interiorLight.intensity = 4.6;
+      } else {
+        sh.statusBarMat.color.copy(_shelterEmerald);
+        sh.entryRingMat.color.copy(_shelterEmerald);
+        sh.beaconBeamMat.color.copy(_shelterEmerald);
+        sh.entryPadMat.color.setHex(0xffffff);
+        sh.interiorLight.intensity = 3.2;
+      }
+
+      if (isInsideBay && !lockedByPursuit) {
+        nextActiveId = sh.id;
+        nextActiveKind = 'safehouse';
+        const shelteredNow = parkedInside || sh.shutterClosed > 0.62;
+        if (shelteredNow) nextSheltered = true;
+
+        // Auto-repair, refill N2O, and trigger persistent localStorage Auto-Save once parked inside!
+        if (shelteredNow && this.savedShelterVisitId !== sh.id) {
+          this.savedShelterVisitId = sh.id;
+          this.pNitrous = 1.0;
+          this.pSpeedbreaker = Math.max(this.pSpeedbreaker, 0.92);
+          this.pTirePunctureSec = 0;
+          this.sound.playChime('checkpoint');
+          this.emitParticles(this.px, this.py + 0.7, this.pz, 14, 0x10b981, 4.4, 0.45);
+          this.callbacks.onShelterAutoSave?.({
+            kind: 'safehouse',
+            id: sh.id,
+            safehouseId: sh.id,
+            name: sh.name,
+            districtName: sh.districtName,
+            x: sh.roadX,
+            z: sh.roadZ,
+            heading: sh.heading,
+            timeOfDay: this.timeOfDay,
+          });
+        }
+
+        bestPriority = 3;
+        bestHud = {
+          id: sh.id,
+          name: sh.name,
+          district: sh.districtName,
+          kind: 'safehouse',
+          nearby: true,
+          inside: true,
+          sheltered: shelteredNow,
+          lockedByPursuit: false,
+          shutterClosed: sh.shutterClosed,
+          promptText: shelteredNow
+            ? this.pursuitStage === 'cooldown'
+              ? 'SHELTERED — GARAGE SHUTTER CLOSED · CLEARING HEAT'
+              : 'SHELTERED IN SAFEHOUSE · REPAIRED & SAVED'
+            : 'SLOW TO A STOP TO CLOSE SHUTTER & AUTO-SAVE',
+          subText:
+            this.pursuitStage === 'none'
+              ? 'Press [E] to enter Garage, Tune & Switch Cars · Drive forward to open shutter'
+              : 'Police patrols cannot spot you inside · Wait for Cooldown to complete',
+        };
+      } else if (isApproaching && bestPriority < 2) {
+        bestPriority = 2;
+        bestHud = {
+          id: sh.id,
+          name: sh.name,
+          district: sh.districtName,
+          kind: 'safehouse',
+          nearby: true,
+          inside: false,
+          sheltered: false,
+          lockedByPursuit,
+          shutterClosed: sh.shutterClosed,
+          promptText: lockedByPursuit
+            ? 'LOSE LINE OF SIGHT TO ENTER SAFEHOUSE'
+            : 'DRIVE IN TO ENTER SAFEHOUSE & SAVE',
+          subText: lockedByPursuit
+            ? 'Fairhaven PD has visual lock — break pursuit line-of-sight first'
+            : `${sh.districtName} · Auto-repair, full N2O refill & Garage access`,
+        };
+      }
+    }
+
+    // 2. Update all 8 Tactical Covered Hiding Sheds / Cool-Down Bays
+    for (let i = 0; i < this.world.hidingSpots.length; i++) {
+      const hs = this.world.hidingSpots[i];
+      const dx = this.px - hs.x;
+      const dz = this.pz - hs.z;
+      const distSq = dx * dx + dz * dz;
+
+      const outX = Math.sin(hs.heading);
+      const outZ = Math.cos(hs.heading);
+      const rightX = Math.cos(hs.heading);
+      const rightZ = -Math.sin(hs.heading);
+      const localZ = dx * outX + dz * outZ;
+      const localX = dx * rightX + dz * rightZ;
+      const halfW = hs.bayWidth * 0.5;
+      const halfD = hs.bayDepth * 0.5;
+
+      const isInsideBay =
+        distSq < 360 &&
+        Math.abs(localX) <= halfW - 0.3 &&
+        localZ >= -halfD - 0.5 &&
+        localZ <= halfD + 0.1;
+      const isApproaching =
+        distSq < 1300 &&
+        Math.abs(localX) <= halfW + 6.5 &&
+        localZ >= -halfD &&
+        localZ <= halfD + 18.0;
+
+      const shelteredNow = isInsideBay && playerSpeedMph < 14.0;
+      const targetDim = shelteredNow ? 1.0 : 0.0;
+      hs.stealthDim = THREE.MathUtils.damp(hs.stealthDim, targetDim, 4.8, dt);
+
+      // Dim exterior floodlights smoothly when sheltered inside!
+      _colorTmp.copy(_shedSpotOn).lerp(_shedSpotDim, hs.stealthDim);
+      for (let li = 0; li < hs.exteriorLightMats.length; li++) {
+        hs.exteriorLightMats[li].color.copy(_colorTmp);
+      }
+      hs.exteriorLight.intensity = THREE.MathUtils.lerp(2.2, 0.14, hs.stealthDim);
+
+      // Ring marker highlights brightly in Cooldown/Evade or when sheltered
+      const ringMat = hs.ringMesh.material as THREE.MeshBasicMaterial;
+      if (shelteredNow) {
+        ringMat.color.copy(_shelterBrightEmerald);
+        ringMat.opacity = 0.85;
+      } else if (isCooldownOrEvade) {
+        ringMat.color.copy(_shelterCyan);
+        ringMat.opacity = 0.88;
+      } else {
+        ringMat.color.copy(_shelterAmber);
+        ringMat.opacity = 0.42;
+      }
+
+      if (isInsideBay) {
+        nextActiveId = hs.id;
+        nextActiveKind = 'shed';
+        if (shelteredNow) nextSheltered = true;
+
+        if (shelteredNow && this.savedShelterVisitId !== hs.id) {
+          this.savedShelterVisitId = hs.id;
+          this.pNitrous = 1.0;
+          this.pSpeedbreaker = Math.max(this.pSpeedbreaker, 0.85);
+          this.pTirePunctureSec = 0;
+          this.sound.playChime('checkpoint');
+          this.emitParticles(this.px, this.py + 0.6, this.pz, 12, 0x38bdf8, 4.0, 0.42);
+          this.callbacks.onShelterAutoSave?.({
+            kind: 'shed',
+            id: hs.id,
+            name: hs.name,
+            districtName: hs.districtName,
+            x: hs.roadX,
+            z: hs.roadZ,
+            heading: hs.heading,
+            timeOfDay: this.timeOfDay,
+          });
+        }
+
+        if (bestPriority < 3) {
+          bestPriority = 3;
+          bestHud = {
+            id: hs.id,
+            name: hs.name,
+            district: hs.districtName,
+            kind: 'shed',
+            nearby: true,
+            inside: true,
+            sheltered: shelteredNow,
+            lockedByPursuit: false,
+            shutterClosed: hs.stealthDim,
+            promptText: shelteredNow
+              ? this.pursuitStage === 'cooldown'
+                ? 'HIDDEN IN COOLDOWN SHED · LIGHTS DIMMED'
+                : 'SHELTERED IN COVERED SHED · REPAIRED & SAVED'
+              : 'SLOW TO A STOP TO DIM SPOTLIGHTS & HIDE',
+            subText:
+              this.pursuitStage === 'none'
+                ? 'Car repaired, N2O refilled & Fairhaven progress auto-saved'
+                : 'Overhead helicopter & street patrols lose lock while parked under cover',
+          };
+        }
+      } else if (isApproaching && bestPriority < 1) {
+        bestPriority = 1;
+        bestHud = {
+          id: hs.id,
+          name: hs.name,
+          district: hs.districtName,
+          kind: 'shed',
+          nearby: true,
+          inside: false,
+          sheltered: false,
+          lockedByPursuit: false,
+          shutterClosed: hs.stealthDim,
+          promptText: isCooldownOrEvade
+            ? 'DRIVE INTO COOLDOWN SHED TO HIDE FROM PD'
+            : 'COVERED HIDING SHED · DRIVE IN TO REPAIR & SAVE',
+          subText: hs.subtitle,
+        };
+      }
+    }
+
+    this.activeShelterId = nextActiveId;
+    this.activeShelterKind = nextActiveKind;
+    this.isShelteredInside = nextSheltered;
+    if (!nextActiveId) {
+      this.savedShelterVisitId = null;
+    }
+    this.currentShelterState = bestHud;
+  }
+
   private findNearbyPrompt(): HudSnapshot['nearbyPrompt'] {
     if (this.currentRace || this.isFinalEscape || this.pursuitStage === 'pursuit') return null;
+
+    // Check all 4 Fairhaven Safehouse Garages first when parked inside or right outside the bay!
+    for (const sh of this.world.safehouses) {
+      if (Math.hypot(this.px - sh.x, this.pz - sh.z) < 17) {
+        return {
+          type: 'safehouse',
+          id: sh.id,
+          title: sh.name,
+          subtitle: 'Press E to enter Safehouse Garage, Customize & Switch Cars',
+        };
+      }
+    }
 
     // Check roaming Blacklist rivals in Free Roam for impromptu street challenges!
     for (const r of this.roamingRivals) {
@@ -7666,14 +8528,27 @@ export class MostWantedEngine {
         label: b.title,
       });
     }
+    for (const sh of this.world.safehouses) {
+      minimap.push({
+        x: sh.x,
+        z: sh.z,
+        heading: sh.heading,
+        kind: 'safehouse',
+        label: sh.shortLabel,
+      });
+    }
+    for (const hs of this.world.hidingSpots) {
+      minimap.push({
+        x: hs.x,
+        z: hs.z,
+        heading: hs.heading,
+        kind: 'hide',
+        label: hs.name,
+      });
+    }
     for (const pb of this.world.pursuitBreakers) {
       if (!pb.triggered) {
         minimap.push({ x: pb.x, z: pb.z, heading: 0, kind: 'breaker' });
-      }
-    }
-    if (this.pursuitStage === 'cooldown') {
-      for (const hs of this.world.hidingSpots) {
-        minimap.push({ x: hs.x, z: hs.z, heading: 0, kind: 'hide' });
       }
     }
     for (const ai of this.aiRacers) {
@@ -7945,6 +8820,7 @@ export class MostWantedEngine {
       freeLookActive: this.freeLookLocked || this.freeLookBlend > 0.08,
       freeLookLocked: this.freeLookLocked,
       nearbyPrompt: this.customTrack ? null : this.findNearbyPrompt(),
+      shelterState: this.customTrack ? null : this.currentShelterState,
       pursuit: pursuitHud,
       race: raceHud,
       minimap: this.customTrack
@@ -8074,6 +8950,7 @@ export class MostWantedEngine {
           this.updatePatrolCops(simDt);
           this.updateRoamingRivals(simDt);
           this.updateFairhavenStuntZones(simDt);
+          this.updateSheltersAndSafehouses(rawDt);
         }
         this.updateRace(simDt);
         this.updatePursuit(simDt);
@@ -8319,7 +9196,23 @@ export class MostWantedEngine {
 
     this.updateRouteGuideVisuals();
     this.updateCamera(rawDt);
-    this.renderer.render(this.scene, this.camera);
+    if (this.postFxEnabled && this.postFx) {
+      const nitrousActive =
+        this.viewMode === 'playing' &&
+        this.keys.nitrous &&
+        this.pNitrous > 0.02 &&
+        this.keys.forward &&
+        !this.sabotageTriggered;
+      this.postFx.update({
+        dt: rawDt,
+        speedKmh: this.viewMode === 'playing' ? Math.abs(this.pSpeed) * 3.6 : 0,
+        nitroActive: nitrousActive,
+        nightFactor: Math.max(this.nightCityGlow, this.tunnelFactor * 0.7),
+      });
+      this.postFx.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     // Smooth ~31 Hz React HUD sync so GPS minimap locks 1-to-1 with 3D road turns in real time
     this.hudThrottle += rawDt;
@@ -8337,6 +9230,10 @@ export class MostWantedEngine {
 
   public dispose() {
     this.disposed = true;
+    if (import.meta.env.DEV) {
+      const w = window as unknown as { __mw?: MostWantedEngine };
+      if (w.__mw === this) delete w.__mw;
+    }
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     window.removeEventListener('resize', this.handleResize);
@@ -8356,6 +9253,8 @@ export class MostWantedEngine {
     this.airflowMat.dispose();
     this.rainLines.geometry.dispose();
     this.rainMat.dispose();
+    this.postFx?.dispose();
+    this.envMapTex?.dispose();
     this.sound.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

@@ -104,6 +104,7 @@ export function createInitialCareer(): CareerState {
     storyIntroSeen: false,
     driverCallsign: 'PHANTOM',
     homeSafehouseId: 'rosewood_garage',
+    unlockedSafehouses: ['rosewood_garage', 'downtown_vault'],
     difficulty: 'cruiser',
     promoSeen: false,
     openingMissionDone: false,
@@ -156,16 +157,48 @@ export function loadCareer(): CareerState {
     }
     const difficulty: DifficultyMode =
       parsed.difficulty === 'pro' || parsed.difficulty === 'hardcore' ? parsed.difficulty : 'cruiser';
+    const validSafehouseIds = [
+      'rosewood_garage',
+      'downtown_vault',
+      'camden_docks',
+      'coastal_overlook',
+    ] as const;
+    const rawUnlocked = Array.isArray(parsed.unlockedSafehouses)
+      ? parsed.unlockedSafehouses.filter((id): id is (typeof validSafehouseIds)[number] =>
+          (validSafehouseIds as readonly string[]).includes(id),
+        )
+      : [];
+    const unlockedSafehouses = Array.from(
+      new Set(['rosewood_garage', 'downtown_vault', ...rawUnlocked]),
+    ) as CareerState['unlockedSafehouses'];
+    const homeSafehouseId = (validSafehouseIds as readonly string[]).includes(parsed.homeSafehouseId)
+      ? parsed.homeSafehouseId
+      : 'rosewood_garage';
+    const lastSavedPos =
+      parsed.lastSavedPos &&
+      typeof parsed.lastSavedPos.x === 'number' &&
+      typeof parsed.lastSavedPos.z === 'number' &&
+      Number.isFinite(parsed.lastSavedPos.x) &&
+      Number.isFinite(parsed.lastSavedPos.z)
+        ? parsed.lastSavedPos
+        : undefined;
+    const savedTimeOfDay =
+      typeof parsed.savedTimeOfDay === 'number' &&
+      Number.isFinite(parsed.savedTimeOfDay) &&
+      parsed.savedTimeOfDay >= 0 &&
+      parsed.savedTimeOfDay <= 24
+        ? parsed.savedTimeOfDay
+        : undefined;
     return {
       ...parsed,
       driverCallsign:
         typeof parsed.driverCallsign === 'string' && parsed.driverCallsign.trim().length > 0
           ? parsed.driverCallsign.trim().slice(0, 16).toUpperCase()
           : 'PHANTOM',
-      homeSafehouseId:
-        parsed.homeSafehouseId === 'downtown_vault' || parsed.homeSafehouseId === 'camden_docks'
-          ? parsed.homeSafehouseId
-          : 'rosewood_garage',
+      homeSafehouseId,
+      unlockedSafehouses,
+      lastSavedPos,
+      savedTimeOfDay,
       difficulty,
       promoSeen: Boolean(parsed.promoSeen),
       openingMissionDone: Boolean(parsed.openingMissionDone),

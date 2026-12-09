@@ -5,11 +5,13 @@ import {
   CloudRain,
   Flag,
   Flame,
+  Home,
   Map as MapIcon,
   Moon,
   Orbit,
   Pause,
   Radio,
+  Shield,
   ShieldAlert,
   Sun,
   Sunset,
@@ -77,6 +79,7 @@ interface GameHudProps {
   onSkipPrologue?: () => void;
   openingMission?: OpeningMissionProgress | null;
   onDismissOpeningMission?: () => void;
+  saveToast?: { id: number; title: string; subtitle: string } | null;
 }
 
 const CAMERA_TOGGLE_OPTIONS: Array<{ mode: CameraMode; label: string }> = [
@@ -133,6 +136,7 @@ export function GameHud({
   onSkipPrologue,
   openingMission = null,
   onDismissOpeningMission,
+  saveToast = null,
 }: GameHudProps) {
   const hudUploadInputRef = useRef<HTMLInputElement | null>(null);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -725,14 +729,59 @@ export function GameHud({
           ctx.lineWidth = 1.3;
           ctx.stroke();
           ctx.restore();
-        } else if (m.kind === 'safehouse' || m.kind === 'hide') {
+        } else if (m.kind === 'safehouse') {
+          // Crisp Emerald House / Garage Icon on live GPS minimap
+          ctx.save();
+          ctx.translate(mx, my);
           ctx.beginPath();
-          ctx.arc(mx, my, 4.4, 0, Math.PI * 2);
-          ctx.fillStyle = '#00f0ff';
+          ctx.arc(0, 0, 6.8, 0, Math.PI * 2);
+          ctx.fillStyle = '#071a14';
           ctx.fill();
-          ctx.strokeStyle = '#06090f';
-          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = '#10b981';
+          ctx.lineWidth = 1.6;
           ctx.stroke();
+          // Pitched garage roof + bay door
+          ctx.beginPath();
+          ctx.moveTo(0, -4.1);
+          ctx.lineTo(4.2, -0.5);
+          ctx.lineTo(3.0, -0.5);
+          ctx.lineTo(3.0, 3.6);
+          ctx.lineTo(-3.0, 3.6);
+          ctx.lineTo(-3.0, -0.5);
+          ctx.lineTo(-4.2, -0.5);
+          ctx.closePath();
+          ctx.fillStyle = '#10b981';
+          ctx.fill();
+          ctx.fillStyle = '#071a14';
+          ctx.fillRect(-1.5, 0.7, 3.0, 2.9);
+          ctx.restore();
+        } else if (m.kind === 'hide') {
+          // Crisp Amber / Cyan Shield-Roof Covered Shed Icon on live GPS minimap
+          const shedAccent =
+            curHud.pursuit.stage === 'cooldown' || curHud.pursuit.stage === 'evade'
+              ? '#06b6d4'
+              : '#f59e0b';
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.beginPath();
+          ctx.arc(0, 0, 5.6, 0, Math.PI * 2);
+          ctx.fillStyle = '#0b1018';
+          ctx.fill();
+          ctx.strokeStyle = shedAccent;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          // Roof overhang + stealth bay pillars
+          ctx.beginPath();
+          ctx.moveTo(-3.4, -0.4);
+          ctx.lineTo(0, -3.2);
+          ctx.lineTo(3.4, -0.4);
+          ctx.strokeStyle = shedAccent;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = shedAccent;
+          ctx.fillRect(-2.4, 0.2, 1.1, 2.5);
+          ctx.fillRect(1.3, 0.2, 1.1, 2.5);
+          ctx.restore();
         } else if (m.kind === 'train') {
           ctx.save();
           ctx.translate(mx, my);
@@ -1557,6 +1606,26 @@ export function GameHud({
             </div>
           )}
 
+          {/* Persistent Auto-Save Telemetry Toast (zero gameplay interruption) */}
+          {saveToast && (
+            <div
+              key={saveToast.id}
+              className="mt-1 flex items-center gap-2.5 px-3.5 py-2 bg-[#0B0C0E]/95 border border-[#10B981]/60 border-l-4 border-l-[#10B981] chamfer-4 shadow-[0_8px_28px_rgba(0,0,0,0.55)]"
+            >
+              <span className="w-5 h-5 rounded-sm bg-[#10B981] text-[#05150f] flex items-center justify-center shrink-0">
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+              </span>
+              <div className="min-w-0 text-left">
+                <div className="font-mono-num font-bold text-[11px] uppercase tracking-[0.14em] text-[#10B981]">
+                  [✓] {saveToast.title}
+                </div>
+                <div className="font-mono-num text-[10px] text-[#CBD5E1] truncate">
+                  {saveToast.subtitle}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Floating Diegetic NFS Distance-to-Turn Callout (200M / 120M / 50M) */}
           {upcomingTurn && upcomingTurn.distanceM <= 360 && !hud.standoff?.active && (
             <div
@@ -1908,6 +1977,55 @@ export function GameHud({
                 </div>
               </div>
             </button>
+          )}
+
+          {/* Live Safehouse Garage / Covered Hiding Shed Status & Pursuit Lock Prompt */}
+          {hud.shelterState && (
+            <div
+              className={`pointer-events-none mt-1.5 px-4 py-2 chamfer-4 border bg-[#0B0C0E]/94 shadow-[0_8px_28px_rgba(0,0,0,0.55)] flex items-center gap-3 max-w-[480px] ${
+                hud.shelterState.lockedByPursuit
+                  ? 'border-[#E62E2D]/80 border-l-4 border-l-[#E62E2D]'
+                  : hud.shelterState.sheltered
+                    ? 'border-[#10B981]/80 border-l-4 border-l-[#10B981]'
+                    : hud.shelterState.kind === 'safehouse'
+                      ? 'border-[#10B981]/55 border-l-4 border-l-[#10B981]'
+                      : 'border-[#F59E0B]/65 border-l-4 border-l-[#F59E0B]'
+              }`}
+            >
+              <div
+                className={`w-8 h-8 chamfer-4 flex items-center justify-center shrink-0 ${
+                  hud.shelterState.lockedByPursuit
+                    ? 'bg-[#E62E2D]/20 text-[#E62E2D]'
+                    : hud.shelterState.kind === 'safehouse'
+                      ? 'bg-[#10B981]/20 text-[#10B981]'
+                      : 'bg-[#F59E0B]/20 text-[#F59E0B]'
+                }`}
+              >
+                {hud.shelterState.kind === 'safehouse' ? (
+                  <Home className="w-4 h-4" />
+                ) : (
+                  <Shield className="w-4 h-4" />
+                )}
+              </div>
+              <div className="min-w-0 text-left">
+                <div
+                  className={`font-display font-bold text-sm uppercase tracking-[0.12em] leading-tight ${
+                    hud.shelterState.lockedByPursuit
+                      ? 'text-[#E62E2D]'
+                      : hud.shelterState.sheltered
+                        ? 'text-[#10B981]'
+                        : hud.shelterState.kind === 'safehouse'
+                          ? 'text-[#34D399]'
+                          : 'text-[#F59E0B]'
+                  }`}
+                >
+                  {hud.shelterState.promptText}
+                </div>
+                <div className="font-mono-num text-[10px] text-[#CBD5E1] mt-0.5 truncate">
+                  {hud.shelterState.name} · {hud.shelterState.subText}
+                </div>
+              </div>
+            </div>
           )}
         </div>
 

@@ -1,11 +1,20 @@
-import { buildRouteFromNodeIds, buildSmoothRoutePath, NODE_BY_ID } from './rockportGraph';
+import {
+  ADJACENCY,
+  buildRouteFromNodeIds,
+  buildSmoothRoutePath,
+  getRoadEdgeHalfWidth,
+  NODE_BY_ID,
+  projectOntoRoadNetwork,
+} from './rockportGraph';
 import type {
   BlacklistRival,
   CarSpec,
   CarTier,
   CarUpgrades,
   ChallengeMission,
+  DistrictId,
   RaceEvent,
+  SafehouseId,
   StoryBeat,
   StoryChapterId,
   UpgradeCategory,
@@ -2102,9 +2111,295 @@ export const CHALLENGE_SERIES: ChallengeMission[] = [
   },
 ];
 
-// Landmark positions locked directly to real Rockport City Map nodes!
+// Landmark positions locked directly to real Fairhaven City Map nodes!
 export const SAFEHOUSE_POS = { x: NODE_BY_ID.rw_safehouse.x, z: NODE_BY_ID.rw_safehouse.z };
 export const DEALERSHIP_POS = { x: NODE_BY_ID.dt_center.x, z: NODE_BY_ID.dt_center.z };
 export const PERF_SHOP_POS = { x: NODE_BY_ID.gp_pier.x, z: NODE_BY_ID.gp_pier.z };
 export const BODY_SHOP_POS = { x: NODE_BY_ID.pc_docks_mid.x, z: NODE_BY_ID.pc_docks_mid.z };
 export const BROKEN_BRIDGE_POS = { x: NODE_BY_ID.old_bridge_end.x, z: NODE_BY_ID.old_bridge_end.z };
+
+export type HidingShedStyle =
+  | 'car_shed'
+  | 'warehouse_bay'
+  | 'underpass_alcove'
+  | 'container_shelter';
+
+export interface FairhavenSafehouseSpec {
+  id: SafehouseId;
+  name: string;
+  shortLabel: string;
+  district: DistrictId;
+  districtName: string;
+  subtitle: string;
+  nodeId: string;
+  x: number;
+  z: number;
+  roadX: number;
+  roadZ: number;
+  /** Heading pointing OUT of the bay toward the road (world +Z = 0, +X = +PI/2) */
+  heading: number;
+  bayWidth: number;
+  bayDepth: number;
+  unlockedByDefault: boolean;
+  accentHex: string;
+}
+
+export interface FairhavenHidingShedSpec {
+  id: string;
+  name: string;
+  district: DistrictId;
+  districtName: string;
+  subtitle: string;
+  style: HidingShedStyle;
+  nodeId: string;
+  x: number;
+  z: number;
+  roadX: number;
+  roadZ: number;
+  /** Heading pointing OUT of the shed toward the road */
+  heading: number;
+  bayWidth: number;
+  bayDepth: number;
+}
+
+function computeRoadsideBayTransform(
+  nodeId: string,
+  alongM: number,
+  bayDepth: number,
+  preferredSide: 1 | -1 = 1,
+): { x: number; z: number; roadX: number; roadZ: number; heading: number } {
+  const node = NODE_BY_ID[nodeId];
+  if (!node) {
+    return { x: 0, z: 0, roadX: 0, roadZ: 0, heading: 0 };
+  }
+  const links = ADJACENCY[nodeId] ?? [];
+  // Prefer a ground-level (non-bridge, non-tunnel, non-escape) road edge
+  const candidateLinks = links.filter(
+    (l) => !l.edge.isBridge && !l.edge.isTunnel && !l.edge.isEscapeBridge,
+  );
+  const chosen = candidateLinks[0] ?? links[0];
+  if (!chosen || chosen.edge.points.length < 2) {
+    return {
+      x: node.x + 24,
+      z: node.z,
+      roadX: node.x,
+      roadZ: node.z,
+      heading: -Math.PI / 2,
+    };
+  }
+
+  const pts = chosen.reversed ? [...chosen.edge.points].reverse() : chosen.edge.points;
+  const targetDist = Math.min(Math.max(32, alongM), Math.max(32, chosen.edge.length * 0.42));
+  let accum = 0;
+  let roadX = pts[0].x;
+  let roadZ = pts[0].z;
+  let dirX = 0;
+  let dirZ = 1;
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const dx = pts[i + 1].x - pts[i].x;
+    const dz = pts[i + 1].z - pts[i].z;
+    const segLen = Math.hypot(dx, dz) || 1;
+    if (accum + segLen >= targetDist || i === pts.length - 2) {
+      const t = Math.max(0, Math.min(1, (targetDist - accum) / segLen));
+      roadX = pts[i].x + dx * t;
+      roadZ = pts[i].z + dz * t;
+      dirX = dx / segLen;
+      dirZ = dz / segLen;
+      break;
+    }
+    accum += segLen;
+  }
+
+  const edgeHalfW = getRoadEdgeHalfWidth(chosen.edge.id);
+  // Front threshold sits right outside the road shoulder; center sits bayDepth * 0.5 deeper in
+  const centerOffset = edgeHalfW + 3.4 + bayDepth * 0.5;
+  const nxPos = -dirZ;
+  const nzPos = dirX;
+
+  const evalSide = (s: 1 | -1) => {
+    const cx = roadX + nxPos * s * centerOffset;
+    const cz = roadZ + nzPos * s * centerOffset;
+    const backX = roadX + nxPos * s * (centerOffset + bayDepth * 0.5);
+    const backZ = roadZ + nzPos * s * (centerOffset + bayDepth * 0.5);
+    const pCenter = projectOntoRoadNetwork(cx, cz);
+    const pBack = projectOntoRoadNetwork(backX, backZ);
+    return { cx, cz, clearance: Math.min(pCenter.dist, pBack.dist), side: s };
+  };
+
+  const primary = evalSide(preferredSide);
+  const alt = evalSide((preferredSide * -1) as 1 | -1);
+  const picked = primary.clearance >= alt.clearance - 1.5 ? primary : alt;
+
+  // Heading points FROM bay center OUTWARD toward roadX/roadZ
+  const outX = roadX - picked.cx;
+  const outZ = roadZ - picked.cz;
+  const heading = Math.atan2(outX, outZ);
+
+  return {
+    x: Math.round(picked.cx * 10) / 10,
+    z: Math.round(picked.cz * 10) / 10,
+    roadX: Math.round(roadX * 10) / 10,
+    roadZ: Math.round(roadZ * 10) / 10,
+    heading,
+  };
+}
+
+export const FAIRHAVEN_SAFEHOUSES: FairhavenSafehouseSpec[] = [
+  {
+    id: 'rosewood_garage',
+    name: 'Hillside Safehouse Garage',
+    shortLabel: 'HILLSIDE GARAGE',
+    district: 'rosewood',
+    districtName: 'Hillside Switchbacks',
+    subtitle: 'Full tuning bay, hydraulic lift & encrypted auto-save vault',
+    nodeId: 'rw_safehouse',
+    bayWidth: 11.4,
+    bayDepth: 15.0,
+    unlockedByDefault: true,
+    accentHex: '#10b981',
+    ...computeRoadsideBayTransform('rw_safehouse', 58, 15.0, 1),
+  },
+  {
+    id: 'downtown_vault',
+    name: 'Downtown Vault Safehouse',
+    shortLabel: 'DOWNTOWN VAULT',
+    district: 'downtown',
+    districtName: 'Downtown Financial Core',
+    subtitle: 'Sub-level concrete vault garage off High-Rise Avenue',
+    nodeId: 'dt_west_hwy',
+    bayWidth: 11.4,
+    bayDepth: 15.0,
+    unlockedByDefault: true,
+    accentHex: '#10b981',
+    ...computeRoadsideBayTransform('dt_west_hwy', 62, 15.0, -1),
+  },
+  {
+    id: 'camden_docks',
+    name: 'Freight Docks Safehouse',
+    shortLabel: 'FREIGHT DOCKS',
+    district: 'camden',
+    districtName: 'Industrial Freight Docks',
+    subtitle: 'Reinforced dockside container hangar & full service lift',
+    nodeId: 'pc_south_e',
+    bayWidth: 11.4,
+    bayDepth: 15.0,
+    unlockedByDefault: false,
+    accentHex: '#10b981',
+    ...computeRoadsideBayTransform('pc_south_e', 60, 15.0, 1),
+  },
+  {
+    id: 'coastal_overlook',
+    name: 'Coastal Overlook Safehouse',
+    shortLabel: 'COASTAL OVERLOOK',
+    district: 'camden',
+    districtName: 'Coastal Highway',
+    subtitle: 'Cliffside glass-and-steel boathouse garage above Fairhaven Bay',
+    nodeId: 'gp_lighthouse_ne',
+    bayWidth: 11.4,
+    bayDepth: 15.0,
+    unlockedByDefault: false,
+    accentHex: '#10b981',
+    ...computeRoadsideBayTransform('gp_lighthouse_ne', 64, 15.0, 1),
+  },
+];
+
+export const FAIRHAVEN_HIDING_SHEDS: FairhavenHidingShedSpec[] = [
+  {
+    id: 'shed_heights_plaza',
+    name: 'Heights Maintenance Shed',
+    district: 'rosewood',
+    districtName: 'Hillside Switchbacks',
+    subtitle: 'Covered hillside turnout car shed · Radar blind spot',
+    style: 'car_shed',
+    nodeId: 'rw_college_n',
+    bayWidth: 9.2,
+    bayDepth: 13.0,
+    ...computeRoadsideBayTransform('rw_college_n', 56, 13.0, 1),
+  },
+  {
+    id: 'shed_north_crest',
+    name: 'North Crest Timber Shelter',
+    district: 'rosewood',
+    districtName: 'Hillside Switchbacks',
+    subtitle: 'Hillside turnout overhang · Helicopter visual shield',
+    style: 'car_shed',
+    nodeId: 'rw_forest_nw',
+    bayWidth: 9.2,
+    bayDepth: 13.0,
+    ...computeRoadsideBayTransform('rw_forest_nw', 54, 13.0, -1),
+  },
+  {
+    id: 'shed_upper_tunnel',
+    name: 'Tunnel Service Alcove',
+    district: 'rosewood',
+    districtName: 'Hillside Tunnels',
+    subtitle: 'Concrete viaduct service alcove · Rapid heat cooldown',
+    style: 'underpass_alcove',
+    nodeId: 'rw_south_west',
+    bayWidth: 9.4,
+    bayDepth: 13.2,
+    ...computeRoadsideBayTransform('rw_south_west', 58, 13.2, 1),
+  },
+  {
+    id: 'shed_oceanfront_cove',
+    name: 'Oceanfront Boat Shed',
+    district: 'camden',
+    districtName: 'Coastal Highway',
+    subtitle: 'Covered bayfront timber carport · Cooldown bay',
+    style: 'car_shed',
+    nodeId: 'gp_cove_e',
+    bayWidth: 9.2,
+    bayDepth: 13.0,
+    ...computeRoadsideBayTransform('gp_cove_e', 60, 13.0, 1),
+  },
+  {
+    id: 'shed_south_yard',
+    name: 'South Yard Container Shelter',
+    district: 'camden',
+    districtName: 'Industrial Freight Yard',
+    subtitle: 'Stacked freight container bay · Heavy thermal cover',
+    style: 'container_shelter',
+    nodeId: 'pc_south_bay',
+    bayWidth: 9.6,
+    bayDepth: 13.4,
+    ...computeRoadsideBayTransform('pc_south_bay', 62, 13.4, -1),
+  },
+  {
+    id: 'shed_harbor_loading',
+    name: 'Harbor Warehouse Loading Bay',
+    district: 'camden',
+    districtName: 'Industrial Docks',
+    subtitle: 'Recessed corrugated warehouse loading bay · Auto-dim spots',
+    style: 'warehouse_bay',
+    nodeId: 'pc_harbor_w',
+    bayWidth: 9.6,
+    bayDepth: 13.4,
+    ...computeRoadsideBayTransform('pc_harbor_w', 58, 13.4, 1),
+  },
+  {
+    id: 'shed_midtown_alcove',
+    name: 'Midtown Underpass Alcove',
+    district: 'downtown',
+    districtName: 'Downtown Core',
+    subtitle: 'Shadowed overpass concrete alcove · Stealth cooldown',
+    style: 'underpass_alcove',
+    nodeId: 'dt_sw_ramp',
+    bayWidth: 9.4,
+    bayDepth: 13.2,
+    ...computeRoadsideBayTransform('dt_sw_ramp', 56, 13.2, -1),
+  },
+  {
+    id: 'shed_marina_bay',
+    name: 'South Marina Loading Shed',
+    district: 'downtown',
+    districtName: 'Downtown Waterfront',
+    subtitle: 'Covered waterfront service bay · Quick repair & save',
+    style: 'warehouse_bay',
+    nodeId: 'dt_marina_s',
+    bayWidth: 9.6,
+    bayDepth: 13.4,
+    ...computeRoadsideBayTransform('dt_marina_s', 60, 13.4, 1),
+  },
+];
+

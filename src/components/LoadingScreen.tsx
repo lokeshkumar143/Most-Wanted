@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { GameEmblem } from './GameLogo';
 
 export interface LoadingScreenProps {
@@ -43,6 +43,9 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
   const [tipIndex, setTipIndex] = useState(0);
   const [fading, setFading] = useState(false);
 
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+
   useEffect(() => {
     const start = performance.now();
     const durationMs = 1350;
@@ -59,7 +62,7 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
 
     raf = requestAnimationFrame(tick);
     const tFade = window.setTimeout(() => setFading(true), durationMs + 160);
-    const tDone = window.setTimeout(() => onComplete(), durationMs + 560);
+    const tDone = window.setTimeout(() => onCompleteRef.current(), durationMs + 560);
     const tTip = window.setInterval(() => {
       setTipIndex((i) => (i + 1) % PRO_TIPS.length);
     }, 3200);
@@ -70,7 +73,7 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
       window.clearTimeout(tDone);
       window.clearInterval(tTip);
     };
-  }, [onComplete]);
+  }, []);
 
   const pct = Math.max(0, Math.min(100, Math.round(progress)));
   const litSegments = Math.round((pct / 100) * RPM_SEGMENTS);

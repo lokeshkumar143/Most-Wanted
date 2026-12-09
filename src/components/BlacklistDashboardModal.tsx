@@ -261,11 +261,14 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
   const isLocked = !isDefeated && !isCurrentTarget;
   const canLaunchShowdown = isDefeated || (isCurrentTarget && rivalProgress.canChallenge);
 
+  const callbacksRef = useRef({ onPreviewRivalCar, onClose, onUiHover });
+  callbacksRef.current = { onPreviewRivalCar, onClose, onUiHover };
+
   // Sync live 3D car preview when selected rival changes
   useEffect(() => {
     const spec = getCarSpec(selectedRival.carSpecId);
-    onPreviewRivalCar?.(spec, spec.defaultVisuals);
-  }, [selectedRival, onPreviewRivalCar]);
+    callbacksRef.current.onPreviewRivalCar?.(spec, spec.defaultVisuals);
+  }, [selectedRival.carSpecId]);
 
   // Smooth scroll selected card into center of horizontal strip
   useEffect(() => {
@@ -281,22 +284,22 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
       const idx = orderedRivals.findIndex((r) => r.rank === selectedRank);
       if (e.key === 'ArrowRight' && idx < orderedRivals.length - 1) {
         e.preventDefault();
-        onUiHover?.();
+        callbacksRef.current.onUiHover?.();
         setSelectedRank(orderedRivals[idx + 1].rank);
         setDrawerOpen(true);
       } else if (e.key === 'ArrowLeft' && idx > 0) {
         e.preventDefault();
-        onUiHover?.();
+        callbacksRef.current.onUiHover?.();
         setSelectedRank(orderedRivals[idx - 1].rank);
         setDrawerOpen(true);
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        callbacksRef.current.onClose();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [orderedRivals, selectedRank, onClose, onUiHover]);
+  }, [orderedRivals, selectedRank]);
 
   const stepSelection = (dir: -1 | 1) => {
     const idx = orderedRivals.findIndex((r) => r.rank === selectedRank);

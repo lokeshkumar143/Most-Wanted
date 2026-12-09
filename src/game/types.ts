@@ -233,7 +233,20 @@ export interface RapSheetStats {
   topSpeedMph: number;
 }
 
-export type SafehouseId = 'rosewood_garage' | 'downtown_vault' | 'camden_docks';
+export type SafehouseId =
+  | 'rosewood_garage'
+  | 'downtown_vault'
+  | 'camden_docks'
+  | 'coastal_overlook';
+
+export interface SavedLocationSnapshot {
+  x: number;
+  z: number;
+  heading: number;
+  districtName: string;
+  shelterName: string;
+  savedAt: number;
+}
 
 export interface OpeningMissionProgress {
   active: boolean;
@@ -251,6 +264,9 @@ export interface CareerState {
   storyIntroSeen?: boolean;
   driverCallsign: string;
   homeSafehouseId: SafehouseId;
+  unlockedSafehouses?: SafehouseId[];
+  lastSavedPos?: SavedLocationSnapshot;
+  savedTimeOfDay?: number;
   difficulty: DifficultyMode;
   promoSeen?: boolean;
   openingMissionDone: boolean;
@@ -424,6 +440,20 @@ export interface WeatherHudState {
   clockText: string; // e.g. '15:20'
 }
 
+export interface ShelterHudState {
+  id: string;
+  name: string;
+  district: string;
+  kind: 'safehouse' | 'shed';
+  nearby: boolean;
+  inside: boolean;
+  sheltered: boolean;
+  lockedByPursuit: boolean;
+  shutterClosed: number; // 0 = open, 1 = closed
+  promptText: string;
+  subText: string;
+}
+
 export interface HudSnapshot {
   speedMph: number;
   speedKmh: number;
@@ -462,6 +492,7 @@ export interface HudSnapshot {
   freeLookActive: boolean;
   freeLookLocked: boolean;
   weather: WeatherHudState;
+  shelterState?: ShelterHudState | null;
   nearbyPrompt: {
     type: 'event' | 'safehouse' | 'shop' | 'bridge' | 'rival';
     id: string;

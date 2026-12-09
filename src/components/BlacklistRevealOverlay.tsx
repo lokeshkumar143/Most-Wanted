@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Crosshair, Flame, Lock, Play, ShieldAlert } from 'lucide-react';
 import { getRivalIntel } from '../game/blacklistIntel';
 import { getCarSilhouette } from '../game/carSilhouettes';
@@ -69,14 +69,17 @@ export const BlacklistRevealOverlay: React.FC<BlacklistRevealOverlayProps> = ({
   const focusedIntel = getRivalIntel(focusedRival.rank);
   const focusedSheet = getRivalRapSheet(focusedRival.rank);
 
+  const callbacksRef = useRef({ onBassHit, onMetalSlam, onPreviewRivalCar });
+  callbacksRef.current = { onBassHit, onMetalSlam, onPreviewRivalCar };
+
   useEffect(() => {
     const spec = getCarSpec(focusedRival.carSpecId);
-    onPreviewRivalCar?.(spec, spec.defaultVisuals, focusedRival.rank);
-  }, [focusedRival, onPreviewRivalCar]);
+    callbacksRef.current.onPreviewRivalCar?.(spec, spec.defaultVisuals, focusedRival.rank);
+  }, [focusedRival.carSpecId, focusedRival.rank]);
 
   useEffect(() => {
     if (phase !== 'cascading') return;
-    onBassHit(revealCursor === 1 ? 1.4 : 0.72);
+    callbacksRef.current.onBassHit(revealCursor === 1 ? 1.4 : 0.72);
     if (revealCursor <= 1) {
       const holdTimer = window.setTimeout(() => setPhase('boss_hold'), 750);
       return () => window.clearTimeout(holdTimer);
@@ -84,16 +87,16 @@ export const BlacklistRevealOverlay: React.FC<BlacklistRevealOverlayProps> = ({
     const stepMs = revealCursor <= 5 ? 360 : 240;
     const t = window.setTimeout(() => setRevealCursor((c) => Math.max(1, c - 1)), stepMs);
     return () => window.clearTimeout(t);
-  }, [phase, revealCursor, onBassHit]);
+  }, [phase, revealCursor]);
 
   useEffect(() => {
     if (phase !== 'boss_hold') return;
     const lockTimer = window.setTimeout(() => {
-      onMetalSlam();
+      callbacksRef.current.onMetalSlam();
       setPhase('locked');
     }, 1500);
     return () => window.clearTimeout(lockTimer);
-  }, [phase, onMetalSlam]);
+  }, [phase]);
 
   const skipReveal = () => {
     setRevealCursor(1);

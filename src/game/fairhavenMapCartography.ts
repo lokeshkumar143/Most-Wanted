@@ -1,6 +1,9 @@
+import { DEALERSHIP_POS, SAFEHOUSE_POS } from './data';
+import { RAILWAY_STATION_POS } from './railwaySystem';
 import {
   EDGE_POLYLINES,
   getBiomeAt,
+  NODE_BY_ID,
   projectOntoRoadNetwork,
   uvToWorld,
   WORLD_SIZE,
@@ -64,10 +67,131 @@ export interface HighwayShieldMarker {
   variant: 'interstate' | 'state';
 }
 
+export type MapThemeMode = 'auto' | 'day' | 'night';
+
+export interface MapThemePalette {
+  phase: 'day' | 'sunset' | 'night';
+  nightFactor: number; // 0 = bright day, 0.5 = golden hour, 1 = full night
+  oceanBg: string;
+  landBase: string;
+  districtHillside: string;
+  districtDowntown: string;
+  districtCoastal: string;
+  districtDocks: string;
+  waterfrontApron: string;
+  waterfrontBorder: string;
+  waterDeep: string;
+  waterMid: string;
+  waterShallow: string;
+  waterShoreline: string;
+  riverCore: string;
+  pierFill: string;
+  pierBorder: string;
+  parkFill: string;
+  parkAltFill: string;
+  parkBorder: string;
+  contourMajor: string;
+  contourMinor: string;
+  contourShade: string;
+  gridLine: string;
+  blockFill: string;
+  blockBorder: string;
+  // Color-coded 3D building materials
+  towerRoof: string;
+  towerWall: string;
+  towerShade: string;
+  towerRim: string;
+  civicRoof: string;
+  civicWall: string;
+  civicShade: string;
+  civicRim: string;
+  warehouseRoof: string;
+  warehouseWall: string;
+  warehouseShade: string;
+  warehouseRim: string;
+  residentialRoof: string;
+  residentialWall: string;
+  residentialShade: string;
+  residentialRim: string;
+  buildingShadow: string;
+  shadowDirX: number;
+  shadowDirY: number;
+  // Road hierarchy
+  localCasing: string;
+  localDeck: string;
+  localCenterline: string;
+  avenueCasing: string;
+  avenueDeck: string;
+  avenueCenterline: string;
+  industrialDeck: string;
+  highwayCasing: string;
+  highwayBorder: string;
+  highwayDeck: string;
+  highwayMedian: string;
+  highwayHighlight: string;
+  shortcutCasing: string;
+  shortcutDeck: string;
+  bridgeShadow: string;
+  bridgePierFill: string;
+  bridgePierBorder: string;
+  bridgeTruss: string;
+  bridgeDeck: string;
+  bridgeHighwayDeck: string;
+  tunnelCasing: string;
+  tunnelDeck: string;
+  tunnelDash: string;
+  tunnelPortalBg: string;
+  tunnelPortalStroke: string;
+  basementStroke: string;
+  railBallast: string;
+  railTies: string;
+  railCore: string;
+  junctionFill: string;
+  // Active GPS route ribbon
+  routeColor: string;
+  routeGlow: string;
+  routeCasing: string;
+  routeCore: string;
+  brakingGlow: string;
+  brakingStroke: string;
+  // Typography & horizon fog
+  labelHalo: string;
+  districtText: string;
+  districtSubText: string;
+  waterLabelText: string;
+  highwayLabelText: string;
+  bridgeLabelText: string;
+  tunnelLabelText: string;
+  streetLabelText: string;
+  landmarkLabelText: string;
+  horizonTop: string;
+  horizonMid: string;
+  horizonBottom: string;
+  pinBg: string;
+  playerGlow: string;
+  playerStroke: string;
+  playerFill: string;
+}
+
+export interface SpecialLandmarkFootprint {
+  id: string;
+  name: string;
+  shortCode: string;
+  kind: 'station' | 'police' | 'hospital' | 'safehouse' | 'dealership';
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  h: number;
+  rot: number;
+  accent: string;
+}
+
 export interface FairhavenCartographyData {
   coastPolygon: MapPoint[];
   coastShallowPolygon: MapPoint[];
   coastDeepPolygon: MapPoint[];
+  waterfrontApronPolygon: MapPoint[];
   riverPoints: MapPoint[];
   harborCenter: MapPoint;
   harborPiers: HarborPier[];
@@ -76,6 +200,7 @@ export interface FairhavenCartographyData {
   blocks: CityBlockFootprint[];
   buildings: MapBuildingFootprint[];
   highwayShields: HighwayShieldMarker[];
+  specialLandmarks: SpecialLandmarkFootprint[];
 }
 
 function seeded(seed: number): number {
@@ -195,6 +320,13 @@ export function getFairhavenCartographyData(): FairhavenCartographyData {
     const du = u >= 0.99 || u <= 0.50 ? u : Math.min(0.99, u + 0.044);
     const dv = v >= 0.99 || v <= 0.01 ? v : v > 0.82 ? Math.min(0.99, v + 0.042) : v;
     return uvToWorld(du, dv);
+  });
+
+  // Sandy beach & concrete waterfront promenade apron hugging the coastline
+  const waterfrontApronPolygon = coastUvs.map(([u, v]) => {
+    const au = u >= 0.99 || u <= 0.50 ? u : Math.max(0.47, u - 0.016);
+    const av = v >= 0.99 || v <= 0.01 ? v : v > 0.82 ? Math.max(0.84, v - 0.016) : v;
+    return uvToWorld(au, av);
   });
 
   // 2. Concrete Harbor Docks & Shipping Piers jutting into Camden Bay & Inlet
@@ -436,10 +568,82 @@ export function getFairhavenCartographyData(): FairhavenCartographyData {
     }
   }
 
+  // 7. Distinct Iconic Fairhaven Architectural Landmark Footprints (Grand Central, FPD Precinct, Hospital, Safehouse, Car Lot)
+  const pdNode = NODE_BY_ID.dt_north_entry ?? uvToWorld(0.32, 0.64);
+  const hospNode = NODE_BY_ID.dt_east_hwy ?? uvToWorld(0.46, 0.72);
+  const specialLandmarks: SpecialLandmarkFootprint[] = [
+    {
+      id: 'grand_central_station',
+      name: 'Grand Central Station',
+      shortCode: 'M',
+      kind: 'station',
+      x: RAILWAY_STATION_POS.x,
+      z: RAILWAY_STATION_POS.z,
+      w: 220,
+      d: 130,
+      h: 44,
+      rot: 0.06,
+      accent: '#D97706',
+    },
+    {
+      id: 'fairhaven_pd_precinct',
+      name: 'Fairhaven PD Precinct',
+      shortCode: 'PD',
+      kind: 'police',
+      x: pdNode.x - 115,
+      z: pdNode.z + 75,
+      w: 155,
+      d: 115,
+      h: 52,
+      rot: 0,
+      accent: '#2563EB',
+    },
+    {
+      id: 'fairhaven_general_hospital',
+      name: 'Fairhaven General Hospital',
+      shortCode: 'H',
+      kind: 'hospital',
+      x: hospNode.x + 120,
+      z: hospNode.z - 75,
+      w: 165,
+      d: 120,
+      h: 64,
+      rot: -0.04,
+      accent: '#DC2626',
+    },
+    {
+      id: 'hillside_safehouse_hub',
+      name: 'Hillside Safehouse',
+      shortCode: 'SH',
+      kind: 'safehouse',
+      x: SAFEHOUSE_POS.x,
+      z: SAFEHOUSE_POS.z,
+      w: 130,
+      d: 96,
+      h: 28,
+      rot: 0.08,
+      accent: '#0891B2',
+    },
+    {
+      id: 'fairhaven_car_lot',
+      name: 'Fairhaven Car Lot',
+      shortCode: 'CL',
+      kind: 'dealership',
+      x: DEALERSHIP_POS.x,
+      z: DEALERSHIP_POS.z,
+      w: 145,
+      d: 105,
+      h: 32,
+      rot: -0.05,
+      accent: '#16A34A',
+    },
+  ];
+
   cachedCartography = {
     coastPolygon,
     coastShallowPolygon,
     coastDeepPolygon,
+    waterfrontApronPolygon,
     riverPoints: FAIRHAVEN_RIVER_POINTS,
     harborCenter: HARBOR_CENTER,
     harborPiers,
@@ -448,8 +652,380 @@ export function getFairhavenCartographyData(): FairhavenCartographyData {
     blocks,
     buildings,
     highwayShields,
+    specialLandmarks,
   };
   return cachedCartography;
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Real-Time Full-Color Cartographic Theme System (Daylight / Golden Hour / Night)
+// ──────────────────────────────────────────────────────────────────────────────
+type Rgba = [number, number, number, number];
+
+function parseColor(c: string): Rgba {
+  if (c.startsWith('#')) {
+    const hex = c.slice(1);
+    const full = hex.length === 3 ? hex.split('').map((ch) => ch + ch).join('') : hex;
+    const n = parseInt(full, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 1];
+  }
+  const m = c.match(/rgba?\(([^)]+)\)/);
+  if (m) {
+    const parts = m[1].split(',').map((s) => parseFloat(s.trim()));
+    return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0, parts[3] ?? 1];
+  }
+  return [0, 0, 0, 1];
+}
+
+function lerpColor(a: string, b: string, t: number): string {
+  const ct = Math.max(0, Math.min(1, t));
+  if (ct <= 0.001) return a;
+  if (ct >= 0.999) return b;
+  const ca = parseColor(a);
+  const cb = parseColor(b);
+  const r = Math.round(ca[0] + (cb[0] - ca[0]) * ct);
+  const g = Math.round(ca[1] + (cb[1] - ca[1]) * ct);
+  const bl = Math.round(ca[2] + (cb[2] - ca[2]) * ct);
+  const al = ca[3] + (cb[3] - ca[3]) * ct;
+  if (al >= 0.995) {
+    return `rgb(${r}, ${g}, ${bl})`;
+  }
+  return `rgba(${r}, ${g}, ${bl}, ${al.toFixed(3)})`;
+}
+
+const DAY_PALETTE: MapThemePalette = {
+  phase: 'day',
+  nightFactor: 0,
+  oceanBg: '#6EBDF7',
+  landBase: '#F2EFE9',
+  districtHillside: '#EFECE3',
+  districtDowntown: '#F4F1EB',
+  districtCoastal: '#EDE9DF',
+  districtDocks: '#E9E6E0',
+  waterfrontApron: '#E7DEC9',
+  waterfrontBorder: '#D4C7AD',
+  waterDeep: '#59ADF0',
+  waterMid: '#7CC4FA',
+  waterShallow: '#9AD4FC',
+  waterShoreline: '#499CE2',
+  riverCore: '#69B8F5',
+  pierFill: '#DCD7CE',
+  pierBorder: '#A8A298',
+  parkFill: '#B8E6B3',
+  parkAltFill: '#A8DFAA',
+  parkBorder: '#84CA84',
+  contourMajor: 'rgba(72, 118, 72, 0.25)',
+  contourMinor: 'rgba(92, 134, 88, 0.14)',
+  contourShade: 'rgba(255, 255, 255, 0.26)',
+  gridLine: 'rgba(100, 116, 139, 0.08)',
+  blockFill: '#EAE6DD',
+  blockBorder: '#D6D0C4',
+  towerRoof: '#B8D4EA',
+  towerWall: '#8BAEC9',
+  towerShade: '#6B8FAD',
+  towerRim: '#EBF5FC',
+  civicRoof: '#E2DDD5',
+  civicWall: '#CBC4B8',
+  civicShade: '#B4ACA0',
+  civicRim: '#FAF8F4',
+  warehouseRoof: '#D0D6DE',
+  warehouseWall: '#B1BAC6',
+  warehouseShade: '#959FA9',
+  warehouseRim: '#EDF0F4',
+  residentialRoof: '#E6E0D6',
+  residentialWall: '#D2CABD',
+  residentialShade: '#BDB4A6',
+  residentialRim: '#F8F5F0',
+  buildingShadow: 'rgba(34, 48, 66, 0.20)',
+  shadowDirX: 0.72,
+  shadowDirY: 0.85,
+  localCasing: '#CBD5E1',
+  localDeck: '#F6F7F9',
+  localCenterline: 'rgba(148, 163, 184, 0.35)',
+  avenueCasing: '#CBD5E1',
+  avenueDeck: '#FFFFFF',
+  avenueCenterline: 'rgba(148, 163, 184, 0.45)',
+  industrialDeck: '#E8ECEF',
+  highwayCasing: '#B45309',
+  highwayBorder: '#D97706',
+  highwayDeck: '#FBBF24',
+  highwayMedian: '#D97706',
+  highwayHighlight: '#FEF3C7',
+  shortcutCasing: '#92400E',
+  shortcutDeck: '#F59E0B',
+  bridgeShadow: 'rgba(18, 42, 74, 0.34)',
+  bridgePierFill: '#94A3B8',
+  bridgePierBorder: '#475569',
+  bridgeTruss: '#475569',
+  bridgeDeck: '#9DC0DE',
+  bridgeHighwayDeck: '#F6BA32',
+  tunnelCasing: '#94A3B8',
+  tunnelDeck: '#CBD5E1',
+  tunnelDash: '#475569',
+  tunnelPortalBg: '#1E293B',
+  tunnelPortalStroke: '#0F172A',
+  basementStroke: '#059669',
+  railBallast: '#D4D8DF',
+  railTies: '#64748B',
+  railCore: '#475569',
+  junctionFill: '#FFFFFF',
+  routeColor: '#2563EB',
+  routeGlow: 'rgba(37, 99, 235, 0.28)',
+  routeCasing: '#FFFFFF',
+  routeCore: '#DBEAFE',
+  brakingGlow: 'rgba(220, 38, 38, 0.32)',
+  brakingStroke: '#DC2626',
+  labelHalo: 'rgba(255, 255, 255, 0.94)',
+  districtText: '#1E293B',
+  districtSubText: '#475569',
+  waterLabelText: '#1D6FA5',
+  highwayLabelText: '#78350F',
+  bridgeLabelText: '#1E3A5F',
+  tunnelLabelText: '#334155',
+  streetLabelText: '#334155',
+  landmarkLabelText: '#0F172A',
+  horizonTop: 'rgba(224, 237, 249, 0.95)',
+  horizonMid: 'rgba(232, 240, 247, 0.50)',
+  horizonBottom: 'rgba(232, 240, 247, 0)',
+  pinBg: '#FFFFFF',
+  playerGlow: 'rgba(37, 99, 235, 0.24)',
+  playerStroke: '#1D4ED8',
+  playerFill: '#2563EB',
+};
+
+const SUNSET_PALETTE: MapThemePalette = {
+  phase: 'sunset',
+  nightFactor: 0.45,
+  oceanBg: '#327294',
+  landBase: '#EAD8C3',
+  districtHillside: '#E6D3BC',
+  districtDowntown: '#ECDAC6',
+  districtCoastal: '#E4CEB4',
+  districtDocks: '#DFD0BF',
+  waterfrontApron: '#DBBF9E',
+  waterfrontBorder: '#C19F7A',
+  waterDeep: '#2A6382',
+  waterMid: '#3B82A6',
+  waterShallow: '#5097B8',
+  waterShoreline: '#79BDD9',
+  riverCore: '#327598',
+  pierFill: '#C7B6A2',
+  pierBorder: '#8D7C69',
+  parkFill: '#96BA82',
+  parkAltFill: '#87AE76',
+  parkBorder: '#69915C',
+  contourMajor: 'rgba(96, 82, 58, 0.26)',
+  contourMinor: 'rgba(112, 92, 66, 0.14)',
+  contourShade: 'rgba(255, 224, 182, 0.22)',
+  gridLine: 'rgba(116, 88, 62, 0.08)',
+  blockFill: '#E1CCB4',
+  blockBorder: '#C8B094',
+  towerRoof: '#8FAAC2',
+  towerWall: '#6E859E',
+  towerShade: '#4B5B74',
+  towerRim: '#FDE6C4',
+  civicRoof: '#D9C3AC',
+  civicWall: '#BE9F84',
+  civicShade: '#987B68',
+  civicRim: '#FBF0E2',
+  warehouseRoof: '#BDC0C6',
+  warehouseWall: '#999CA6',
+  warehouseShade: '#797C89',
+  warehouseRim: '#E6DFD6',
+  residentialRoof: '#DFC9B1',
+  residentialWall: '#C5AA8F',
+  residentialShade: '#A68B73',
+  residentialRim: '#F7E9D8',
+  buildingShadow: 'rgba(58, 36, 56, 0.30)',
+  shadowDirX: 1.25,
+  shadowDirY: 1.05,
+  localCasing: '#BCA58E',
+  localDeck: '#F2E7D8',
+  localCenterline: 'rgba(148, 122, 96, 0.35)',
+  avenueCasing: '#B89E84',
+  avenueDeck: '#FDF5EA',
+  avenueCenterline: 'rgba(164, 134, 102, 0.42)',
+  industrialDeck: '#DFD2C4',
+  highwayCasing: '#7C2D12',
+  highwayBorder: '#B45309',
+  highwayDeck: '#E69B28',
+  highwayMedian: '#9A3412',
+  highwayHighlight: '#FDE68A',
+  shortcutCasing: '#78350F',
+  shortcutDeck: '#D97706',
+  bridgeShadow: 'rgba(28, 22, 42, 0.42)',
+  bridgePierFill: '#8C817A',
+  bridgePierBorder: '#474248',
+  bridgeTruss: '#475569',
+  bridgeDeck: '#6A94B2',
+  bridgeHighwayDeck: '#DF9524',
+  tunnelCasing: '#7C6E66',
+  tunnelDeck: '#A8988D',
+  tunnelDash: '#473D38',
+  tunnelPortalBg: '#271E26',
+  tunnelPortalStroke: '#F59E0B',
+  basementStroke: '#10B981',
+  railBallast: '#B9A798',
+  railTies: '#57534E',
+  railCore: '#44403C',
+  junctionFill: '#FDF5EA',
+  routeColor: '#2563EB',
+  routeGlow: 'rgba(37, 99, 235, 0.32)',
+  routeCasing: '#FFF7ED',
+  routeCore: '#E0F2FE',
+  brakingGlow: 'rgba(220, 38, 38, 0.36)',
+  brakingStroke: '#E62E2D',
+  labelHalo: 'rgba(248, 236, 220, 0.92)',
+  districtText: '#2A1F1B',
+  districtSubText: '#574238',
+  waterLabelText: '#BAE6FD',
+  highwayLabelText: '#7C2D12',
+  bridgeLabelText: '#1E293B',
+  tunnelLabelText: '#292524',
+  streetLabelText: '#3B2F2A',
+  landmarkLabelText: '#1C1917',
+  horizonTop: 'rgba(210, 152, 114, 0.92)',
+  horizonMid: 'rgba(222, 174, 136, 0.48)',
+  horizonBottom: 'rgba(222, 174, 136, 0)',
+  pinBg: '#FFF8F0',
+  playerGlow: 'rgba(37, 99, 235, 0.28)',
+  playerStroke: '#1D4ED8',
+  playerFill: '#2563EB',
+};
+
+const NIGHT_PALETTE: MapThemePalette = {
+  phase: 'night',
+  nightFactor: 1,
+  oceanBg: '#081529',
+  landBase: '#0E141F',
+  districtHillside: '#111827',
+  districtDowntown: '#0F1622',
+  districtCoastal: '#121926',
+  districtDocks: '#0E1520',
+  waterfrontApron: '#192231',
+  waterfrontBorder: '#28364A',
+  waterDeep: '#071428',
+  waterMid: '#0B1E38',
+  waterShallow: '#0F2747',
+  waterShoreline: '#38BDF8',
+  riverCore: '#081830',
+  pierFill: '#1C2536',
+  pierBorder: '#3B4D68',
+  parkFill: '#132A24',
+  parkAltFill: '#10241F',
+  parkBorder: '#1F4B3E',
+  contourMajor: 'rgba(148, 163, 184, 0.15)',
+  contourMinor: 'rgba(148, 163, 184, 0.08)',
+  contourShade: 'rgba(56, 189, 248, 0.06)',
+  gridLine: 'rgba(148, 163, 184, 0.05)',
+  blockFill: '#161D29',
+  blockBorder: '#243044',
+  towerRoof: '#1E334D',
+  towerWall: '#142438',
+  towerShade: '#0D1929',
+  towerRim: 'rgba(56, 189, 248, 0.42)',
+  civicRoof: '#1F2937',
+  civicWall: '#151D2B',
+  civicShade: '#0E141F',
+  civicRim: 'rgba(148, 163, 184, 0.28)',
+  warehouseRoof: '#232B38',
+  warehouseWall: '#171E29',
+  warehouseShade: '#10151E',
+  warehouseRim: 'rgba(245, 158, 11, 0.25)',
+  residentialRoof: '#1A2230',
+  residentialWall: '#121824',
+  residentialShade: '#0C111A',
+  residentialRim: 'rgba(148, 163, 184, 0.20)',
+  buildingShadow: 'rgba(2, 6, 14, 0.65)',
+  shadowDirX: 0.72,
+  shadowDirY: 0.85,
+  localCasing: '#0A0F18',
+  localDeck: '#212C3E',
+  localCenterline: 'rgba(148, 163, 184, 0.22)',
+  avenueCasing: '#0B111C',
+  avenueDeck: '#3A4D68',
+  avenueCenterline: 'rgba(186, 230, 253, 0.36)',
+  industrialDeck: '#272E3B',
+  highwayCasing: '#090D16',
+  highwayBorder: '#B45309',
+  highwayDeck: '#F59E0B',
+  highwayMedian: '#78350F',
+  highwayHighlight: '#FEF3C7',
+  shortcutCasing: '#140F06',
+  shortcutDeck: '#D97706',
+  bridgeShadow: 'rgba(2, 6, 14, 0.75)',
+  bridgePierFill: '#334155',
+  bridgePierBorder: '#94A3B8',
+  bridgeTruss: '#7DD3FC',
+  bridgeDeck: '#2A496C',
+  bridgeHighwayDeck: '#F59E0B',
+  tunnelCasing: 'rgba(6, 10, 18, 0.94)',
+  tunnelDeck: 'rgba(30, 58, 86, 0.78)',
+  tunnelDash: '#38BDF8',
+  tunnelPortalBg: '#050912',
+  tunnelPortalStroke: '#38BDF8',
+  basementStroke: '#34D399',
+  railBallast: 'rgba(15, 23, 36, 0.92)',
+  railTies: '#64748B',
+  railCore: '#94A3B8',
+  junctionFill: '#2C3A50',
+  routeColor: '#00C8FF',
+  routeGlow: 'rgba(0, 200, 255, 0.30)',
+  routeCasing: '#040A14',
+  routeCore: '#E0F7FF',
+  brakingGlow: 'rgba(230, 46, 45, 0.38)',
+  brakingStroke: '#E62E2D',
+  labelHalo: 'rgba(7, 11, 20, 0.95)',
+  districtText: '#E2E8F0',
+  districtSubText: '#94A3B8',
+  waterLabelText: '#7DD3FC',
+  highwayLabelText: '#FEF3C7',
+  bridgeLabelText: '#BAE6FD',
+  tunnelLabelText: '#7DD3FC',
+  streetLabelText: '#CBD5E1',
+  landmarkLabelText: '#F8FAFC',
+  horizonTop: 'rgba(7, 13, 25, 0.96)',
+  horizonMid: 'rgba(8, 15, 29, 0.56)',
+  horizonBottom: 'rgba(8, 15, 29, 0)',
+  pinBg: '#0B1220',
+  playerGlow: 'rgba(0, 240, 255, 0.35)',
+  playerStroke: '#00F0FF',
+  playerFill: '#F8FAFC',
+};
+
+function lerpPalette(a: MapThemePalette, b: MapThemePalette, t: number): MapThemePalette {
+  const ct = Math.max(0, Math.min(1, t));
+  const out = { ...a };
+  out.nightFactor = a.nightFactor + (b.nightFactor - a.nightFactor) * ct;
+  out.shadowDirX = a.shadowDirX + (b.shadowDirX - a.shadowDirX) * ct;
+  out.shadowDirY = a.shadowDirY + (b.shadowDirY - a.shadowDirY) * ct;
+  out.phase = ct < 0.5 ? a.phase : b.phase;
+  const keys = Object.keys(a) as Array<keyof MapThemePalette>;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k === 'phase' || k === 'nightFactor' || k === 'shadowDirX' || k === 'shadowDirY') continue;
+    (out as Record<string, string | number>)[k] = lerpColor(a[k] as string, b[k] as string, ct);
+  }
+  return out;
+}
+
+export function resolveMapThemePalette(
+  mode: MapThemeMode,
+  timeOfDayHours: number,
+): MapThemePalette {
+  if (mode === 'day') return DAY_PALETTE;
+  if (mode === 'night') return NIGHT_PALETTE;
+
+  // Normalize 0..24 hour live Fairhaven City clock and smoothly interpolate Day <-> Golden Hour <-> Night
+  const h = ((timeOfDayHours % 24) + 24) % 24;
+  if (h >= 9.5 && h <= 16.5) return DAY_PALETTE;
+  if (h > 16.5 && h < 18.5) return lerpPalette(DAY_PALETTE, SUNSET_PALETTE, (h - 16.5) / 2.0);
+  if (h >= 18.5 && h <= 19.2) return SUNSET_PALETTE;
+  if (h > 19.2 && h < 21.0) return lerpPalette(SUNSET_PALETTE, NIGHT_PALETTE, (h - 19.2) / 1.8);
+  if (h >= 21.0 || h <= 5.0) return NIGHT_PALETTE;
+  if (h > 5.0 && h < 6.8) return lerpPalette(NIGHT_PALETTE, SUNSET_PALETTE, (h - 5.0) / 1.8);
+  if (h >= 6.8 && h <= 7.5) return SUNSET_PALETTE;
+  return lerpPalette(SUNSET_PALETTE, DAY_PALETTE, (h - 7.5) / 2.0);
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
