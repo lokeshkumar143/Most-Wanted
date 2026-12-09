@@ -4,20 +4,18 @@ import {
   ChevronLeft,
   ChevronRight,
   Crosshair,
+  Flag,
   Flame,
   Lock,
+  MapPin,
   Navigation,
-  Radio,
-  Swords,
+  Play,
+  ShieldAlert,
   Trophy,
   X,
 } from 'lucide-react';
-import {
-  evaluateRivalChallengeRequirements,
-  getRivalIntel,
-  getRivalMapPosition,
-} from '../game/blacklistIntel';
-import { getRivalProgress, getActiveCar, normalizeCarVisuals } from '../game/career';
+import { getRivalIntel, getRivalMapPosition } from '../game/blacklistIntel';
+import { getActiveCar, getRivalProgress, normalizeCarVisuals } from '../game/career';
 import { getCarSilhouette } from '../game/carSilhouettes';
 import { getRivalRapSheet } from '../game/castPortraits';
 import { BLACKLIST_RIVALS, getCarSpec, RACE_EVENTS } from '../game/data';
@@ -27,22 +25,26 @@ import type {
   CarSpec,
   CarVisuals,
   RaceEvent,
-  RivalActivityKind,
 } from '../game/types';
 import { BrandLogo } from './BrandLogo';
-import { TopStatusStrip } from './TopStatusStrip';
 import { TelemetryStatBars } from './TelemetryStatBars';
+import { TopStatusStrip } from './TopStatusStrip';
 
 interface BlacklistDashboardModalProps {
   career: CareerState;
   onClose: () => void;
   onChallengeRival: (rival: BlacklistRival, event: RaceEvent) => void;
   onLaunchQualifyingRace?: (event: RaceEvent) => void;
+  onSetEventGps?: (event: RaceEvent) => void;
+  onStartPursuit?: () => void;
   onTrackRivalGps: (rival: BlacklistRival, x: number, z: number, label: string) => void;
   onPreviewRivalCar?: (spec: CarSpec, visuals: CarVisuals) => void;
+  onBossUnlockedSound?: () => void;
   onUiHover?: () => void;
   onUiConfirm?: () => void;
 }
+
+const BOUNTY_SEGMENTS = 20;
 
 const CarSilhouetteSvg: React.FC<{
   specId: string;
@@ -91,149 +93,16 @@ const CarSilhouetteSvg: React.FC<{
   );
 };
 
-/** Compact 60fps tactical surveillance feed showing live rival activity */
-const LiveSurveillanceFeed: React.FC<{
-  kind: RivalActivityKind;
-  accentColor: string;
-  cameraTag: string;
-  statusLabel: string;
-}> = ({ kind, accentColor, cameraTag, statusLabel }) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    let rafId = 0;
-    const start = performance.now();
-
-    const render = (now: number) => {
-      const t = (now - start) * 0.001;
-      const w = 360;
-      const h = 112;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-        canvas.width = w * dpr;
-        canvas.height = h * dpr;
-      }
-      ctx.save();
-      ctx.scale(dpr, dpr);
-
-      // Deep obsidian feed backdrop
-      ctx.fillStyle = '#0B0C0E';
-      ctx.fillRect(0, 0, w, h);
-
-      // Subtle tactical grid
-      ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-      ctx.lineWidth = 1;
-      for (let gx = 0; gx < w; gx += 28) {
-        ctx.beginPath();
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, h);
-        ctx.stroke();
-      }
-      for (let gy = 0; gy < h; gy += 28) {
-        ctx.beginPath();
-        ctx.moveTo(0, gy);
-        ctx.lineTo(w, gy);
-        ctx.stroke();
-      }
-
-      // Stylized road trajectory & moving rival vector
-      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-      ctx.lineWidth = 14;
-      ctx.beginPath();
-      if (kind === 'dock_drifting' || kind === 'alley_run') {
-        ctx.moveTo(20, 86);
-        ctx.bezierCurveTo(120, 86, 150, 26, 250, 32);
-        ctx.lineTo(348, 32);
-      } else {
-        ctx.moveTo(0, 62);
-        ctx.lineTo(w, 54);
-      }
-      ctx.stroke();
-
-      // Animated target telemetry blip along road
-      const u = (t * (kind === 'garage_tuning' ? 0.08 : 0.34)) % 1;
-      const px = 28 + u * 304;
-      const py =
-        kind === 'dock_drifting' || kind === 'alley_run'
-          ? 84 - Math.sin(u * Math.PI * 0.65) * 52
-          : 61 - u * 7;
-
-      // Speed trail
-      const grad = ctx.createLinearGradient(px - 42, py, px, py);
-      grad.addColorStop(0, 'rgba(230,46,45,0)');
-      grad.addColorStop(1, accentColor);
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(px - 42, py);
-      ctx.lineTo(px, py);
-      ctx.stroke();
-
-      // Target reticle
-      ctx.strokeStyle = '#E62E2D';
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(px - 8, py - 8, 16, 16);
-      ctx.fillStyle = '#F4F5F7';
-      ctx.beginPath();
-      ctx.arc(px, py, 2.8, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Scanline sweep
-      const scanY = (t * 48) % h;
-      ctx.fillStyle = 'rgba(255,255,255,0.03)';
-      ctx.fillRect(0, scanY, w, 2);
-
-      // Telemetry corner overlay
-      ctx.fillStyle = 'rgba(11,12,14,0.82)';
-      ctx.fillRect(8, 8, w - 16, 18);
-      ctx.font = '600 9px "JetBrains Mono", monospace';
-      ctx.fillStyle = '#E62E2D';
-      ctx.fillText('LIVE', 14, 20);
-      ctx.fillStyle = '#8A909E';
-      ctx.fillText(cameraTag.slice(0, 34), 46, 20);
-
-      const kmh =
-        kind === 'garage_tuning'
-          ? 0
-          : Math.round(148 + Math.sin(t * 2.2) * 38 + (kind === 'highway_nitrous' ? 76 : 0));
-      ctx.fillStyle = '#F4F5F7';
-      ctx.textAlign = 'right';
-      ctx.fillText(`${kmh} KM/H`, w - 14, 20);
-      ctx.textAlign = 'left';
-
-      ctx.fillStyle = 'rgba(11,12,14,0.82)';
-      ctx.fillRect(8, h - 22, 185, 16);
-      ctx.fillStyle = '#F59E0B';
-      ctx.fillText(statusLabel, 14, h - 11);
-
-      ctx.restore();
-      rafId = requestAnimationFrame(render);
-    };
-
-    rafId = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(rafId);
-  }, [kind, accentColor, cameraTag, statusLabel]);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      className="w-full h-[112px] block border border-white/10 bg-[#0B0C0E]"
-    />
-  );
-};
-
 export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = ({
   career,
   onClose,
   onChallengeRival,
   onLaunchQualifyingRace,
+  onSetEventGps,
+  onStartPursuit,
   onTrackRivalGps,
   onPreviewRivalCar,
+  onBossUnlockedSound,
   onUiHover,
   onUiConfirm,
 }) => {
@@ -243,8 +112,11 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
     [],
   );
 
-  const [selectedRank, setSelectedRank] = useState<number>(career.currentTargetRank);
+  const initialRank = career.currentTargetRank > 0 ? career.currentTargetRank : 1;
+  const [selectedRank, setSelectedRank] = useState<number>(initialRank);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
+  const [unlockPulseRank, setUnlockPulseRank] = useState<number | null>(null);
+  const unlockCuePlayedRef = useRef<Set<number>>(new Set());
   const stripRef = useRef<HTMLDivElement | null>(null);
 
   const activeCar = getActiveCar(career);
@@ -253,16 +125,44 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
   const selectedSpec = getCarSpec(selectedRival.carSpecId);
   const selectedIntel = getRivalIntel(selectedRival.rank);
   const selectedSheet = getRivalRapSheet(selectedRival.rank);
-  const rivalProgress = getRivalProgress(career, selectedRival);
-  const challengeEval = evaluateRivalChallengeRequirements(career, selectedRival);
+  const rivalProgress = useMemo(
+    () => getRivalProgress(career, selectedRival),
+    [career, selectedRival],
+  );
 
+  const activeTargetRival =
+    orderedRivals.find((r) => r.rank === career.currentTargetRank) ?? orderedRivals[0];
   const isDefeated = career.defeatedRanks.includes(selectedRival.rank);
   const isCurrentTarget = selectedRival.rank === career.currentTargetRank;
   const isLocked = !isDefeated && !isCurrentTarget;
-  const canLaunchShowdown = isDefeated || (isCurrentTarget && rivalProgress.canChallenge);
+  const isBossUnlocked = isCurrentTarget && rivalProgress.canChallenge;
+  const canLaunchShowdown = isDefeated || isBossUnlocked;
 
-  const callbacksRef = useRef({ onPreviewRivalCar, onClose, onUiHover });
-  callbacksRef.current = { onPreviewRivalCar, onClose, onUiHover };
+  const callbacksRef = useRef({
+    onPreviewRivalCar,
+    onClose,
+    onUiHover,
+    onBossUnlockedSound,
+  });
+  callbacksRef.current = {
+    onPreviewRivalCar,
+    onClose,
+    onUiHover,
+    onBossUnlockedSound,
+  };
+
+  // Trigger crisp metallic unlock sound & crimson border pulse when the active target hits 100%
+  useEffect(() => {
+    if (isBossUnlocked && !unlockCuePlayedRef.current.has(selectedRival.rank)) {
+      unlockCuePlayedRef.current.add(selectedRival.rank);
+      setUnlockPulseRank(selectedRival.rank);
+      callbacksRef.current.onBossUnlockedSound?.();
+      const timer = window.setTimeout(() => {
+        setUnlockPulseRank((curr) => (curr === selectedRival.rank ? null : curr));
+      }, 2800);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isBossUnlocked, selectedRival.rank]);
 
   // Sync live 3D car preview with each rival's signature livery when selected rival changes
   useEffect(() => {
@@ -317,11 +217,19 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
     RACE_EVENTS.find((e) => e.isBossEvent && e.unlockRank === selectedRival.rank) ??
     RACE_EVENTS[0];
 
-  const qualifyingEvent =
-    RACE_EVENTS.find((e) => !e.isBossEvent && e.unlockRank >= career.currentTargetRank) ??
+  const nextPendingQualifyingRace =
+    rivalProgress.qualifyingRaces.find((r) => !r.completed)?.event ??
+    rivalProgress.qualifyingRaces[0]?.event ??
     RACE_EVENTS[0];
 
   const selectedIndex = orderedRivals.findIndex((r) => r.rank === selectedRank);
+  const bountyRatio = Math.min(
+    1,
+    rivalProgress.bountyCurrent / Math.max(1, rivalProgress.bountyRequired),
+  );
+  const filledBountySegments = Math.round(bountyRatio * BOUNTY_SEGMENTS);
+  const rankFormatted = `#${String(selectedRival.rank).padStart(2, '0')}`;
+  const currentTargetFormatted = `#${String(Math.max(1, career.currentTargetRank)).padStart(2, '0')}`;
 
   return (
     <div className="fixed inset-0 z-40 pointer-events-none flex flex-col justify-between overflow-hidden">
@@ -331,7 +239,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'linear-gradient(180deg, rgba(11,12,14,0.75) 0%, rgba(11,12,14,0.18) 38%, rgba(11,12,14,0.68) 76%, rgba(11,12,14,0.94) 100%)',
+            'linear-gradient(180deg, rgba(11,12,14,0.75) 0%, rgba(11,12,14,0.16) 38%, rgba(11,12,14,0.68) 76%, rgba(11,12,14,0.95) 100%)',
         }}
       />
 
@@ -358,9 +266,9 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
             <button
               type="button"
               onClick={() => setDrawerOpen((v) => !v)}
-              className="h-full px-3.5 border-l border-white/10 font-mono-num text-[10px] uppercase tracking-[0.16em] text-[#8A909E] hover:text-[#F4F5F7] transition-colors cursor-pointer"
+              className="h-full px-3.5 border-l border-white/10 font-mono-num text-[10px] uppercase tracking-[0.16em] text-[#8A909E] hover:text-[#F4F5F7] transition-colors cursor-pointer whitespace-nowrap"
             >
-              {drawerOpen ? 'HIDE BRIEFING' : 'OPEN BRIEFING'}
+              {drawerOpen ? 'HIDE DOSSIER' : 'OPEN DOSSIER'}
             </button>
             <button
               type="button"
@@ -377,35 +285,40 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
         }
       />
 
-      {/* MIDDLE STAGE: Open 3D Rival Car Left + Right-Hand Sliding Race Briefing Drawer */}
+      {/* MIDDLE STAGE: Open 3D Rival Car Left + Right-Hand Slide-Out Qualification Dossier */}
       <div className="relative z-10 flex-1 min-h-0 flex items-stretch justify-between px-4 sm:px-6 py-4 gap-4 overflow-hidden">
-        {/* Top-Left Minimal Rival Identity Tag floating over 3D car */}
+        {/* Top-Left Minimal Rival Identity Tag floating over live 3D car */}
         <div className="pointer-events-none flex flex-col justify-between min-w-0">
           <div className="animate-slide-right">
-            <div className="flex items-center gap-2 font-mono-num text-[10px] uppercase tracking-[0.22em]">
+            <div className="flex items-center gap-2 font-mono-num text-[10px] uppercase tracking-[0.2em]">
               <span
                 className={
                   isDefeated
-                    ? 'text-[#10B981]'
-                    : isCurrentTarget
-                      ? 'text-[#E62E2D]'
-                      : 'text-[#8A909E]'
+                    ? 'text-[#10B981] font-semibold'
+                    : isBossUnlocked
+                      ? 'text-[#10B981] font-semibold'
+                      : isCurrentTarget
+                        ? 'text-[#F59E0B] font-semibold'
+                        : 'text-[#8A909E]'
                 }
               >
                 {isDefeated
                   ? 'RIVAL DEFEATED'
-                  : isCurrentTarget
-                    ? 'TARGET UNLOCKED'
-                    : `LOCKED — DEFEAT #${String(career.currentTargetRank).padStart(2, '0')}`}
+                  : isBossUnlocked
+                    ? 'BOSS RACE UNLOCKED'
+                    : isCurrentTarget
+                      ? 'ACTIVE BLACKLIST TARGET'
+                      : `LOCKED · DEFEAT RIVAL ${currentTargetFormatted}`}
               </span>
               <span className="text-white/20">/</span>
               <span className="text-[#8A909E]">
                 {selectedRival.territoryLabel || selectedIntel.territoryLabel}
               </span>
             </div>
+
             <div className="mt-1 flex items-baseline gap-3">
               <span className="font-display font-bold text-6xl sm:text-7xl leading-none text-[#E62E2D] tabular-nums">
-                #{String(selectedRival.rank).padStart(2, '0')}
+                {rankFormatted}
               </span>
               <div>
                 <h2 className="font-display font-bold text-3xl sm:text-4xl uppercase tracking-[0.04em] leading-none text-[#F4F5F7]">
@@ -420,14 +333,18 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                 </div>
               </div>
             </div>
+
             {selectedRival.rank === 1 && (
-              <div className="mt-3 inline-flex items-center gap-2.5 bg-[#E62E2D]/18 border border-[#E62E2D]/70 px-3 py-1.5 chamfer-4">
-                <span className="w-2 h-2 bg-[#E62E2D] shrink-0" />
-                <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.18em] text-[#F4F5F7]">
+              <div className="mt-3 inline-flex items-center gap-2 bg-[#E62E2D]/18 border border-[#E62E2D]/70 px-3 py-1.5 chamfer-4">
+                <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.16em] text-[#F4F5F7]">
                   ULTIMATE TARGET · YOUR STOLEN BMW M3 GTR · 5-RACE GRAND FINALE
                 </span>
               </div>
             )}
+
+            <p className="mt-3 max-w-md text-xs text-[#CBD5E1]/85 italic hidden lg:block">
+              &ldquo;{selectedRival.quote}&rdquo;
+            </p>
           </div>
 
           <div className="hidden md:flex items-center gap-2 pointer-events-auto">
@@ -435,7 +352,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
               type="button"
               onClick={() => stepSelection(-1)}
               disabled={selectedIndex <= 0}
-              className="p-2 glass-panel chamfer-4 text-[#F4F5F7] hover:border-white/30 disabled:opacity-30 cursor-pointer"
+              className="p-2 glass-panel chamfer-4 text-[#F4F5F7] hover:border-white/30 disabled:opacity-30 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#E62E2D]"
               aria-label="Previous Rival"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -444,216 +361,399 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
               type="button"
               onClick={() => stepSelection(1)}
               disabled={selectedIndex >= orderedRivals.length - 1}
-              className="p-2 glass-panel chamfer-4 text-[#F4F5F7] hover:border-white/30 disabled:opacity-30 cursor-pointer"
+              className="p-2 glass-panel chamfer-4 text-[#F4F5F7] hover:border-white/30 disabled:opacity-30 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#E62E2D]"
               aria-label="Next Rival"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
-            <span className="ml-1 font-mono-num text-[10px] uppercase tracking-[0.18em] text-[#8A909E]">
-              USE ← / → TO SCAN DOSSIERS
+            <span className="ml-1 font-mono-num text-[10px] uppercase tracking-[0.16em] text-[#8A909E]">
+              USE ← / → TO INSPECT RIVALS
             </span>
           </div>
         </div>
 
-        {/* RIGHT-HAND RACE BRIEFING DRAWER */}
+        {/* RIGHT-HAND SLIDE-OUT RIVAL QUALIFICATION DRAWER */}
         {drawerOpen && (
           <aside
             key={selectedRival.rank}
-            className="pointer-events-auto w-full max-w-[390px] ml-auto glass-panel-dense corner-brackets chamfer-6 flex flex-col overflow-hidden animate-slide-left"
+            aria-label={`Rival ${rankFormatted} ${selectedRival.name} Qualification Dossier`}
+            className={`pointer-events-auto w-full max-w-[436px] ml-auto glass-panel-dense corner-brackets chamfer-6 flex flex-col overflow-hidden animate-slide-left transition-colors ${
+              unlockPulseRank === selectedRival.rank
+                ? 'animate-unlock-pulse border-[#E62E2D]'
+                : isBossUnlocked
+                  ? 'border-[#E62E2D]/65'
+                  : 'border-white/12'
+            }`}
           >
-            <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-3 min-w-0">
-                {selectedSheet.photoUrl ? (
-                  <img
-                    src={selectedSheet.photoUrl}
-                    alt={selectedRival.name}
-                    referrerPolicy="no-referrer"
-                    className="w-10 h-10 object-cover object-top border border-white/15 shrink-0"
-                  />
-                ) : (
-                  <div className="w-10 h-10 border border-white/15 bg-white/[0.04] flex items-center justify-center font-mono-num text-xs font-bold text-[#E62E2D] shrink-0">
-                    #{String(selectedRival.rank).padStart(2, '0')}
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <div className="font-mono-num text-[10px] uppercase tracking-[0.18em] text-[#8A909E] truncate">
-                    {selectedRival.territoryLabel || selectedRival.district}
-                  </div>
-                  <div className="font-display font-bold text-lg uppercase text-[#F4F5F7] truncate">
-                    {selectedRival.name} ({selectedRival.alias})
+            {/* Locked Future Rival Preview Banner (#14 -> #01) */}
+            {isLocked && (
+              <div
+                data-testid="locked-dossier-banner"
+                className="px-5 py-2.5 bg-[#E62E2D]/14 border-b border-[#E62E2D]/40 flex items-center gap-2.5 shrink-0"
+              >
+                <Lock className="w-3.5 h-3.5 text-[#E62E2D] shrink-0" />
+                <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.14em] text-[#F4F5F7]">
+                  DEFEAT RIVAL {currentTargetFormatted} ({activeTargetRival.name.toUpperCase()}) TO UNLOCK THIS DOSSIER
+                </span>
+              </div>
+            )}
+
+            {/* DRAWER HEADER: Rank, Street Name, Signature Car, Territory & Overall Unlock Readiness */}
+            <div className="px-5 py-3.5 border-b border-white/10 shrink-0 space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {selectedSheet.photoUrl ? (
+                    <img
+                      src={selectedSheet.photoUrl}
+                      alt={selectedRival.name}
+                      referrerPolicy="no-referrer"
+                      className="w-11 h-11 object-cover object-top border border-white/15 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 border border-white/15 bg-white/[0.04] flex items-center justify-center font-mono-num text-sm font-bold text-[#E62E2D] shrink-0">
+                      {rankFormatted}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#8A909E]">
+                      <span className="text-[#E62E2D] font-bold">{rankFormatted}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">
+                        {selectedRival.territoryLabel || selectedRival.district}
+                      </span>
+                    </div>
+                    <div className="font-display font-bold text-xl uppercase leading-tight text-[#F4F5F7] truncate">
+                      {selectedRival.name}
+                      <span className="text-xs font-mono-num font-normal text-[#8A909E] ml-2">
+                        {selectedSpec.brand} {selectedSpec.name}
+                      </span>
+                    </div>
                   </div>
                 </div>
+                <BrandLogo brand={selectedSpec.brand} size={24} />
               </div>
-              <BrandLogo brand={selectedSpec.brand} size={24} />
+
+              {/* Overall Unlock Readiness Meter */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.14em]">
+                  <span className="text-[#8A909E]">UNLOCK READINESS</span>
+                  <span
+                    data-testid="overall-readiness"
+                    className={`font-bold tabular-nums ${
+                      isDefeated || rivalProgress.canChallenge
+                        ? 'text-[#10B981]'
+                        : isLocked
+                          ? 'text-[#8A909E]'
+                          : 'text-[#F59E0B]'
+                    }`}
+                  >
+                    {isDefeated
+                      ? 'DEFEATED · BOSS CLEARED'
+                      : `${rivalProgress.overallMetCount} / ${rivalProgress.overallTotalCount} REQUIREMENTS MET`}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5" aria-hidden="true">
+                  {[
+                    rivalProgress.qualifyingMet,
+                    rivalProgress.milestonesMet,
+                    rivalProgress.bountyMet,
+                  ].map((met, idx) => (
+                    <div
+                      key={idx}
+                      className={`h-1.5 transition-colors duration-300 ${
+                        isDefeated || met
+                          ? 'bg-[#10B981]'
+                          : isLocked
+                            ? 'bg-white/10'
+                            : 'bg-white/15'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-              {/* Live World Surveillance Preview */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E]">
-                  <span className="inline-flex items-center gap-1.5 text-[#F4F5F7]">
-                    <Radio className="w-3 h-3 text-[#E62E2D]" />
-                    LIVE ACTIVITY
-                  </span>
-                  <span className="text-[#F59E0B]">
-                    +${selectedIntel.winCashReward.toLocaleString()}
-                  </span>
-                </div>
-                <LiveSurveillanceFeed
-                  kind={selectedIntel.liveActivityKind}
-                  accentColor={selectedSpec.defaultVisuals.paintColor || '#E62E2D'}
-                  cameraTag={selectedIntel.cameraTag}
-                  statusLabel={selectedIntel.activityStatus}
-                />
-                <p className="text-[11px] text-[#8A909E] leading-relaxed">
-                  {selectedIntel.activityHeadline}
-                </p>
-              </div>
-
-              {/* Three-Pillar Blacklist Unlock Requirements */}
-              <div className="pt-3 border-t border-white/10 space-y-2.5">
-                <div className="flex items-center justify-between text-[10px] font-mono-num uppercase tracking-[0.18em]">
-                  <span className="text-[#8A909E]">STEP 1 · QUALIFYING &amp; UNLOCK</span>
-                  <span className={rivalProgress.canChallenge ? 'text-[#10B981]' : 'text-[#F59E0B]'}>
-                    {rivalProgress.canChallenge ? 'STEP 2 READY' : 'IN PROGRESS'}
+            {/* SCROLLABLE 3-SECTION QUALIFICATION CHECKLIST */}
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+              {/* SECTION 1 — REQUIRED QUALIFYING RACES (2 to 3 Specific Events) */}
+              <section aria-labelledby="section-qualifying-races" className="space-y-2.5">
+                <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.16em]">
+                  <h3 id="section-qualifying-races" className="text-[#F4F5F7] font-bold">
+                    01. Required Qualifying Races
+                  </h3>
+                  <span
+                    className={`tabular-nums font-bold ${
+                      rivalProgress.qualifyingMet ? 'text-[#10B981]' : 'text-[#F59E0B]'
+                    }`}
+                  >
+                    {rivalProgress.qualifyingDone} / {rivalProgress.qualifyingRequired} COMPLETED
                   </span>
                 </div>
 
-                {/* Curated 2–3 Race Categories Checklist for this Blacklist Rival */}
-                {rivalProgress.categoryChecklist.length > 0 && (
-                  <div className="p-2.5 bg-white/[0.025] border border-white/10 space-y-1.5">
-                    <div className="flex items-center justify-between font-mono-num text-[9px] uppercase tracking-[0.16em]">
-                      <span className="text-[#8A909E]">CURATED RACE CATEGORIES</span>
-                      <span className={rivalProgress.categoriesMet ? 'text-[#10B981] font-bold' : 'text-[#F59E0B]'}>
-                        {rivalProgress.categoriesDone}/{rivalProgress.categoriesRequired} WON
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {rivalProgress.categoryChecklist.map((cat) => (
-                        <span
-                          key={cat.type}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 font-mono-num text-[10px] font-bold uppercase tracking-[0.1em] border ${
-                            cat.done
-                              ? 'bg-[#10B981]/15 border-[#10B981]/60 text-[#10B981]'
-                              : 'bg-black/30 border-white/15 text-[#CBD5E1]'
-                          }`}
-                        >
-                          {cat.done ? (
-                            <Check className="w-2.5 h-2.5 text-[#10B981]" />
-                          ) : (
-                            <span className="w-1.5 h-1.5 bg-[#E62E2D]" />
-                          )}
-                          {cat.label}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                <div className="space-y-2">
+                  {rivalProgress.qualifyingRaces.map((item) => {
+                    const ev = item.event;
+                    const done = item.completed;
+                    const canClick = !isLocked;
 
-                {[
-                  {
-                    label: 'RACE WINS',
-                    met: rivalProgress.winsMet,
-                    val: `${rivalProgress.winsCurrent} / ${rivalProgress.winsRequired}`,
-                    pct: Math.min(
-                      100,
-                      (rivalProgress.winsCurrent / Math.max(1, rivalProgress.winsRequired)) * 100,
-                    ),
-                  },
-                  {
-                    label: 'PURSUIT & STUNT MILESTONES',
-                    met: rivalProgress.milestonesMet,
-                    val: `${rivalProgress.milestonesDone} / ${rivalProgress.milestonesRequired}`,
-                    pct: Math.min(
-                      100,
-                      (rivalProgress.milestonesDone /
-                        Math.max(1, rivalProgress.milestonesRequired)) *
-                        100,
-                    ),
-                  },
-                  {
-                    label: 'POLICE BOUNTY',
-                    met: rivalProgress.bountyMet,
-                    val: `${rivalProgress.bountyCurrent.toLocaleString()} / ${rivalProgress.bountyRequired.toLocaleString()}`,
-                    pct: Math.min(
-                      100,
-                      (rivalProgress.bountyCurrent / Math.max(1, rivalProgress.bountyRequired)) *
-                        100,
-                    ),
-                  },
-                ].map((m) => (
-                  <div key={m.label} className="space-y-1">
-                    <div className="flex items-center justify-between font-mono-num text-[11px]">
-                      <span
-                        className={`inline-flex items-center gap-1.5 ${
-                          m.met ? 'text-[#10B981]' : 'text-[#F4F5F7]'
-                        }`}
-                      >
-                        {m.met ? (
-                          <Check className="w-3 h-3 text-[#10B981]" />
-                        ) : (
-                          <span className="w-1.5 h-1.5 bg-[#E62E2D] inline-block" />
-                        )}
-                        {m.label}
-                      </span>
-                      <span className={m.met ? 'text-[#10B981]' : 'text-[#8A909E]'}>{m.val}</span>
-                    </div>
-                    <div className="h-1 bg-white/10">
-                      <div
-                        className={`h-full transition-all duration-300 ${
-                          m.met ? 'bg-[#10B981]' : 'bg-[#E62E2D]'
-                        }`}
-                        style={{ width: `${m.pct}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-
-                {/* Rival Specific Pursuit & Stunt Milestone Checklist */}
-                <div className="pt-2 space-y-1">
-                  <div className="text-[9px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E]">
-                    RIVAL MILESTONES
-                  </div>
-                  {selectedRival.milestones.map((ms) => {
-                    const done = career.completedMilestoneIds.includes(ms.id);
                     return (
                       <div
-                        key={ms.id}
-                        className="flex items-center justify-between gap-2 text-[10px] font-mono-num"
+                        key={ev.id}
+                        data-testid={`qualifying-race-${ev.id}`}
+                        className={`group relative border chamfer-4 transition-colors ${
+                          done
+                            ? 'bg-[#10B981]/[0.07] border-[#10B981]/45'
+                            : isLocked
+                              ? 'bg-white/[0.02] border-white/10 opacity-75'
+                              : 'bg-white/[0.03] border-white/14 hover:border-[#E62E2D]/75 hover:bg-white/[0.06]'
+                        }`}
                       >
-                        <span
-                          className={`truncate inline-flex items-center gap-1.5 ${
-                            done ? 'text-[#10B981]' : 'text-[#CBD5E1]'
-                          }`}
-                        >
-                          {done ? (
-                            <Check className="w-2.5 h-2.5 text-[#10B981] shrink-0" />
-                          ) : (
-                            <span className="w-1 h-1 bg-white/40 shrink-0" />
+                        <div className="flex items-stretch">
+                          <button
+                            type="button"
+                            disabled={!canClick}
+                            onClick={() => {
+                              if (!canClick) return;
+                              onUiConfirm?.();
+                              if (onLaunchQualifyingRace) onLaunchQualifyingRace(ev);
+                              else onChallengeRival(selectedRival, ev);
+                            }}
+                            className={`flex-1 min-w-0 px-3.5 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-[#E62E2D] ${
+                              canClick ? 'cursor-pointer' : 'cursor-not-allowed'
+                            }`}
+                          >
+                            {/* Clean unboxed metadata line: Category · District · Reward */}
+                            <div className="flex items-center justify-between gap-2 font-mono-num text-[10px]">
+                              <div className="flex items-center gap-1.5 min-w-0 truncate">
+                                <span
+                                  className="font-bold uppercase tracking-[0.12em] shrink-0"
+                                  style={{ color: item.categoryAccent }}
+                                >
+                                  {item.categoryShort}
+                                </span>
+                                <span className="text-white/25" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span className="text-[#8A909E] truncate">{item.districtLabel}</span>
+                              </div>
+                              <span className="text-[#F59E0B] tabular-nums shrink-0">
+                                +${ev.cashReward.toLocaleString()} · +{ev.bountyReward.toLocaleString()} BTY
+                              </span>
+                            </div>
+
+                            {/* Event Name */}
+                            <div className="mt-1 font-display font-bold text-base uppercase tracking-[0.03em] text-[#F4F5F7] truncate">
+                              {ev.name}
+                            </div>
+
+                            {/* Explicit Status Line (Icon + Color + Text for Accessibility) */}
+                            <div className="mt-1.5 flex items-center justify-between gap-2 font-mono-num text-[10px] uppercase tracking-[0.12em]">
+                              {done ? (
+                                <span className="inline-flex items-center gap-1.5 text-[#10B981] font-bold">
+                                  <Check className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                                  <span>[✓] COMPLETED</span>
+                                </span>
+                              ) : isLocked ? (
+                                <span className="inline-flex items-center gap-1.5 text-[#8A909E]">
+                                  <Lock className="w-3 h-3 shrink-0" />
+                                  <span>LOCKED PREVIEW</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 text-[#F59E0B] group-hover:text-[#E62E2D] font-bold transition-colors">
+                                  <Play className="w-3 h-3 shrink-0" />
+                                  <span>[ ] PENDING — CLICK TO RACE</span>
+                                </span>
+                              )}
+
+                              {!isLocked && done && (
+                                <span className="text-[#8A909E] group-hover:text-[#F4F5F7] transition-colors">
+                                  REPLAY
+                                </span>
+                              )}
+                            </div>
+                          </button>
+
+                          {/* Direct Map GPS Waypoint button for this specific qualifying race */}
+                          {!isLocked && onSetEventGps && (
+                            <button
+                              type="button"
+                              title={`Set GPS Waypoint to ${ev.name}`}
+                              aria-label={`Set GPS Waypoint to ${ev.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onUiConfirm?.();
+                                onSetEventGps(ev);
+                              }}
+                              className="w-11 border-l border-white/10 flex flex-col items-center justify-center gap-0.5 text-[#8A909E] hover:text-[#F59E0B] hover:bg-white/[0.05] transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#F59E0B]"
+                            >
+                              <MapPin className="w-3.5 h-3.5" />
+                              <span className="font-mono-num text-[8px] uppercase tracking-[0.12em]">
+                                GPS
+                              </span>
+                            </button>
                           )}
-                          <span className="truncate">{ms.label}</span>
-                        </span>
-                        <span className={done ? 'text-[#10B981] shrink-0' : 'text-[#F59E0B] shrink-0'}>
-                          +{ms.bountyReward.toLocaleString()}
-                        </span>
+                        </div>
                       </div>
                     );
                   })}
                 </div>
-              </div>
+              </section>
 
-              {/* Multi-Race Boss Series Schedule & Signature Reward */}
-              <div className="pt-3 border-t border-white/10 space-y-2">
-                <div className="flex items-center justify-between text-[10px] font-mono-num uppercase tracking-[0.18em]">
+              {/* SECTION 2 — REQUIRED STUNT / PURSUIT MILESTONES */}
+              <section
+                aria-labelledby="section-milestones"
+                className="pt-4 border-t border-white/10 space-y-2.5"
+              >
+                <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.16em]">
+                  <h3 id="section-milestones" className="text-[#F4F5F7] font-bold">
+                    02. Stunt &amp; Pursuit Milestones
+                  </h3>
+                  <span
+                    className={`tabular-nums font-bold ${
+                      rivalProgress.milestonesMet ? 'text-[#10B981]' : 'text-[#F59E0B]'
+                    }`}
+                  >
+                    {rivalProgress.milestonesDone} / {rivalProgress.milestonesRequired} CLEARED
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {rivalProgress.milestoneChecklist.map((ms) => {
+                    const pct = Math.min(100, Math.round((ms.current / Math.max(1, ms.target)) * 100));
+                    return (
+                      <div
+                        key={ms.id}
+                        className={`px-3 py-2 border transition-colors ${
+                          ms.done
+                            ? 'bg-[#10B981]/[0.06] border-[#10B981]/35'
+                            : 'bg-white/[0.02] border-white/10'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2 font-mono-num text-[11px]">
+                          <span
+                            className={`inline-flex items-start gap-1.5 min-w-0 ${
+                              ms.done ? 'text-[#10B981]' : 'text-[#F4F5F7]'
+                            }`}
+                          >
+                            {ms.done ? (
+                              <Check className="w-3.5 h-3.5 text-[#10B981] shrink-0 mt-0.5" />
+                            ) : (
+                              <span className="text-[#E62E2D] shrink-0 font-bold">[ ]</span>
+                            )}
+                            <span className="leading-snug">{ms.label}</span>
+                          </span>
+                          <span
+                            className={`tabular-nums font-bold shrink-0 ${
+                              ms.done ? 'text-[#10B981]' : 'text-[#F59E0B]'
+                            }`}
+                          >
+                            {ms.currentText} / {ms.targetText}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between gap-3">
+                          <div className="flex-1 h-1 bg-white/10">
+                            <div
+                              className={`h-full transition-all duration-300 ${
+                                ms.done ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="font-mono-num text-[9px] text-[#8A909E] tabular-nums shrink-0">
+                            +{ms.bountyReward.toLocaleString()} BTY
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Live Fairhaven City Stunt & Pursuit Activity Summary */}
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono-num text-[10px] text-[#8A909E] tabular-nums">
+                  <span>Speed Traps: {career.speedTrapsCleared?.length ?? 0}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Drift Zones: {career.driftZonesCleared?.length ?? 0}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Pursuits Evaded: {career.rapSheet.pursuitsEvaded ?? 0}</span>
+                </div>
+              </section>
+
+              {/* SECTION 3 — REQUIRED POLICE BOUNTY (Segmented Progress Bar) */}
+              <section
+                aria-labelledby="section-bounty"
+                className="pt-4 border-t border-white/10 space-y-2.5"
+              >
+                <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.16em]">
+                  <h3 id="section-bounty" className="text-[#F4F5F7] font-bold">
+                    03. Required Police Bounty
+                  </h3>
+                  <span
+                    className={`tabular-nums font-bold ${
+                      rivalProgress.bountyMet ? 'text-[#10B981]' : 'text-[#F4F5F7]'
+                    }`}
+                  >
+                    {rivalProgress.bountyCurrent.toLocaleString()} /{' '}
+                    {rivalProgress.bountyRequired.toLocaleString()} BTY
+                  </span>
+                </div>
+
+                {/* 20-Segment Automotive Bounty Progress Bar */}
+                <div
+                  role="progressbar"
+                  aria-valuenow={Math.min(rivalProgress.bountyCurrent, rivalProgress.bountyRequired)}
+                  aria-valuemin={0}
+                  aria-valuemax={rivalProgress.bountyRequired}
+                  aria-label="Required Police Bounty Progress"
+                  className="grid gap-[3px]"
+                  style={{ gridTemplateColumns: `repeat(${BOUNTY_SEGMENTS}, minmax(0, 1fr))` }}
+                >
+                  {Array.from({ length: BOUNTY_SEGMENTS }, (_, idx) => {
+                    const active = idx < filledBountySegments;
+                    return (
+                      <div
+                        key={idx}
+                        className={`h-2.5 transition-colors duration-200 ${
+                          active
+                            ? rivalProgress.bountyMet
+                              ? 'bg-[#10B981]'
+                              : idx >= BOUNTY_SEGMENTS * 0.7
+                                ? 'bg-[#E62E2D]'
+                                : 'bg-[#F59E0B]'
+                            : 'bg-white/10'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between font-mono-num text-[10px] tabular-nums">
+                  {rivalProgress.bountyMet ? (
+                    <span className="inline-flex items-center gap-1.5 text-[#10B981] font-bold">
+                      <Check className="w-3 h-3" />
+                      BOUNTY TARGET REACHED (100%)
+                    </span>
+                  ) : (
+                    <span className="text-[#8A909E]">
+                      {rivalProgress.bountyRemaining.toLocaleString()} BTY remaining
+                    </span>
+                  )}
+                  <span className="text-[#8A909E]">{Math.round(bountyRatio * 100)}%</span>
+                </div>
+              </section>
+
+              {/* BOSS SERIES SCHEDULE & SIGNATURE MACHINE PREVIEW */}
+              <section className="pt-4 border-t border-white/10 space-y-2.5">
+                <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.16em]">
                   <span className="text-[#8A909E]">
                     {selectedRival.rank === 1
                       ? '5-RACE GRAND FINALE'
-                      : `${selectedRival.bossEvents.length}-RACE BOSS SERIES`}
+                      : `${selectedRival.bossEvents.length}-RACE BOSS SHOWDOWN`}
                   </span>
-                  <span className="text-[#E62E2D] font-bold">
-                    {selectedRival.rank === 1 ? 'M3 GTR RECLAIM' : '2 OF 6 MARKERS'}
+                  <span className="text-[#F59E0B] font-bold truncate max-w-[210px]">
+                    {selectedRival.seriesRewardLabel}
                   </span>
                 </div>
+
                 <div className="space-y-1">
                   {selectedRival.bossEvents.map((evId, legIdx) => {
                     const ev = RACE_EVENTS.find((e) => e.id === evId);
@@ -661,12 +761,10 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                     return (
                       <div
                         key={ev.id}
-                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white/[0.03] border border-white/8 text-[10px] font-mono-num"
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white/[0.025] border border-white/8 text-[10px] font-mono-num"
                       >
                         <span className="text-[#F4F5F7] truncate">
-                          <span className="text-[#E62E2D] font-bold mr-1.5">
-                            R{legIdx + 1}
-                          </span>
+                          <span className="text-[#E62E2D] font-bold mr-1.5">R{legIdx + 1}</span>
                           {ev.name}
                         </span>
                         <span className="text-[#8A909E] uppercase shrink-0">{ev.type}</span>
@@ -674,103 +772,140 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                     );
                   })}
                 </div>
-                {selectedRival.seriesRewardLabel && (
-                  <div className="px-2.5 py-1.5 bg-[#F59E0B]/10 border border-[#F59E0B]/30 flex items-center justify-between gap-2 text-[10px] font-mono-num">
-                    <span className="text-[#8A909E] uppercase">REWARD</span>
-                    <span className="text-[#F59E0B] font-bold truncate">
-                      {selectedRival.seriesRewardLabel}
-                    </span>
-                  </div>
-                )}
-                {challengeEval.requirements.length > 0 && !rivalProgress.canChallenge && (
-                  <div className="text-[10px] font-mono-num text-[#8A909E]">
-                    Clear all 3 pillars above to unlock the Boss Showdown Gate.
-                  </div>
-                )}
-              </div>
 
-              {/* Signature Vehicle Telemetry */}
-              <div className="pt-3 border-t border-white/10">
-                <div className="text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E] mb-2">
-                  RIVAL MACHINE · {selectedSpec.brand} {selectedSpec.name}
+                <div className="pt-2">
+                  <div className="text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#8A909E] mb-2">
+                    SIGNATURE CAR · {selectedSpec.brand} {selectedSpec.name}
+                  </div>
+                  <TelemetryStatBars
+                    current={{
+                      topSpeedMph: selectedSpec.baseTopSpeed,
+                      accel: selectedSpec.baseAccel,
+                      handling: selectedSpec.baseHandling,
+                      nitrous: Math.min(100, 56 + (16 - selectedRival.rank) * 3),
+                    }}
+                    compact
+                    segments={16}
+                  />
                 </div>
-                <TelemetryStatBars
-                  current={{
-                    topSpeedMph: selectedSpec.baseTopSpeed,
-                    accel: selectedSpec.baseAccel,
-                    handling: selectedSpec.baseHandling,
-                    nitrous: Math.min(100, 56 + (16 - selectedRival.rank) * 3),
-                  }}
-                  compact
-                  segments={16}
-                />
-              </div>
+              </section>
             </div>
 
-            {/* Action Triggers Footer */}
-            <div className="px-5 py-3.5 border-t border-white/10 bg-[#0B0C0E]/60 space-y-2 shrink-0">
+            {/* DYNAMIC 'DIRECT BOSS RACE' TRIGGER FOOTER (Locked -> Unlocked State) */}
+            <div className="px-5 py-3.5 border-t border-white/10 bg-[#0B0C0E]/85 space-y-2 shrink-0">
               {canLaunchShowdown ? (
                 <button
                   type="button"
+                  data-testid="direct-boss-race-btn"
                   onClick={() => {
                     onUiConfirm?.();
                     onChallengeRival(selectedRival, bossEvent);
                   }}
-                  className="w-full py-2.5 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.14em] chamfer-4 flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className={`w-full py-3 px-4 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.12em] chamfer-4 flex items-center justify-center gap-2 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-white ${
+                    unlockPulseRank === selectedRival.rank ? 'animate-unlock-pulse' : ''
+                  }`}
                 >
-                  <Swords className="w-4 h-4 shrink-0" />
+                  <Flag className="w-4 h-4 shrink-0" />
                   <span className="truncate">
                     {isDefeated
-                      ? `REMATCH #${String(selectedRival.rank).padStart(2, '0')} ${selectedRival.name} (${selectedRival.bossEvents.length}R)`
-                      : `CHALLENGE #${String(selectedRival.rank).padStart(2, '0')} ${selectedRival.name} (${selectedRival.bossEvents.length}R)`}
+                      ? `REMATCH RIVAL ${rankFormatted} — DIRECT BOSS RACE`
+                      : `CHALLENGE RIVAL ${rankFormatted} — DIRECT BOSS RACE`}
                   </span>
                 </button>
               ) : isCurrentTarget ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onUiConfirm?.();
-                    if (onLaunchQualifyingRace) onLaunchQualifyingRace(qualifyingEvent);
-                    else onChallengeRival(selectedRival, qualifyingEvent);
-                  }}
-                  className="w-full py-2.5 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.14em] chamfer-4 flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                <div
+                  data-testid="locked-boss-race-btn"
+                  className="w-full px-3.5 py-2.5 bg-white/[0.04] border border-white/15 chamfer-4 text-left space-y-1"
                 >
-                  <Flame className="w-4 h-4" />
-                  <span>LAUNCH QUALIFYING RACE</span>
-                </button>
+                  <div className="flex items-center gap-2 font-display font-bold text-xs uppercase tracking-[0.1em] text-[#CBD5E1]">
+                    <Lock className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
+                    <span className="leading-tight">
+                      COMPLETE ALL QUALIFYING RACES &amp; MILESTONES TO UNLOCK BOSS RACE
+                    </span>
+                  </div>
+                  {rivalProgress.remainingSummary && (
+                    <div className="pl-5.5 font-mono-num text-[10px] text-[#F59E0B] tabular-nums">
+                      {rivalProgress.remainingSummary}
+                    </div>
+                  )}
+                </div>
               ) : (
-                <div className="w-full py-2.5 bg-white/[0.04] border border-white/10 text-center font-mono-num text-[11px] uppercase tracking-[0.14em] text-[#8A909E] flex items-center justify-center gap-2">
-                  <Lock className="w-3.5 h-3.5" />
+                <div
+                  data-testid="future-rival-locked-btn"
+                  className="w-full py-2.5 px-3 bg-white/[0.04] border border-white/10 chamfer-4 text-center font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#8A909E] flex items-center justify-center gap-2"
+                >
+                  <Lock className="w-3.5 h-3.5 text-[#E62E2D] shrink-0" />
                   <span>
-                    LOCKED — DEFEAT #{String(career.currentTargetRank).padStart(2, '0')}
+                    DEFEAT RIVAL {currentTargetFormatted} TO UNLOCK THIS DOSSIER
                   </span>
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  onUiConfirm?.();
-                  const pos = getRivalMapPosition(selectedRival.rank);
-                  onTrackRivalGps(
-                    selectedRival,
-                    pos.x,
-                    pos.z,
-                    `#${selectedRival.rank} ${selectedRival.name} (${selectedIntel.territoryLabel})`,
-                  );
-                }}
-                className="w-full py-2 border border-white/10 hover:border-white/30 text-[#F4F5F7] font-mono-num text-[10px] uppercase tracking-[0.16em] flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <Navigation className="w-3 h-3 text-[#F59E0B]" />
-                <span>SET GPS TO RIVAL TERRITORY</span>
-              </button>
+              {/* Quick Tactical Actions Row */}
+              <div className="grid grid-cols-2 gap-2">
+                {isCurrentTarget && !rivalProgress.qualifyingMet ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUiConfirm?.();
+                      if (onLaunchQualifyingRace) onLaunchQualifyingRace(nextPendingQualifyingRace);
+                      else onChallengeRival(selectedRival, nextPendingQualifyingRace);
+                    }}
+                    className="py-2 px-2.5 border border-[#E62E2D]/55 hover:bg-[#E62E2D]/20 text-[#F4F5F7] font-mono-num text-[10px] uppercase tracking-[0.12em] flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Flame className="w-3 h-3 text-[#E62E2D] shrink-0" />
+                    <span className="truncate">NEXT QUALIFIER</span>
+                  </button>
+                ) : isCurrentTarget && (!rivalProgress.bountyMet || !rivalProgress.milestonesMet) && onStartPursuit ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUiConfirm?.();
+                      onStartPursuit();
+                    }}
+                    className="py-2 px-2.5 border border-[#F59E0B]/55 hover:bg-[#F59E0B]/15 text-[#F4F5F7] font-mono-num text-[10px] uppercase tracking-[0.12em] flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <ShieldAlert className="w-3 h-3 text-[#F59E0B] shrink-0" />
+                    <span className="truncate">START PURSUIT</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUiConfirm?.();
+                      onClose();
+                    }}
+                    className="py-2 px-2.5 border border-white/10 hover:border-white/30 text-[#8A909E] hover:text-[#F4F5F7] font-mono-num text-[10px] uppercase tracking-[0.12em] flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>RETURN TO CITY</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUiConfirm?.();
+                    const pos = getRivalMapPosition(selectedRival.rank);
+                    onTrackRivalGps(
+                      selectedRival,
+                      pos.x,
+                      pos.z,
+                      `#${selectedRival.rank} ${selectedRival.name} (${selectedIntel.territoryLabel})`,
+                    );
+                  }}
+                  className="py-2 px-2.5 border border-white/10 hover:border-white/30 text-[#F4F5F7] font-mono-num text-[10px] uppercase tracking-[0.12em] flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Navigation className="w-3 h-3 text-[#F59E0B] shrink-0" />
+                  <span className="truncate">GPS TERRITORY</span>
+                </button>
+              </div>
             </div>
           </aside>
         )}
       </div>
 
       {/* BOTTOM HORIZONTAL KINETIC 3D ANGLED DOSSIER CAROUSEL (#15 -> #01) */}
-      <section className="relative z-10 pointer-events-auto border-t border-white/10 glass-panel-dense px-4 sm:px-6 py-3.5">
+      <section className="relative z-10 pointer-events-auto border-t border-white/10 glass-panel-dense px-4 sm:px-6 py-3">
         <div
           ref={stripRef}
           className="flex items-stretch gap-3 overflow-x-auto pb-1 pt-1"
@@ -782,6 +917,9 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
             const selected = rival.rank === selectedRank;
             const rSpec = getCarSpec(rival.carSpecId);
             const sheet = getRivalRapSheet(rival.rank);
+            const cardProgress = getRivalProgress(career, rival);
+            const cardBossReady = isTarget && cardProgress.canChallenge;
+            const isPulsing = unlockPulseRank === rival.rank;
             const offset = idx - selectedIndex;
             const tiltDeg = selected ? 0 : offset < 0 ? 7 : -7;
 
@@ -798,14 +936,18 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                 }}
                 style={{
                   transform: `rotateY(${tiltDeg}deg) translateZ(${selected ? '8px' : '0px'})`,
-                  transition: 'transform 300ms cubic-bezier(0.16, 1, 0.3, 1), border-color 200ms',
+                  transition: 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1), border-color 200ms',
                 }}
-                className={`relative shrink-0 w-[186px] sm:w-[202px] p-3 text-left border chamfer-4 cursor-pointer flex flex-col justify-between ${
-                  selected
-                    ? 'bg-[#14171F]/95 border-[#E62E2D] shadow-[0_12px_32px_rgba(0,0,0,0.6)]'
-                    : isTarget
-                      ? 'bg-white/[0.05] border-white/25 hover:border-[#E62E2D]/70'
-                      : 'bg-white/[0.02] border-white/10 hover:border-white/25 opacity-80 hover:opacity-100'
+                className={`relative shrink-0 w-[186px] sm:w-[202px] p-3 text-left border chamfer-4 cursor-pointer flex flex-col justify-between focus-visible:outline-2 focus-visible:outline-[#E62E2D] ${
+                  isPulsing
+                    ? 'animate-unlock-pulse bg-[#14171F]/95 border-[#E62E2D]'
+                    : selected
+                      ? 'bg-[#14171F]/95 border-[#E62E2D] shadow-[0_12px_32px_rgba(0,0,0,0.6)]'
+                      : cardBossReady
+                        ? 'bg-[#E62E2D]/10 border-[#E62E2D]/70 hover:border-[#E62E2D]'
+                        : isTarget
+                          ? 'bg-white/[0.05] border-white/25 hover:border-[#E62E2D]/70'
+                          : 'bg-white/[0.02] border-white/10 hover:border-white/25 opacity-80 hover:opacity-100'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -857,17 +999,25 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   <div className="text-[10px] font-mono-num text-[#8A909E] truncate">
                     {rSpec.brand} {rSpec.name}
                   </div>
-                  <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between text-[9px] font-mono-num uppercase tracking-[0.14em]">
+                  <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between text-[9px] font-mono-num uppercase tracking-[0.12em]">
                     {defeated ? (
                       <span className="text-[#10B981] inline-flex items-center gap-1 font-bold">
                         <Trophy className="w-2.5 h-2.5" />
                         DEFEATED
                       </span>
+                    ) : cardBossReady ? (
+                      <span className="text-[#10B981] inline-flex items-center gap-1 font-bold">
+                        <Flag className="w-2.5 h-2.5" />
+                        BOSS UNLOCKED
+                      </span>
                     ) : isTarget ? (
-                      <span className="text-[#E62E2D] font-bold">TARGET UNLOCKED</span>
+                      <span className="text-[#F59E0B] font-bold tabular-nums">
+                        {cardProgress.overallMetCount}/3 READY
+                      </span>
                     ) : (
-                      <span className="text-[#8A909E] truncate">
-                        LOCKED — DEFEAT #{career.currentTargetRank}
+                      <span className="text-[#8A909E] inline-flex items-center gap-1 truncate">
+                        <Lock className="w-2.5 h-2.5 shrink-0" />
+                        <span className="truncate">DEFEAT {currentTargetFormatted}</span>
                       </span>
                     )}
                   </div>

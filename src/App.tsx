@@ -807,6 +807,33 @@ export default function App() {
     engineRef.current?.setDifficulty(career.difficulty ?? 'cruiser');
   }, [career.difficulty]);
 
+  // Play crisp metallic unlock sound & alert the moment the current target rival hits 100% requirements
+  const prevTargetUnlockStateRef = useRef<{ rank: number; unlocked: boolean }>({
+    rank: career.currentTargetRank,
+    unlocked: (() => {
+      const r = getCurrentRival(career);
+      return r ? getRivalProgress(career, r).canChallenge : false;
+    })(),
+  });
+  useEffect(() => {
+    const targetRival = getCurrentRival(career);
+    if (!targetRival) {
+      prevTargetUnlockStateRef.current = { rank: 0, unlocked: false };
+      return;
+    }
+    const unlockedNow = getRivalProgress(career, targetRival).canChallenge;
+    const prev = prevTargetUnlockStateRef.current;
+    if (prev.rank === targetRival.rank && !prev.unlocked && unlockedNow) {
+      engineRef.current?.playBossUnlock();
+      engineRef.current?.showBanner(
+        `DIRECT BOSS RACE UNLOCKED · CHALLENGE #${String(targetRival.rank).padStart(2, '0')} ${targetRival.name.toUpperCase()} ON THE BLACKLIST`,
+        'emerald',
+        4.2,
+      );
+    }
+    prevTargetUnlockStateRef.current = { rank: targetRival.rank, unlocked: unlockedNow };
+  }, [career]);
+
   const handleSetDifficulty = useCallback(
     (mode: DifficultyMode) => {
       engineRef.current?.setDifficulty(mode);
@@ -1614,6 +1641,27 @@ export default function App() {
           onLaunchQualifyingRace={(ev) => {
             handleLaunchEvent(ev);
           }}
+          onSetEventGps={(ev) => {
+            const startWp = ev.waypoints[0];
+            if (!startWp) return;
+            engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
+            engineRef.current?.setGpsTarget({
+              x: startWp.x,
+              z: startWp.z,
+              label: ev.name,
+            });
+            engineRef.current?.showBanner(
+              `GPS WAYPOINT SET · ${ev.name.toUpperCase()}`,
+              'cyan',
+              2.6,
+            );
+            setOverlay({ kind: 'playing' });
+            setMapModalOpen(true);
+          }}
+          onStartPursuit={() => {
+            engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
+            handleStartPursuit();
+          }}
           onTrackRivalGps={(rival, x, z, label) => {
             engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
             engineRef.current?.setGpsTarget({ x, z, label: `#${rival.rank} ${rival.name} · ${label}` });
@@ -1627,6 +1675,7 @@ export default function App() {
           onPreviewRivalCar={(spec, visuals) => {
             engineRef.current?.previewVehicle(spec, visuals);
           }}
+          onBossUnlockedSound={() => engineRef.current?.playBossUnlock()}
           onUiHover={() => engineRef.current?.playUiTick()}
           onUiConfirm={() => engineRef.current?.playUiConfirm()}
         />

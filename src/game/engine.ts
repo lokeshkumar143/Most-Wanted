@@ -1866,6 +1866,11 @@ export class MostWantedEngine {
     this.sound.playUiConfirm();
   }
 
+  public playBossUnlock() {
+    this.sound.unlock();
+    this.sound.playBossUnlock();
+  }
+
   public skipSoundtrackTrack(): NowPlayingTrack {
     this.sound.unlock();
     const next = this.sound.skipTrack();

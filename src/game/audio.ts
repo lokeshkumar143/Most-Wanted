@@ -648,6 +648,56 @@ export class SoundEngine {
     osc.stop(now + 0.08);
   }
 
+  /** Crisp metallic steel-latch release + ascending harmonic chime when a Direct Boss Race unlocks */
+  public playBossUnlock() {
+    if (!this.started || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Sharp metallic bolt release click
+    const bolt = this.ctx.createOscillator();
+    const boltGain = this.ctx.createGain();
+    bolt.type = 'triangle';
+    bolt.frequency.setValueAtTime(1920, now);
+    bolt.frequency.exponentialRampToValueAtTime(480, now + 0.055);
+    boltGain.gain.setValueAtTime(0.14, now);
+    boltGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    bolt.connect(boltGain);
+    boltGain.connect(this.masterGain);
+    bolt.start(now);
+    bolt.stop(now + 0.07);
+
+    // 2. Twin metallic ring harmonics (steel vault unlock shimmer)
+    const freqs = [880, 1320, 1760];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t0 = now + 0.045 + idx * 0.065;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, t0);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.015, t0 + 0.28);
+      g.gain.setValueAtTime(0.11 / (idx * 0.4 + 1), t0);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.34);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.36);
+    });
+
+    // 3. Subtle sub-bass confirmation weight
+    const sub = this.ctx.createOscillator();
+    const subG = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(110, now + 0.04);
+    sub.frequency.exponentialRampToValueAtTime(52, now + 0.28);
+    subG.gain.setValueAtTime(0.18, now + 0.04);
+    subG.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    sub.connect(subG);
+    subG.connect(this.masterGain);
+    sub.start(now + 0.04);
+    sub.stop(now + 0.32);
+  }
+
   public dispose() {
     this.soundtrack.dispose();
     try {

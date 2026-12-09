@@ -165,6 +165,7 @@ export interface BlacklistRival {
   requiredMilestones: number;
   requiredBounty: number;
   requiredCategories?: RaceEventType[];
+  requiredEventIds?: string[];
   milestones: MilestoneRequirement[];
   bossEvents: string[]; // ordered multi-race series event IDs (2 for #15-#11, 3 for #10-#02, 5 for #01 Razor)
   visuals: CarVisuals;

@@ -1443,8 +1443,17 @@ export function SafehouseModal({
                     })}
                   </div>
 
-                  <div className="md:col-span-7 glass-panel corner-brackets chamfer-4 p-5 flex flex-col justify-between">
-                    <div>
+                  <div className="md:col-span-7 glass-panel corner-brackets chamfer-4 p-5 flex flex-col justify-between space-y-4">
+                    <div className="space-y-4">
+                      {!isDefeated && !isCurrentTarget && (
+                        <div className="px-3 py-2 bg-[#E62E2D]/14 border border-[#E62E2D]/40 flex items-center gap-2 font-mono-num text-[10px] font-bold uppercase tracking-[0.14em] text-[#F4F5F7]">
+                          <Lock className="w-3.5 h-3.5 text-[#E62E2D] shrink-0" />
+                          <span>
+                            DEFEAT RIVAL #{String(Math.max(1, career.currentTargetRank)).padStart(2, '0')} TO UNLOCK THIS DOSSIER
+                          </span>
+                        </div>
+                      )}
+
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <div className="font-mono-num text-[10px] uppercase tracking-[0.2em] text-[#E62E2D]">
@@ -1460,12 +1469,16 @@ export function SafehouseModal({
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          {isDefeated && (
-                            <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.16em] text-[#10B981] block">
-                              DEFEATED
-                            </span>
-                          )}
-                          <span className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#F59E0B]">
+                          <span
+                            className={`font-mono-num text-[10px] font-bold uppercase tracking-[0.14em] block tabular-nums ${
+                              isDefeated || rivalProg.canChallenge ? 'text-[#10B981]' : 'text-[#F59E0B]'
+                            }`}
+                          >
+                            {isDefeated
+                              ? 'DEFEATED'
+                              : `${rivalProg.overallMetCount} / ${rivalProg.overallTotalCount} REQUIREMENTS MET`}
+                          </span>
+                          <span className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#8A909E]">
                             {selectedRival.rank === 1
                               ? '5-RACE FINALE'
                               : `${selectedRival.bossEvents.length}-RACE SERIES`}
@@ -1473,96 +1486,123 @@ export function SafehouseModal({
                         </div>
                       </div>
 
-                      <p className="text-xs text-[#F4F5F7]/80 italic mt-3">
-                        &ldquo;{selectedRival.quote}&rdquo;
-                      </p>
-
-                      {selectedRival.seriesRewardLabel && (
-                        <div className="mt-3 px-3 py-1.5 bg-[#F59E0B]/10 border border-[#F59E0B]/30 flex items-center justify-between gap-2 font-mono-num text-[10px]">
-                          <span className="text-[#8A909E] uppercase">SERIES REWARD</span>
-                          <span className="text-[#F59E0B] font-bold truncate">
-                            {selectedRival.seriesRewardLabel}
+                      {/* Section 1: Required Qualifying Races */}
+                      <div className="pt-3 border-t border-white/10 space-y-2">
+                        <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.16em]">
+                          <span className="text-[#F4F5F7] font-bold">01. Required Qualifying Races</span>
+                          <span className={rivalProg.qualifyingMet ? 'text-[#10B981] font-bold' : 'text-[#F59E0B] font-bold'}>
+                            {rivalProg.qualifyingDone} / {rivalProg.qualifyingRequired} COMPLETED
                           </span>
                         </div>
-                      )}
+                        <div className="space-y-1.5">
+                          {rivalProg.qualifyingRaces.map((item) => {
+                            const lockedPreview = !isDefeated && !isCurrentTarget;
+                            return (
+                              <button
+                                key={item.event.id}
+                                type="button"
+                                disabled={lockedPreview}
+                                onClick={() => onLaunchEvent(item.event)}
+                                className={`w-full px-3 py-2 border text-left transition-colors chamfer-4 ${
+                                  item.completed
+                                    ? 'bg-[#10B981]/[0.07] border-[#10B981]/45'
+                                    : lockedPreview
+                                      ? 'bg-white/[0.02] border-white/10 opacity-70 cursor-not-allowed'
+                                      : 'bg-white/[0.03] border-white/15 hover:border-[#E62E2D]/75 cursor-pointer'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2 font-mono-num text-[10px]">
+                                  <span style={{ color: item.categoryAccent }} className="font-bold uppercase">
+                                    {item.categoryShort} · <span className="text-[#8A909E] font-normal">{item.districtLabel}</span>
+                                  </span>
+                                  <span className="text-[#F59E0B] tabular-nums">
+                                    +${item.event.cashReward.toLocaleString()} · +{item.event.bountyReward.toLocaleString()} BTY
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 flex items-center justify-between gap-2">
+                                  <span className="font-display font-bold text-sm uppercase text-[#F4F5F7] truncate">
+                                    {item.event.name}
+                                  </span>
+                                  <span
+                                    className={`font-mono-num text-[10px] font-bold shrink-0 ${
+                                      item.completed
+                                        ? 'text-[#10B981]'
+                                        : lockedPreview
+                                          ? 'text-[#8A909E]'
+                                          : 'text-[#F59E0B]'
+                                    }`}
+                                  >
+                                    {item.completed
+                                      ? '[✓] COMPLETED'
+                                      : lockedPreview
+                                        ? 'LOCKED'
+                                        : '[ ] PENDING — CLICK TO RACE'}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
 
-                      <div className="mt-4 pt-4 border-t border-white/10 space-y-2.5 font-mono-num text-xs">
-                        {[
-                          {
-                            label: 'RACE WINS',
-                            met: rivalProg.winsMet,
-                            text: `${rivalProg.winsCurrent} / ${rivalProg.winsRequired}`,
-                            pct: Math.min(
-                              100,
-                              (rivalProg.winsCurrent / Math.max(1, rivalProg.winsRequired)) * 100,
-                            ),
-                          },
-                          {
-                            label: 'PURSUIT & STUNT MILESTONES',
-                            met: rivalProg.milestonesMet,
-                            text: `${rivalProg.milestonesDone} / ${rivalProg.milestonesRequired}`,
-                            pct: Math.min(
-                              100,
-                              (rivalProg.milestonesDone /
-                                Math.max(1, rivalProg.milestonesRequired)) *
-                                100,
-                            ),
-                          },
-                          {
-                            label: 'POLICE BOUNTY',
-                            met: rivalProg.bountyMet,
-                            text: `${rivalProg.bountyCurrent.toLocaleString()} / ${rivalProg.bountyRequired.toLocaleString()}`,
-                            pct: Math.min(
-                              100,
-                              (rivalProg.bountyCurrent / Math.max(1, rivalProg.bountyRequired)) *
-                                100,
-                            ),
-                          },
-                        ].map((req) => (
-                          <div key={req.label}>
-                            <div className="flex items-center justify-between mb-1">
-                              <span className={req.met ? 'text-[#10B981]' : 'text-[#8A909E]'}>
-                                {req.label}
-                              </span>
-                              <span className={req.met ? 'text-[#10B981]' : 'text-[#F4F5F7]'}>
-                                {req.text}
-                              </span>
-                            </div>
-                            <div className="h-1 bg-white/10">
-                              <div
-                                className={`h-full ${req.met ? 'bg-[#10B981]' : 'bg-[#E62E2D]'}`}
-                                style={{ width: `${req.pct}%` }}
-                              />
-                            </div>
+                      {/* Section 2: Required Stunt / Pursuit Milestones */}
+                      <div className="pt-3 border-t border-white/10 space-y-1.5">
+                        <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.16em]">
+                          <span className="text-[#F4F5F7] font-bold">02. Stunt &amp; Pursuit Milestones</span>
+                          <span className={rivalProg.milestonesMet ? 'text-[#10B981] font-bold' : 'text-[#F59E0B] font-bold'}>
+                            {rivalProg.milestonesDone} / {rivalProg.milestonesRequired} CLEARED
+                          </span>
+                        </div>
+                        {rivalProg.milestoneChecklist.map((ms) => (
+                          <div
+                            key={ms.id}
+                            className="flex items-center justify-between gap-2 text-[11px] font-mono-num"
+                          >
+                            <span className={ms.done ? 'text-[#10B981] truncate' : 'text-[#CBD5E1] truncate'}>
+                              {ms.done ? '[✓] ' : '[ ] '}
+                              {ms.label}
+                            </span>
+                            <span className={`tabular-nums shrink-0 ${ms.done ? 'text-[#10B981]' : 'text-[#F59E0B]'}`}>
+                              {ms.currentText} / {ms.targetText}
+                            </span>
                           </div>
                         ))}
                       </div>
 
-                      <div className="mt-3 pt-3 border-t border-white/10 space-y-1">
-                        <div className="font-mono-num text-[9px] uppercase tracking-[0.18em] text-[#8A909E]">
-                          RIVAL MILESTONES
+                      {/* Section 3: Required Police Bounty */}
+                      <div className="pt-3 border-t border-white/10 space-y-1.5">
+                        <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.16em]">
+                          <span className="text-[#F4F5F7] font-bold">03. Required Police Bounty</span>
+                          <span className={`tabular-nums font-bold ${rivalProg.bountyMet ? 'text-[#10B981]' : 'text-[#F4F5F7]'}`}>
+                            {rivalProg.bountyCurrent.toLocaleString()} / {rivalProg.bountyRequired.toLocaleString()} BTY
+                          </span>
                         </div>
-                        {selectedRival.milestones.map((ms) => {
-                          const cleared = career.completedMilestoneIds.includes(ms.id);
-                          return (
-                            <div
-                              key={ms.id}
-                              className="flex items-center justify-between gap-2 text-[11px] font-mono-num"
-                            >
-                              <span className={cleared ? 'text-[#10B981] truncate' : 'text-[#CBD5E1] truncate'}>
-                                {cleared ? '✓ ' : '· '}
-                                {ms.label}
-                              </span>
-                              <span className={cleared ? 'text-[#10B981] shrink-0' : 'text-[#F59E0B] shrink-0'}>
-                                +{ms.bountyReward.toLocaleString()}
-                              </span>
-                            </div>
-                          );
-                        })}
+                        <div className="grid grid-cols-20 gap-[2px]">
+                          {Array.from({ length: 20 }, (_, i) => {
+                            const filled =
+                              i <
+                              Math.round(
+                                Math.min(1, rivalProg.bountyCurrent / Math.max(1, rivalProg.bountyRequired)) *
+                                  20,
+                              );
+                            return (
+                              <div
+                                key={i}
+                                className={`h-2 ${
+                                  filled
+                                    ? rivalProg.bountyMet
+                                      ? 'bg-[#10B981]'
+                                      : 'bg-[#F59E0B]'
+                                    : 'bg-white/10'
+                                }`}
+                              />
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
 
-                    <div className="mt-5 pt-4 border-t border-white/10 flex items-center justify-between gap-3">
+                    <div className="pt-3 border-t border-white/10 flex flex-col gap-2">
                       {isCurrentTarget && rivalProg.canChallenge ? (
                         <button
                           type="button"
@@ -1572,16 +1612,20 @@ export function SafehouseModal({
                             );
                             if (bossEv) onLaunchEvent(bossEv);
                           }}
-                          className="w-full py-2.5 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.14em] chamfer-4 cursor-pointer"
+                          className="w-full py-2.5 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.12em] chamfer-4 cursor-pointer"
                         >
-                          CHALLENGE #{String(selectedRival.rank).padStart(2, '0')}{' '}
-                          {selectedRival.name} ({selectedRival.bossEvents.length}R)
+                          CHALLENGE RIVAL #{String(selectedRival.rank).padStart(2, '0')} — DIRECT BOSS RACE
                         </button>
                       ) : isCurrentTarget ? (
-                        <>
-                          <span className="text-xs text-[#8A909E]">
-                            Clear wins, milestones, and bounty to unlock showdown.
-                          </span>
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-mono-num font-bold text-[#CBD5E1] uppercase">
+                              COMPLETE ALL REQUIREMENTS TO UNLOCK BOSS RACE
+                            </div>
+                            <div className="text-[10px] font-mono-num text-[#F59E0B] tabular-nums">
+                              {rivalProg.remainingSummary}
+                            </div>
+                          </div>
                           <button
                             type="button"
                             onClick={onStartPursuit}
@@ -1590,7 +1634,7 @@ export function SafehouseModal({
                             <Flame className="w-3.5 h-3.5" />
                             <span>START PURSUIT</span>
                           </button>
-                        </>
+                        </div>
                       ) : isDefeated ? (
                         <button
                           type="button"
@@ -1600,13 +1644,13 @@ export function SafehouseModal({
                             );
                             if (bossEv) onLaunchEvent(bossEv);
                           }}
-                          className="px-4 py-2 border border-white/15 hover:border-white/35 text-[#F4F5F7] font-display font-bold text-xs uppercase tracking-[0.14em] cursor-pointer"
+                          className="w-full py-2.5 border border-white/15 hover:border-white/35 text-[#F4F5F7] font-display font-bold text-xs uppercase tracking-[0.14em] cursor-pointer"
                         >
-                          REPLAY SHOWDOWN
+                          REMATCH RIVAL #{String(selectedRival.rank).padStart(2, '0')} — DIRECT BOSS RACE
                         </button>
                       ) : (
-                        <span className="text-xs font-mono-num text-[#8A909E]">
-                          DEFEAT #{String(career.currentTargetRank).padStart(2, '0')} TO UNLOCK
+                        <span className="text-xs font-mono-num text-[#8A909E] uppercase">
+                          DEFEAT RIVAL #{String(Math.max(1, career.currentTargetRank)).padStart(2, '0')} TO UNLOCK THIS DOSSIER
                         </span>
                       )}
                     </div>

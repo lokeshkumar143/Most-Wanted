@@ -1146,6 +1146,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredMilestones: 1,
     requiredBounty: 5000,
     requiredCategories: ['circuit', 'sprint'],
+    requiredEventIds: ['ev_rw_circuit_1', 'ev_rw_sprint_1'],
     aiSkill: 0.66,
     bossEvents: ['boss_15_circuit', 'boss_15_sprint'],
     visuals: {
@@ -1179,7 +1180,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredWins: 3,
     requiredMilestones: 2,
     requiredBounty: 12000,
-    requiredCategories: ['drift', 'sprint'],
+    requiredCategories: ['drift', 'knockout'],
+    requiredEventIds: ['ev_rw_drift_1', 'ev_rw_ko_1'],
     aiSkill: 0.69,
     bossEvents: ['boss_14_sprint', 'boss_14_circuit'],
     visuals: {
@@ -1214,6 +1216,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredMilestones: 2,
     requiredBounty: 25000,
     requiredCategories: ['drag', 'speedtrap'],
+    requiredEventIds: ['ev_cb_drag_1', 'ev_cb_speedtrap_1'],
     aiSkill: 0.72,
     bossEvents: ['boss_13_circuit', 'boss_13_sprint'],
     visuals: {
@@ -1247,7 +1250,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredWins: 4,
     requiredMilestones: 3,
     requiredBounty: 45000,
-    requiredCategories: ['knockout', 'drift'],
+    requiredCategories: ['circuit', 'drift'],
+    requiredEventIds: ['ev_cb_circuit_1', 'ev_cb_drift_1'],
     aiSkill: 0.75,
     bossEvents: ['boss_12_knockout', 'boss_12_sprint'],
     visuals: {
@@ -1281,7 +1285,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredWins: 5,
     requiredMilestones: 3,
     requiredBounty: 75000,
-    requiredCategories: ['drag', 'tollbooth'],
+    requiredCategories: ['drag', 'tollbooth', 'sprint'],
+    requiredEventIds: ['ev_cb_drag_1', 'ev_cb_toll_1', 'ev_cb_sprint_1'],
     aiSkill: 0.77,
     bossEvents: ['boss_11_drag', 'boss_11_sprint'],
     visuals: {
@@ -1315,7 +1320,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredWins: 5,
     requiredMilestones: 4,
     requiredBounty: 120000,
-    requiredCategories: ['speedtrap', 'timeTrial'],
+    requiredCategories: ['timeTrial', 'speedtrap', 'circuit'],
+    requiredEventIds: ['ev_dt_timetrial_1', 'ev_cb_speedtrap_1', 'ev_dt_circuit_1'],
     aiSkill: 0.8,
     bossEvents: ['boss_10_speedtrap', 'boss_10_circuit', 'boss_10_sprint'],
     visuals: {
@@ -1349,7 +1355,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredWins: 6,
     requiredMilestones: 4,
     requiredBounty: 180000,
-    requiredCategories: ['drift', 'circuit', 'timeTrial'],
+    requiredCategories: ['drift', 'timeTrial', 'duel'],
+    requiredEventIds: ['ev_rw_drift_1', 'ev_rw_timetrial_1', 'ev_rw_duel_1'],
     aiSkill: 0.83,
     bossEvents: ['boss_9_sprint', 'boss_9_circuit', 'boss_9_speedtrap'],
     visuals: {
@@ -1384,6 +1391,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredMilestones: 5,
     requiredBounty: 260000,
     requiredCategories: ['drag', 'duel', 'sprint'],
+    requiredEventIds: ['ev_dt_drag_1', 'ev_dt_duel_1', 'ev_cb_sprint_1'],
     aiSkill: 0.85,
     bossEvents: ['boss_8_drag', 'boss_8_sprint', 'boss_8_circuit'],
     visuals: {
@@ -1418,6 +1426,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredMilestones: 5,
     requiredBounty: 360000,
     requiredCategories: ['knockout', 'speedtrap', 'duel'],
+    requiredEventIds: ['ev_dt_ko_1', 'ev_dt_speedtrap_1', 'ev_dt_duel_1'],
     aiSkill: 0.87,
     bossEvents: ['boss_7_circuit', 'boss_7_sprint', 'boss_7_speedtrap'],
     visuals: {
@@ -1452,6 +1461,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredMilestones: 6,
     requiredBounty: 500000,
     requiredCategories: ['speedtrap', 'timeTrial', 'endurance'],
+    requiredEventIds: ['ev_dt_speedtrap_1', 'ev_dt_timetrial_1', 'ev_cb_endurance_1'],
     aiSkill: 0.9,
     bossEvents: ['boss_6_speedtrap', 'boss_6_circuit', 'boss_6_sprint'],
     visuals: {
@@ -1486,6 +1496,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredMilestones: 6,
     requiredBounty: 700000,
     requiredCategories: ['endurance', 'drag', 'circuit'],
+    requiredEventIds: ['ev_cb_endurance_1', 'ev_dt_drag_1', 'ev_dt_circuit_1'],
     aiSkill: 0.92,
     bossEvents: ['boss_5_sprint', 'boss_5_circuit', 'boss_5_speedtrap'],
     visuals: {
@@ -1520,6 +1531,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredMilestones: 7,
     requiredBounty: 950000,
     requiredCategories: ['knockout', 'drift', 'duel'],
+    requiredEventIds: ['ev_dt_ko_1', 'ev_dt_drift_1', 'ev_dt_duel_1'],
     aiSkill: 0.95,
     bossEvents: ['boss_4_knockout', 'boss_4_sprint', 'boss_4_speedtrap'],
     visuals: {
@@ -1554,6 +1566,7 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredMilestones: 7,
     requiredBounty: 1300000,
     requiredCategories: ['timeTrial', 'tollbooth', 'endurance'],
+    requiredEventIds: ['ev_dt_timetrial_1', 'ev_dt_toll_1', 'ev_dt_endurance_1'],
     aiSkill: 0.97,
     bossEvents: ['boss_3_circuit', 'boss_3_sprint', 'boss_3_tollbooth'],
     visuals: {
@@ -1587,7 +1600,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredWins: 10,
     requiredMilestones: 8,
     requiredBounty: 1800000,
-    requiredCategories: ['endurance', 'speedtrap', 'duel'],
+    requiredCategories: ['endurance', 'speedtrap', 'sprint'],
+    requiredEventIds: ['ev_dt_endurance_1', 'ev_dt_speedtrap_1', 'ev_dt_sprint_1'],
     aiSkill: 1.0,
     bossEvents: ['boss_2_sprint', 'boss_2_circuit', 'boss_2_speedtrap'],
     visuals: {
@@ -1621,7 +1635,8 @@ export const BLACKLIST_RIVALS: BlacklistRival[] = [
     requiredWins: 12,
     requiredMilestones: 10,
     requiredBounty: 2500000,
-    requiredCategories: ['endurance', 'duel', 'timeTrial'],
+    requiredCategories: ['endurance', 'duel', 'tollbooth'],
+    requiredEventIds: ['ev_dt_endurance_1', 'ev_dt_duel_1', 'ev_dt_toll_1'],
     aiSkill: 1.04,
     bossEvents: ['boss_1_razor_1', 'boss_1_razor_2', 'boss_1_razor_3', 'boss_1_razor_4', 'boss_1_razor'],
     visuals: {

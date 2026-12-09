@@ -266,12 +266,104 @@ export function getCurrentRival(career: CareerState): BlacklistRival | null {
   return BLACKLIST_RIVALS.find((r) => r.rank === career.currentTargetRank) || null;
 }
 
+const DISTRICT_DISPLAY_NAMES: Record<string, string> = {
+  rosewood: 'Hillside & Rosewood',
+  camden: 'Freight Docks & Coastal',
+  downtown: 'Downtown Fairhaven',
+};
+
+function getLiveMilestoneValue(
+  career: CareerState,
+  metric: BlacklistRival['milestones'][number]['metric'],
+): { current: number; format: (v: number) => string } {
+  switch (metric) {
+    case 'speedCamera':
+      return {
+        current: Math.round(career.rapSheet.topSpeedMph ?? 0),
+        format: (v) => `${v} MPH`,
+      };
+    case 'bountySingle':
+      return {
+        current: Math.round(career.rapSheet.highestSingleBounty ?? 0),
+        format: (v) => `${v.toLocaleString()} BTY`,
+      };
+    case 'pursuitBreakers':
+      return {
+        current: career.rapSheet.pursuitBreakersUsed ?? 0,
+        format: (v) => `${v}`,
+      };
+    case 'driftZone':
+      return {
+        current: career.driftZonesCleared?.length ?? 0,
+        format: (v) => `${v}`,
+      };
+    case 'costToState':
+      return {
+        current: Math.round(career.rapSheet.totalCostToState ?? 0),
+        format: (v) => `$${v.toLocaleString()}`,
+      };
+    case 'stuntJump':
+      return {
+        current: career.stuntJumpsCompleted ?? 0,
+        format: (v) => `${v}`,
+      };
+    case 'roadblocks':
+      return {
+        current: career.rapSheet.roadblocksDodged ?? 0,
+        format: (v) => `${v}`,
+      };
+    case 'copsRammed':
+      return {
+        current: career.rapSheet.copsDisabled ?? 0,
+        format: (v) => `${v}`,
+      };
+    case 'pursuitDuration':
+      return {
+        current: Math.round(career.rapSheet.longestPursuitSec ?? 0),
+        format: (v) => `${v}s`,
+      };
+    case 'spikeStrips':
+      return {
+        current: career.rapSheet.spikeStripsEvaded ?? 0,
+        format: (v) => `${v}`,
+      };
+    case 'infractions':
+      return {
+        current: career.rapSheet.totalInfractions ?? 0,
+        format: (v) => `${v}`,
+      };
+    default:
+      return { current: 0, format: (v) => `${v}` };
+  }
+}
+
 export function getRivalProgress(career: CareerState, rival: BlacklistRival) {
   const totalWins = career.rapSheet.racesWon;
   const winsCurrent = Math.min(rival.requiredWins, totalWins);
   const winsMet = totalWins >= rival.requiredWins;
 
-  // Evaluate Two-Step Blacklist curated race categories won across Fairhaven City
+  // Section 1: Exact 2–3 Required Qualifying Races for this Blacklist rival
+  const qualifyingEventIds = rival.requiredEventIds ?? [];
+  const qualifyingRaces = qualifyingEventIds
+    .map((id) => RACE_EVENTS.find((e) => e.id === id))
+    .filter((ev): ev is (typeof RACE_EVENTS)[number] => Boolean(ev))
+    .map((event) => {
+      const catMeta = RACE_CATEGORY_LABELS[event.type];
+      return {
+        event,
+        completed: career.completedEventIds.includes(event.id),
+        categoryLabel: catMeta?.label ?? event.type.toUpperCase(),
+        categoryShort: catMeta?.short ?? event.type.toUpperCase(),
+        categoryAccent: catMeta?.accent ?? '#E62E2D',
+        districtLabel: DISTRICT_DISPLAY_NAMES[event.district] ?? event.district,
+      };
+    });
+
+  const qualifyingDone = qualifyingRaces.filter((r) => r.completed).length;
+  const qualifyingRequired = qualifyingRaces.length;
+  const qualifyingMet = qualifyingRequired > 0 ? qualifyingDone >= qualifyingRequired : winsMet;
+
+  // Evaluate curated race categories checklist (kept in sync with completed events)
   const completedTypes = new Set<string>();
   for (const evId of career.completedEventIds) {
     const ev = RACE_EVENTS.find((e) => e.id === evId);
@@ -288,29 +380,82 @@ export function getRivalProgress(career: CareerState, rival: BlacklistRival) {
   const categoriesRequired = categoryChecklist.length;
   const categoriesMet = categoriesDone >= categoriesRequired;
 
-  const rivalMilestonesDone = rival.milestones.filter((m) =>
-    career.completedMilestoneIds.includes(m.id),
-  ).length;
-  // Combine completed Blacklist pursuit/stunt milestones + Speed Traps + Drift Zones + Stunt Jumps + Pursuit Breakers
-  const totalMilestonesRaw =
+  // Section 2: Live Stunt / Pursuit Milestone checklist with live numeric counters
+  const milestoneChecklist = rival.milestones.map((ms) => {
+    const live = getLiveMilestoneValue(career, ms.metric);
+    const completedFlag = career.completedMilestoneIds.includes(ms.id);
+    const done = completedFlag || live.current >= ms.target;
+    const clampedCurrent = done ? ms.target : Math.min(live.current, ms.target);
+    return {
+      id: ms.id,
+      label: ms.label,
+      metric: ms.metric,
+      current: clampedCurrent,
+      target: ms.target,
+      currentText: live.format(clampedCurrent),
+      targetText: live.format(ms.target),
+      bountyReward: ms.bountyReward,
+      done,
+    };
+  });
+
+  const rivalMilestonesDone = milestoneChecklist.filter((m) => m.done).length;
+  // Combine completed Blacklist milestones + world Speed Traps + Drift Zones + Stunt Jumps + Pursuit Breakers + Pursuit Evasions
+  const totalMilestonesRaw = Math.max(
+    rivalMilestonesDone,
     career.completedMilestoneIds.length +
-    (career.speedTrapsCleared?.length ?? 0) +
-    (career.driftZonesCleared?.length ?? 0) +
-    Math.min(4, career.stuntJumpsCompleted ?? 0) +
-    Math.min(4, career.rapSheet.pursuitBreakersUsed ?? 0);
+      (career.speedTrapsCleared?.length ?? 0) +
+      (career.driftZonesCleared?.length ?? 0) +
+      Math.min(4, career.stuntJumpsCompleted ?? 0) +
+      Math.min(4, career.rapSheet.pursuitBreakersUsed ?? 0) +
+      Math.min(3, career.rapSheet.pursuitsEvaded ?? 0),
+  );
   const milestonesDone = Math.min(rival.requiredMilestones, totalMilestonesRaw);
   const milestonesMet = totalMilestonesRaw >= rival.requiredMilestones;
 
+  // Section 3: Police Bounty requirement
   const bountyMet = career.bounty >= rival.requiredBounty;
+  const bountyRemaining = Math.max(0, rival.requiredBounty - career.bounty);
+  const racesRemaining = Math.max(0, qualifyingRequired - qualifyingDone);
+  const milestonesRemaining = Math.max(0, rival.requiredMilestones - milestonesDone);
+
+  const overallMetCount =
+    (qualifyingMet ? 1 : 0) + (milestonesMet ? 1 : 0) + (bountyMet ? 1 : 0);
+
+  const missingParts: string[] = [];
+  if (racesRemaining > 0) {
+    missingParts.push(`${racesRemaining} ${racesRemaining === 1 ? 'Race' : 'Races'}`);
+  }
+  if (milestonesRemaining > 0) {
+    missingParts.push(
+      `${milestonesRemaining} ${milestonesRemaining === 1 ? 'Milestone' : 'Milestones'}`,
+    );
+  }
+  if (bountyRemaining > 0) {
+    missingParts.push(`${bountyRemaining.toLocaleString()} Bounty`);
+  }
+  let remainingSummary = '';
+  if (missingParts.length === 1) {
+    remainingSummary = `${missingParts[0]} Remaining`;
+  } else if (missingParts.length === 2) {
+    remainingSummary = `${missingParts[0]} & ${missingParts[1]} Remaining`;
+  } else if (missingParts.length === 3) {
+    remainingSummary = `${missingParts[0]}, ${missingParts[1]} & ${missingParts[2]} Remaining`;
+  }
 
   return {
     winsCurrent,
     winsRequired: rival.requiredWins,
     winsMet,
+    qualifyingRaces,
+    qualifyingDone,
+    qualifyingRequired,
+    qualifyingMet,
     categoryChecklist,
     categoriesDone,
     categoriesRequired,
     categoriesMet,
+    milestoneChecklist,
     milestonesDone,
     milestonesTotalAchieved: totalMilestonesRaw,
     rivalMilestonesDone,
@@ -319,7 +464,13 @@ export function getRivalProgress(career: CareerState, rival: BlacklistRival) {
     bountyCurrent: career.bounty,
     bountyRequired: rival.requiredBounty,
     bountyMet,
-    canChallenge: (winsMet || categoriesMet) && milestonesMet && bountyMet,
+    bountyRemaining,
+    racesRemaining,
+    milestonesRemaining,
+    overallMetCount,
+    overallTotalCount: 3,
+    remainingSummary,
+    canChallenge: qualifyingMet && milestonesMet && bountyMet,
   };
 }
 
