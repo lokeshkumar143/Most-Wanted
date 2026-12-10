@@ -12,6 +12,8 @@ export interface CornerFeature {
   kind: 'hairpin' | 'sharp' | 'chicane';
   x: number;
   z: number;
+  /** Arc distance from START along route in meters */
+  distAlongM: number;
   /** Direction vector at apex (normalized) */
   dirX: number;
   dirZ: number;
@@ -49,12 +51,24 @@ export interface CheckpointMarker {
   index: number;
   x: number;
   z: number;
+  /** Arc distance from START along route in meters */
+  distAlongM: number;
+  /** Unit road tangent at checkpoint */
+  dirX: number;
+  dirZ: number;
+  /** Unit road normal (perpendicular to road) for collision-free sideways nudging */
+  normX: number;
+  normZ: number;
   angleDeg: number;
   isFinish: boolean;
 }
 
 export interface RouteTrackAnalysis {
   totalLengthM: number;
+  /** Crow-flies straight-line distance between start and finish (0 on closed loops) */
+  directDistanceM: number;
+  /** Maximum point-to-point spatial span across the route */
+  maxSpanM: number;
   isLoop: boolean;
   corners: CornerFeature[];
   arrows: DirectionalArrow[];
@@ -135,6 +149,8 @@ export function analyzeRouteGeometry(
 ): RouteTrackAnalysis {
   const empty: RouteTrackAnalysis = {
     totalLengthM: 0,
+    directDistanceM: 0,
+    maxSpanM: 0,
     isLoop: false,
     corners: [],
     arrows: [],
@@ -163,6 +179,14 @@ export function analyzeRouteGeometry(
   const last = rawPoints[rawPoints.length - 1];
   const isLoop =
     options?.isLoop ?? Math.hypot(last.x - first.x, last.z - first.z) < 90;
+  const directDistanceM = isLoop ? 0 : Math.hypot(last.x - first.x, last.z - first.z);
+
+  let maxSpanM = directDistanceM;
+  const spanStep = Math.max(1, Math.floor(rawPoints.length / 40));
+  for (let i = 0; i < rawPoints.length; i += spanStep) {
+    const d = Math.hypot(rawPoints[i].x - first.x, rawPoints[i].z - first.z);
+    if (d > maxSpanM) maxSpanM = d;
+  }
 
   // Uniform 30 m sampling for pinpoint corner apexes on tight urban intersections & chicanes
   const stepM = 30;
@@ -182,6 +206,8 @@ export function analyzeRouteGeometry(
     return {
       ...empty,
       totalLengthM,
+      directDistanceM,
+      maxSpanM,
       isLoop,
       startGate: gate,
       finishGate: isLoop ? null : { ...gate, x: last.x, z: last.z },
@@ -313,6 +339,7 @@ export function analyzeRouteGeometry(
       kind,
       x: pCurr.x,
       z: pCurr.z,
+      distAlongM: Math.min(totalLengthM, p.idx * stepM),
       dirX,
       dirZ,
       outX,
@@ -393,46 +420,118 @@ export function analyzeRouteGeometry(
     };
   }
 
-  // Clean numbered checkpoints (subset of waypoints or evenly spaced along the track)
+  // Clean numbered checkpoints (3..8, strictly ordered 1..N along driving direction,
+  // never closer than 220 m to START or FINISH, and checkpoint N strictly before FINISH)
   const checkpoints: CheckpointMarker[] = [];
+  const MIN_GATE_CLEARANCE_M = 220;
+
+  const buildCheckpointFromPoint = (
+    index: number,
+    prev: RoutePoint,
+    cur: RoutePoint,
+    next: RoutePoint,
+    distAlongM: number,
+  ): CheckpointMarker => {
+    const dx = next.x - prev.x;
+    const dz = next.z - prev.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const dirX = dx / len;
+    const dirZ = dz / len;
+    return {
+      index,
+      x: cur.x,
+      z: cur.z,
+      distAlongM,
+      dirX,
+      dirZ,
+      normX: -dirZ,
+      normZ: dirX,
+      angleDeg: (Math.atan2(dz, dx) * 180) / Math.PI,
+      isFinish: false,
+    };
+  };
+
+  const isClearOfGates = (pt: RoutePoint, distAlongM: number): boolean => {
+    if (distAlongM < MIN_GATE_CLEARANCE_M) return false;
+    if (totalLengthM - distAlongM < MIN_GATE_CLEARANCE_M) return false;
+    if (Math.hypot(pt.x - first.x, pt.z - first.z) < MIN_GATE_CLEARANCE_M) return false;
+    if (!isLoop && Math.hypot(pt.x - last.x, pt.z - last.z) < MIN_GATE_CLEARANCE_M) return false;
+    return true;
+  };
+
   const sourceWps = options?.waypoints && options.waypoints.length >= 4 ? options.waypoints : null;
-  if (sourceWps) {
-    const desiredCount = Math.min(8, Math.max(3, Math.floor(totalLengthM / 850)));
-    const stride = Math.max(1, Math.floor((sourceWps.length - 1) / (desiredCount + 1)));
-    let cpNum = 1;
-    for (let idx = stride; idx < sourceWps.length - 1 && cpNum <= desiredCount; idx += stride) {
-      const prev = sourceWps[Math.max(0, idx - 1)];
-      const cur = sourceWps[idx];
-      const next = sourceWps[Math.min(sourceWps.length - 1, idx + 1)];
-      if (Math.hypot(cur.x - first.x, cur.z - first.z) < 220) continue;
-      if (!isLoop && Math.hypot(cur.x - last.x, cur.z - last.z) < 220) continue;
-      checkpoints.push({
-        index: cpNum++,
-        x: cur.x,
-        z: cur.z,
-        angleDeg: (Math.atan2(next.z - prev.z, next.x - prev.x) * 180) / Math.PI,
-        isFinish: false,
-      });
+  if (sourceWps && totalLengthM >= MIN_GATE_CLEARANCE_M * 2 + 100) {
+    // Precompute cumulative arc distance along waypoints so order is strictly monotonic
+    const wpCum: number[] = [0];
+    for (let i = 1; i < sourceWps.length; i++) {
+      wpCum.push(
+        wpCum[i - 1] +
+          Math.hypot(sourceWps[i].x - sourceWps[i - 1].x, sourceWps[i].z - sourceWps[i - 1].z),
+      );
     }
-  } else if (totalLengthM > 700) {
-    const cpCount = Math.min(6, Math.max(2, Math.floor(totalLengthM / 950)));
-    for (let c = 1; c <= cpCount; c++) {
-      const idx = Math.floor((c / (cpCount + 1)) * (effectiveCount - 1));
-      const prev = getPt(idx - 1);
+    const wpTotal = wpCum[wpCum.length - 1] || totalLengthM;
+    const desiredCount = Math.min(8, Math.max(3, Math.floor(totalLengthM / 850)));
+    const validIndices: number[] = [];
+    for (let idx = 1; idx < sourceWps.length - 1; idx++) {
+      const scaledDist = wpTotal > 1 ? (wpCum[idx] / wpTotal) * totalLengthM : idx * stepM;
+      if (isClearOfGates(sourceWps[idx], scaledDist)) {
+        validIndices.push(idx);
+      }
+    }
+    if (validIndices.length > 0) {
+      const targetCount = Math.min(desiredCount, validIndices.length);
+      const minSpacingM = Math.max(180, (totalLengthM - MIN_GATE_CLEARANCE_M * 2) / (targetCount + 1));
+      let lastDist = -Infinity;
+      let cpNum = 1;
+      for (let slot = 0; slot < targetCount; slot++) {
+        const idealDist =
+          MIN_GATE_CLEARANCE_M +
+          ((slot + 1) / (targetCount + 1)) * (totalLengthM - MIN_GATE_CLEARANCE_M * 2);
+        let bestIdx = -1;
+        let bestErr = Infinity;
+        for (const idx of validIndices) {
+          const d = wpTotal > 1 ? (wpCum[idx] / wpTotal) * totalLengthM : idx * stepM;
+          if (d <= lastDist + Math.min(120, minSpacingM * 0.45)) continue;
+          const err = Math.abs(d - idealDist);
+          if (err < bestErr) {
+            bestErr = err;
+            bestIdx = idx;
+          }
+        }
+        if (bestIdx >= 0) {
+          const d = wpTotal > 1 ? (wpCum[bestIdx] / wpTotal) * totalLengthM : bestIdx * stepM;
+          const prev = sourceWps[Math.max(0, bestIdx - 1)];
+          const cur = sourceWps[bestIdx];
+          const next = sourceWps[Math.min(sourceWps.length - 1, bestIdx + 1)];
+          checkpoints.push(buildCheckpointFromPoint(cpNum++, prev, cur, next, d));
+          lastDist = d;
+        }
+      }
+    }
+  }
+
+  // Fallback for routes without waypoints (GPS / custom tracks) or if waypoints had too few clear points
+  if (checkpoints.length === 0 && totalLengthM >= MIN_GATE_CLEARANCE_M * 2 + 120) {
+    const desiredCount = Math.min(8, Math.max(3, Math.floor(totalLengthM / 850)));
+    const usableSpan = totalLengthM - MIN_GATE_CLEARANCE_M * 2;
+    const count = Math.min(desiredCount, Math.max(1, Math.floor(usableSpan / 180) + 1));
+    let cpNum = 1;
+    let lastDist = -Infinity;
+    for (let c = 1; c <= count; c++) {
+      const targetDist = MIN_GATE_CLEARANCE_M + (c / (count + 1)) * usableSpan;
+      const idx = Math.max(1, Math.min(effectiveCount - 2, Math.round(targetDist / stepM)));
+      const d = idx * stepM;
       const cur = getPt(idx);
-      const next = getPt(idx + 1);
-      checkpoints.push({
-        index: c,
-        x: cur.x,
-        z: cur.z,
-        angleDeg: (Math.atan2(next.z - prev.z, next.x - prev.x) * 180) / Math.PI,
-        isFinish: false,
-      });
+      if (d <= lastDist + 80 || !isClearOfGates(cur, d)) continue;
+      checkpoints.push(buildCheckpointFromPoint(cpNum++, getPt(idx - 1), cur, getPt(idx + 1), d));
+      lastDist = d;
     }
   }
 
   return {
     totalLengthM,
+    directDistanceM,
+    maxSpanM,
     isLoop,
     corners,
     arrows,

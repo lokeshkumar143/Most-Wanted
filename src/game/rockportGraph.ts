@@ -1468,14 +1468,219 @@ export function buildRouteFromNodeIds(
 
 // Build a 100% road-hugging polyline (every single Catmull-Rom curve point!) for accurate map & minimap display
 export function buildSmoothRoutePath(nodeIds: string[], isLoop = false): RoadPoint[] {
-  const dense = buildRouteFromNodeIds(nodeIds, { isLoop, sampleStep: 1 }).map((w) => ({
+  const raw = buildRouteFromNodeIds(nodeIds, { isLoop, sampleStep: 1 }).map((w) => ({
     x: w.x,
     z: w.z,
   }));
+  const dense: RoadPoint[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const p = raw[i];
+    const prev = dense[dense.length - 1];
+    if (!prev || Math.hypot(p.x - prev.x, p.z - prev.z) > 0.05) {
+      dense.push(p);
+    }
+  }
   if (isLoop && dense.length >= 2) {
-    dense.push({ x: dense[0].x, z: dense[0].z });
+    const first = dense[0];
+    const last = dense[dense.length - 1];
+    if (Math.hypot(first.x - last.x, first.z - last.z) > 0.05) {
+      dense.push({ x: first.x, z: first.z });
+    }
   }
   return dense;
+}
+
+/**
+ * Resamples a road-following polyline at a uniform arc-length interval (default 1 m)
+ * along every segment with continuous joins and zero duplicate points.
+ */
+export function resampleRoadPolyline(points: RoadPoint[], stepM = 1): RoadPoint[] {
+  if (points.length < 2) return points.slice();
+  const safeStep = Math.max(0.25, stepM);
+  const out: RoadPoint[] = [{ x: points[0].x, z: points[0].z }];
+  let carry = 0;
+
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+    if (segLen < 1e-4) continue;
+    let d = safeStep - carry;
+    while (d <= segLen) {
+      const t = d / segLen;
+      out.push({
+        x: a.x + (b.x - a.x) * t,
+        z: a.z + (b.z - a.z) * t,
+      });
+      d += safeStep;
+    }
+    carry = segLen - (d - safeStep);
+  }
+
+  const last = points[points.length - 1];
+  const prev = out[out.length - 1];
+  if (Math.hypot(last.x - prev.x, last.z - prev.z) > 0.05) {
+    out.push({ x: last.x, z: last.z });
+  }
+  return out;
+}
+
+/**
+ * Walks each edge's spline between consecutive node IDs (reversing when traversed
+ * backwards) and samples every 1 m along the road centerline with continuous joins.
+ */
+export function buildExact1mRouteFromNodeIds(nodeIds: string[], isLoop = false): RoadPoint[] {
+  const smooth = buildSmoothRoutePath(nodeIds, isLoop);
+  return resampleRoadPolyline(smooth, 1);
+}
+
+export interface OrderedRouteStreet {
+  streetName: string;
+  edgeId: string;
+  district: BiomeId;
+  lengthM: number;
+  startDistM: number;
+  centerX: number;
+  centerZ: number;
+  isHighway: boolean;
+  isBridge: boolean;
+  isTunnel: boolean;
+}
+
+/**
+ * Extracts the ordered list of consecutive streets traversed by a road-following route,
+ * merging consecutive samples on the same street and ignoring brief intersection jitter.
+ */
+export function extractOrderedRouteStreets(points: RoadPoint[]): OrderedRouteStreet[] {
+  if (points.length < 2) return [];
+  const sampled = resampleRoadPolyline(points, 25);
+  const result: OrderedRouteStreet[] = [];
+  let accumM = 0;
+
+  for (let i = 0; i < sampled.length; i++) {
+    if (i > 0) {
+      accumM += Math.hypot(sampled[i].x - sampled[i - 1].x, sampled[i].z - sampled[i - 1].z);
+    }
+    const p = sampled[i];
+    const proj = projectOntoRoadNetwork(p.x, p.z, true);
+    const edge = EDGE_BY_ID[proj.edgeId];
+    if (!edge || !edge.streetName) continue;
+
+    const last = result[result.length - 1];
+    if (last && last.streetName === edge.streetName) {
+      last.lengthM = Math.max(last.lengthM, accumM - last.startDistM);
+      if (last.lengthM > 0 && Math.abs((accumM - last.startDistM) - last.lengthM * 0.5) < 40) {
+        last.centerX = p.x;
+        last.centerZ = p.z;
+      }
+      last.isHighway = last.isHighway || edge.isHighway;
+      last.isBridge = last.isBridge || edge.isBridge;
+      last.isTunnel = last.isTunnel || !!edge.isTunnel;
+    } else {
+      result.push({
+        streetName: edge.streetName,
+        edgeId: edge.id,
+        district: getBiomeAt(p.x, p.z),
+        lengthM: i > 0 ? 25 : 0,
+        startDistM: accumM,
+        centerX: p.x,
+        centerZ: p.z,
+        isHighway: edge.isHighway,
+        isBridge: edge.isBridge,
+        isTunnel: !!edge.isTunnel,
+      });
+    }
+  }
+
+  // Collapse tiny single-sample intersection glitches (A -> B (<35m) -> A)
+  const cleaned: OrderedRouteStreet[] = [];
+  for (let i = 0; i < result.length; i++) {
+    const cur = result[i];
+    const prev = cleaned[cleaned.length - 1];
+    const next = result[i + 1];
+    if (prev && next && prev.streetName === next.streetName && cur.lengthM <= 35) {
+      continue;
+    }
+    if (prev && prev.streetName === cur.streetName) {
+      prev.lengthM += cur.lengthM;
+      continue;
+    }
+    cleaned.push({ ...cur });
+  }
+  return cleaned;
+}
+
+export interface SnappedTraceRoute {
+  snappedAnchors: Array<{ x: number; z: number; streetName: string; edgeId: string }>;
+  routePoints: RoadPoint[];
+  totalLengthM: number;
+  streetNames: string[];
+}
+
+/**
+ * Snaps user-clicked Trace Route points to the nearest open Fairhaven road (never
+ * the closed escape bridge) and connects consecutive clicks via Dijkstra shortest path.
+ */
+export function buildSnappedTraceRoute(
+  rawClicks: RoadPoint[],
+  isLoop = false,
+): SnappedTraceRoute {
+  const snappedAnchors = rawClicks.map((pt) => {
+    const pr = projectOntoRoadNetwork(pt.x, pt.z, false);
+    return {
+      x: Math.round(pr.closestX * 10) / 10,
+      z: Math.round(pr.closestZ * 10) / 10,
+      streetName: getStreetNameForEdge(pr.edgeId),
+      edgeId: pr.edgeId,
+    };
+  });
+
+  if (snappedAnchors.length < 2) {
+    return {
+      snappedAnchors,
+      routePoints: snappedAnchors.map((a) => ({ x: a.x, z: a.z })),
+      totalLengthM: 0,
+      streetNames: snappedAnchors.map((a) => a.streetName).filter(Boolean),
+    };
+  }
+
+  const combined: RoadPoint[] = [];
+  const streetNames: string[] = [];
+  let totalLengthM = 0;
+
+  const legCount = isLoop && snappedAnchors.length >= 3 ? snappedAnchors.length : snappedAnchors.length - 1;
+  for (let i = 0; i < legCount; i++) {
+    const a = snappedAnchors[i];
+    const b = snappedAnchors[(i + 1) % snappedAnchors.length];
+    const leg = computeExactRoadRoute(a.x, a.z, b.x, b.z, false);
+    totalLengthM += leg.totalLengthM;
+    for (const s of leg.streetNames) {
+      if (s && streetNames[streetNames.length - 1] !== s) {
+        streetNames.push(s);
+      }
+    }
+    for (const pt of leg.points) {
+      const prev = combined[combined.length - 1];
+      if (!prev || Math.hypot(pt.x - prev.x, pt.z - prev.z) > 0.25) {
+        combined.push(pt);
+      }
+    }
+  }
+
+  if (isLoop && snappedAnchors.length >= 3 && combined.length >= 2) {
+    const first = combined[0];
+    const last = combined[combined.length - 1];
+    if (Math.hypot(first.x - last.x, first.z - last.z) > 0.25) {
+      combined.push({ x: first.x, z: first.z });
+    }
+  }
+
+  return {
+    snappedAnchors,
+    routePoints: combined,
+    totalLengthM,
+    streetNames,
+  };
 }
 
 export function getNearestRoadNode(x: number, z: number, allowEscapeBridge = false): RockportNode {
