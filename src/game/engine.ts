@@ -86,6 +86,11 @@ import {
   type ShelterBayCollider,
 } from './world';
 import { RAILWAY_STATION_POS } from './railwaySystem';
+import {
+  FAIRHAVEN_POLICE_STATIONS,
+  getNearestPoliceStation,
+  getPoliceStationById,
+} from './policeStations';
 
 // Module-level reusable math helpers (zero GC inside animation loop)
 const _v3A = new THREE.Vector3();
@@ -551,6 +556,9 @@ export class MostWantedEngine {
   private lastKnownZ = 0;
   private helicopter: ReturnType<typeof buildPoliceHelicopter>;
   private heliActive = false;
+  private stationDispatchCooldown = 0;
+  private racePursuitPhase: 'objective' | 'evade' = 'objective';
+  private activeDispatchPrecinctName = '';
 
   // Civilian traffic, roaming Fairhaven PD Patrols, Roaming Blacklist Rivals & Live Road Accident Scenes
   private traffic: TrafficCar[] = [];
@@ -1799,6 +1807,10 @@ export class MostWantedEngine {
     } else {
       this.garageBaseRingColor.setHex(0x00f0ff);
     }
+    this.garageBodyPulse = 0;
+    this.garageAeroPulse = 0;
+    this.garageWheelShowcase = 0;
+    this.garagePerfRev = 0;
     if (cue) {
       this.triggerGarageFeedback(cue, visuals.underglowColor || visuals.paintColor);
     }
@@ -1854,7 +1866,7 @@ export class MostWantedEngine {
         break;
       case 'carSwitch':
         this.garageCarDrop = 1.0;
-        this.garageBodyPulse = 0.45;
+        this.garageBodyPulse = 0;
         break;
     }
   }
@@ -2123,6 +2135,10 @@ export class MostWantedEngine {
 
   private recomputeDynamicRoute() {
     if (this.currentRace) {
+      if (this.currentRace.type === 'bountyRun' || this.currentRace.type === 'takedown') {
+        this.cachedRoutePoints = [];
+        return;
+      }
       const pts = this.currentRace.routePoints ?? this.currentRace.waypoints;
       this.cachedRoutePoints = pts.map((w) => ({ x: w.x, z: w.z }));
       return;
@@ -3135,16 +3151,30 @@ export class MostWantedEngine {
 
     const triggerStandoff = Boolean(bossRival && (event.isBossEvent || event.isPrologueRazor));
 
+    const isPursuitRace = event.type === 'bountyRun' || event.type === 'takedown';
+    this.racePursuitPhase = 'objective';
+    this.activeDispatchPrecinctName = '';
+
     const startWp = event.waypoints[0];
-    const nextWp = event.waypoints[1];
-    const startHeading = Math.atan2(nextWp.x - startWp.x, nextWp.z - startWp.z);
+    const nextWp = event.waypoints[1] ?? event.waypoints[0];
+    const stationDef = event.stationId ? getPoliceStationById(event.stationId) : undefined;
+    const startHeading = stationDef
+      ? stationDef.yaw
+      : Math.atan2(nextWp.x - startWp.x, nextWp.z - startWp.z);
     const rightX = Math.cos(startHeading);
     const rightZ = -Math.sin(startHeading);
     const fwdX = Math.sin(startHeading);
     const fwdZ = Math.cos(startHeading);
 
-    // Side-by-side dramatic starting grid for Blacklist Boss Showdowns!
-    if (triggerStandoff) {
+    // Side-by-side dramatic starting grid for Blacklist Boss Showdowns; street launch outside PD precinct for Bounty Run / Takedown!
+    if (isPursuitRace && stationDef) {
+      this.teleportTo(
+        stationDef.roadX + Math.sin(startHeading) * 18,
+        stationDef.roadZ + Math.cos(startHeading) * 18,
+        startHeading,
+      );
+      this.activeDispatchPrecinctName = stationDef.name;
+    } else if (triggerStandoff) {
       this.teleportTo(startWp.x - rightX * 2.35, startWp.z - rightZ * 2.35, startHeading);
     } else {
       this.teleportTo(startWp.x, startWp.z, startHeading);
@@ -3219,6 +3249,8 @@ export class MostWantedEngine {
       timeTrial: 'GOLD SECTOR TIME TRIAL',
       endurance: 'FAIRHAVEN ENDURANCE',
       duel: '1V1 HEAD-TO-HEAD DUEL',
+      bountyRun: 'POLICE BOUNTY RUN',
+      takedown: 'POLICE TAKEDOWN BLAST',
     };
     const districtLabel =
       event.district === 'downtown'
@@ -3297,9 +3329,13 @@ export class MostWantedEngine {
                       ? 'Solo clock attack across Fairhaven sectors—keep every split green to beat Gold Target.'
                       : event.type === 'endurance'
                         ? 'Multi-district marathon across Fairhaven City—manage Nitrous and survive dense highway traffic.'
-                        : event.type === 'duel'
-                          ? 'One-on-one street outrun—pull clear and break your rival on the Fairhaven asphalt.'
-                          : 'Engines live on the Fairhaven grid. Claim the apex out of turn one.',
+                          : event.type === 'duel'
+                            ? 'One-on-one street outrun—pull clear and break your rival on the Fairhaven asphalt.'
+                            : event.type === 'bountyRun'
+                              ? `Scramble units from ${(stationDef?.name ?? 'Fairhaven PD')}, rack up ${(event.targetBounty ?? 5000).toLocaleString()} Bounty, then evade or dock in a Safehouse!`
+                              : event.type === 'takedown'
+                                ? `Ram, shunt, or drop Pursuit Breakers onto ${event.targetTakedowns ?? 2} Fairhaven PD cruisers from ${(stationDef?.name ?? 'Fairhaven PD')}, then escape before time expires!`
+                                : 'Engines live on the Fairhaven grid. Claim the apex out of turn one.',
           stakesLabel: `$${purse.toLocaleString()} PURSE · +${bounty.toLocaleString()} BOUNTY`,
           eventName: event.name,
           eventTypeLabel: eventTypeLabels[event.type],
@@ -3311,12 +3347,20 @@ export class MostWantedEngine {
       this.standoffRival = null;
     }
 
+    if (isPursuitRace) {
+      // Launch immediately with precinct interceptors scrambling from the nearby Fairhaven Police Station!
+      this.standoffTimer = 0;
+      this.standoffRival = null;
+      this.raceTimeRemaining = event.startTimeLimit ?? 180;
+      this.dispatchPursuitFromStation(event.stationId, event.startHeat ?? 2);
+    }
+
     this.recomputeDynamicRoute();
     this.updateCheckpointGateMesh();
     this.viewMode = 'playing';
     this.sound.unlock();
-    this.sound.setMusicMood('race', true);
-    if (this.standoffTimer <= 0) {
+    this.sound.setMusicMood(isPursuitRace ? 'pursuit' : 'race', true);
+    if (this.standoffTimer <= 0 && !isPursuitRace) {
       this.showBanner(
         event.type === 'drag'
           ? 'DRAG RACE — SHIFT UP [E] IN GREEN RPM ZONE'
@@ -3668,6 +3712,88 @@ export class MostWantedEngine {
     this.broadcastRadio(RADIO_LINES[Math.min(RADIO_LINES.length - 1, this.heatLevel - 1)]);
     this.syncPoliceUnitCount();
     this.sound.setMusicMood('pursuit', true);
+  }
+
+  public dispatchPursuitFromStation(stationId?: string, initialHeat = 2) {
+    const station =
+      (stationId ? getPoliceStationById(stationId) : undefined) ??
+      getNearestPoliceStation(this.px, this.pz);
+    this.activeDispatchPrecinctName = station.name;
+    this.triggerPursuit(initialHeat);
+
+    // Position the first two interceptors scrambling right out of the dispatching precinct bay (or nearby road vector)
+    const distToStation = Math.hypot(this.px - station.roadX, this.pz - station.roadZ);
+    const spawnOriginX = distToStation < 260 ? station.roadX : this.px - Math.sin(this.pHeading) * 62;
+    const spawnOriginZ = distToStation < 260 ? station.roadZ : this.pz - Math.cos(this.pHeading) * 62;
+    const snap = projectOntoRoadNetwork(spawnOriginX, spawnOriginZ, false);
+    const roadH = Math.atan2(snap.dirX, snap.dirZ);
+    const rX = Math.cos(roadH);
+    const rZ = -Math.sin(roadH);
+
+    for (let i = 0; i < Math.min(2, this.policeUnits.length); i++) {
+      const cop = this.policeUnits[i];
+      const side = i === 0 ? -3.4 : 3.4;
+      const stagger = i === 0 ? -8 : 10;
+      cop.x = snap.closestX + rX * side + snap.dirX * stagger;
+      cop.z = snap.closestZ + rZ * side + snap.dirZ * stagger;
+      cop.heading = Math.atan2(this.px - cop.x, this.pz - cop.z);
+      cop.speed = 32;
+      const copY = this.customTrack ? 0 : getRockportGroundHeight(cop.x, cop.z);
+      cop.rig.group.position.set(cop.x, copY, cop.z);
+      cop.rig.group.rotation.set(0, cop.heading, 0);
+    }
+
+    const msg = `FAIRHAVEN PD · ${station.name.toUpperCase()} DISPATCHING INTERCEPTORS!`;
+    this.broadcastRadio(msg);
+    this.showBanner(msg, 'red', 3.4);
+  }
+
+  private triggerPoliceTakedownExplosion(cop: PoliceUnit, copY: number, reasonLabel: string) {
+    cop.disabled = true;
+    cop.disableTimer = 18;
+    cop.speed = 0;
+    this.copsDisabled++;
+    this.pursuitCost += 3400;
+    this.pursuitBounty += 2200 * this.heatLevel;
+
+    // Spin & tilt the blasted cruiser visibly so the impact cam looks explosive
+    const spinSign = Math.random() < 0.5 ? 1 : -1;
+    cop.heading += spinSign * 1.15;
+    cop.rig.group.rotation.y = cop.heading;
+    cop.rig.group.rotation.z = spinSign * 0.28;
+
+    // Multi-layered fiery explosion + sparks + blast smoke + red debris
+    this.emitParticles(cop.x, copY + 1.05, cop.z, 24, 0xff5500, 14, 0.85);
+    this.emitParticles(cop.x, copY + 1.2, cop.z, 22, 0xfef08a, 18, 0.55);
+    this.emitParticles(cop.x, copY + 1.5, cop.z, 14, 0x1e293b, 9, 1.15);
+    this.emitParticles(cop.x, copY + 0.9, cop.z, 12, 0xef4444, 15, 0.65);
+
+    this.sound.playImpact(1.0);
+    this.sound.playBassImpact(1.0);
+    this.hitstopSec = 0.055;
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.85);
+    this.postFx?.triggerImpactFlash(0.92);
+
+    const takedownSub =
+      this.currentRace?.type === 'takedown'
+        ? `TAKEDOWNS: ${this.copsDisabled} / ${this.currentRace.targetTakedowns ?? 2} · +${(2200 * this.heatLevel).toLocaleString()} BOUNTY`
+        : `+${(2200 * this.heatLevel).toLocaleString()} BOUNTY · +$3,400 COST TO STATE`;
+
+    this.triggerDirectorCut({
+      kind: 'takedown',
+      duration: 1.45,
+      targetTimeScale: 0.35,
+      focusX: cop.x,
+      focusY: copY + 1.05,
+      focusZ: cop.z,
+      focusHeading: this.pHeading,
+      label: reasonLabel,
+      subtitle: takedownSub,
+      letterbox: true,
+      priority: 'high',
+    });
+
+    this.showBanner(`${reasonLabel}! ${takedownSub}`, 'amber', 2.4);
   }
 
   public cancelCurrentActivity() {
@@ -4942,14 +5068,21 @@ export class MostWantedEngine {
 
         let knockedOut = 0;
         for (const cop of this.policeUnits) {
-          if (!cop.disabled && Math.hypot(cop.x - pb.x, cop.z - pb.z) < 42) {
+          if (!cop.disabled && Math.hypot(cop.x - pb.x, cop.z - pb.z) < 48) {
+            const cY = this.customTrack ? 0 : getRockportGroundHeight(cop.x, cop.z);
             cop.disabled = true;
             cop.disableTimer = 18;
             cop.speed = 0;
+            cop.heading += (knockedOut % 2 === 0 ? 1 : -1) * 1.1;
+            cop.rig.group.rotation.y = cop.heading;
+            cop.rig.group.rotation.z = (knockedOut % 2 === 0 ? 1 : -1) * 0.25;
+            this.emitParticles(cop.x, cY + 1.05, cop.z, 18, 0xff5500, 14, 0.8);
+            this.emitParticles(cop.x, cY + 1.2, cop.z, 16, 0xfef08a, 16, 0.5);
             this.copsDisabled++;
             knockedOut++;
           }
         }
+        if (knockedOut > 0) this.sound.playBassImpact(1.0);
         this.pursuitBreakersTriggered++;
         this.pursuitCost += 4500 + knockedOut * 3000;
         this.pursuitBounty += 2500 + knockedOut * 2500;
@@ -5608,6 +5741,40 @@ export class MostWantedEngine {
         break;
       }
     }
+
+    // Fairhaven Police Station automatic high-speed dispatch trigger!
+    if (this.stationDispatchCooldown > 0) {
+      this.stationDispatchCooldown = Math.max(0, this.stationDispatchCooldown - dt);
+    }
+    if (
+      showPatrols &&
+      !this.customTrack &&
+      this.viewMode === 'playing' &&
+      this.stationDispatchCooldown <= 0 &&
+      Math.abs(this.pSpeed) > 30
+    ) {
+      for (const st of FAIRHAVEN_POLICE_STATIONS) {
+        const dSt = Math.hypot(this.px - st.x, this.pz - st.z);
+        if (dSt < st.dispatchRadiusM) {
+          this.stationDispatchCooldown = 25;
+          this.dispatchPursuitFromStation(st.id, Math.max(1, this.activeCar.heatLevel));
+          this.triggerDirectorCut({
+            kind: 'police_spot',
+            duration: 1.9,
+            targetTimeScale: 0.35,
+            focusX: st.roadX,
+            focusY: getRockportGroundHeight(st.roadX, st.roadZ) + 1.2,
+            focusZ: st.roadZ,
+            focusHeading: st.yaw,
+            label: st.shortName.toUpperCase(),
+            subtitle: `HIGH-SPEED VIOLATION NEAR ${st.name.toUpperCase()} — UNITS SCRAMBLING!`,
+            letterbox: true,
+            priority: 'high',
+          });
+          break;
+        }
+      }
+    }
   }
 
   private updateTraffic(dt: number) {
@@ -5716,8 +5883,10 @@ export class MostWantedEngine {
   }
 
   private updateCheckpointGateMesh() {
-    if (!this.currentRace) {
+    if (!this.currentRace || this.currentRace.type === 'bountyRun' || this.currentRace.type === 'takedown') {
       this.checkpointGateMesh.visible = false;
+      this.nextChevronWallMesh.visible = false;
+      this.secondChevronWallMesh.visible = false;
       return;
     }
     const wps = this.currentRace.waypoints;
@@ -6113,6 +6282,41 @@ export class MostWantedEngine {
       } else {
         this.raceDragBlowoutRisk = Math.max(0, this.raceDragBlowoutRisk - dt * 0.16);
       }
+    }
+
+    // Precinct-Dispatched Police Bounty Run & Takedown Blast Events!
+    if (ev.type === 'bountyRun' || ev.type === 'takedown') {
+      this.raceTimeRemaining -= dt;
+      if (this.raceTimeRemaining <= 0) {
+        this.endPursuitSilently();
+        this.finishRace(
+          false,
+          ev.type === 'bountyRun'
+            ? `Time expired! Collected ${Math.round(this.pursuitBounty).toLocaleString()} / ${(ev.targetBounty ?? 5000).toLocaleString()} Bounty.`
+            : `Time expired! Disabled ${this.copsDisabled} / ${ev.targetTakedowns ?? 2} Fairhaven PD cruisers.`,
+        );
+        return;
+      }
+
+      const targetMet =
+        ev.type === 'bountyRun'
+          ? this.pursuitBounty >= (ev.targetBounty ?? 5000)
+          : this.copsDisabled >= (ev.targetTakedowns ?? 2);
+
+      if (targetMet && this.racePursuitPhase === 'objective') {
+        this.racePursuitPhase = 'evade';
+        this.sound.playChime('victory');
+        this.showBanner(
+          'OBJECTIVE MET! EVADE FAIRHAVEN PD OR SLIP INTO A SAFEHOUSE TO BANK & WIN!',
+          'emerald',
+          4.2,
+        );
+      }
+
+      if (this.racePursuitPhase === 'objective' && this.pursuitStage === 'none') {
+        this.dispatchPursuitFromStation(ev.stationId, ev.startHeat ?? 2);
+      }
+      return;
     }
 
     // Tollbooth countdown
@@ -6777,6 +6981,7 @@ export class MostWantedEngine {
           cop.z = snap.closestZ + rZ * clampedLane;
           cop.heading = Math.atan2(this.px - cop.x, this.pz - cop.z);
           cop.speed = 24;
+          cop.rig.group.rotation.z = 0;
         }
         continue;
       }
@@ -6882,28 +7087,32 @@ export class MostWantedEngine {
       const dist = Math.hypot(this.px - cop.x, this.pz - cop.z);
       if (dist < closestCopDist) closestCopDist = dist;
 
-      // Cop vs Player ramming / takedown
-      if (dist < 3.6 && Math.abs(this.py - copY) < 1.8 && cop.hitCooldown <= 0) {
-        cop.hitCooldown = 0.8;
-        const playerFaster = Math.abs(this.pSpeed) > cop.speed * 0.85;
-        this.sound.playImpact(0.75);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
-        this.postFx?.triggerImpactFlash(0.6);
-        this.emitParticles((this.px + cop.x) * 0.5, copY + 0.9, (this.pz + cop.z) * 0.5, 9, 0xf59e0b, 10, 0.35);
+      // Cop vs Player ramming / takedown blast!
+      if (dist < 3.85 && Math.abs(this.py - copY) < 1.8 && cop.hitCooldown <= 0) {
+        cop.hitCooldown = 0.75;
+        const playerSpeedAbs = Math.abs(this.pSpeed);
+        const playerFaster = playerSpeedAbs > cop.speed * 0.78;
+        const canDisableRhino = cop.kind !== 'rhino' || playerSpeedAbs > 42;
+        const nearEdgeShunt =
+          playerSpeedAbs > 18 &&
+          projectOntoRoadNetwork(cop.x, cop.z, false).dist >
+            projectOntoRoadNetwork(cop.x, cop.z, false).edgeHalfWidth - 3.2;
 
-        if (playerFaster && cop.kind !== 'rhino' && Math.abs(this.pSpeed) > 26) {
-          cop.disabled = true;
-          cop.disableTimer = 16;
-          this.copsDisabled++;
-          this.pursuitCost += 2800;
-          this.pursuitBounty += 1600 * this.heatLevel;
-          this.hitstopSec = 0.04;
-          this.showBanner('POLICE VEHICLE DISABLED!', 'amber', 1.8);
+        if ((playerFaster && playerSpeedAbs > 22 && canDisableRhino) || nearEdgeShunt) {
+          this.triggerPoliceTakedownExplosion(
+            cop,
+            copY,
+            nearEdgeShunt ? 'WALL SHUNT TAKEDOWN' : 'PD CRUISER BLASTED',
+          );
         } else {
           // Cop slams player
-          this.pSpeed *= 0.76;
+          this.sound.playImpact(0.75);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
+          this.postFx?.triggerImpactFlash(0.6);
+          this.emitParticles((this.px + cop.x) * 0.5, copY + 0.9, (this.pz + cop.z) * 0.5, 9, 0xf59e0b, 10, 0.35);
+          this.pSpeed *= 0.78;
           this.pursuitCost += 950;
-          this.pursuitBounty += 400;
+          this.pursuitBounty += 450;
         }
       }
     }
@@ -7188,11 +7397,39 @@ export class MostWantedEngine {
       milestonesCompleted: [],
     };
 
+    const activeRace = this.currentRace;
     const challenge = this.currentChallenge;
     this.endPursuitSilently();
 
     if (escaped) this.sound.playChime('victory');
     else this.sound.playImpact(1.0);
+
+    // Handle active Bounty Run / Police Takedown Blacklist events cleanly
+    if (activeRace && (activeRace.type === 'bountyRun' || activeRace.type === 'takedown')) {
+      const metObjective =
+        escaped &&
+        (activeRace.type === 'bountyRun'
+          ? result.bountyEarned >= (activeRace.targetBounty ?? 5000) || this.racePursuitPhase === 'evade'
+          : result.copsDisabled >= (activeRace.targetTakedowns ?? 2) || this.racePursuitPhase === 'evade');
+      if (!escaped) {
+        this.teleportTo(SAFEHOUSE_POS.x, SAFEHOUSE_POS.z, getOutgoingHeadingFromNode('rw_safehouse'));
+      }
+      // Credit pursuit stats & milestones to career alongside the race victory!
+      if (escaped && result.bountyEarned > 0) {
+        this.callbacks.onPursuitEnd(result);
+      }
+      this.finishRace(
+        metObjective,
+        metObjective
+          ? activeRace.type === 'bountyRun'
+            ? `Banked ${result.bountyEarned.toLocaleString()} Police Bounty and escaped Fairhaven PD!`
+            : `Blasted ${result.copsDisabled} Fairhaven PD cruisers and escaped cleanly!`
+          : escaped
+            ? 'Escaped Fairhaven PD before completing the pursuit objective!'
+            : 'Busted by Fairhaven PD during pursuit event!',
+      );
+      return;
+    }
 
     // Check if Challenge Series mission was active
     if (challenge && !this.isFinalEscape) {
@@ -8209,6 +8446,18 @@ export class MostWantedEngine {
         lookZ = this.pz + fwdZ * 2.2;
         cutFov = 54;
         cutRoll = THREE.MathUtils.degToRad(3.2 * Math.sin(p * Math.PI));
+      } else if (cut.kind === 'takedown') {
+        // Dramatic low-angle 0.35x slow-mo Takedown Impact Cam orbiting the exploding PD cruiser!
+        const sideSign = cut.orbitAngle >= 0 ? 1 : -1;
+        const orbit = sideSign * THREE.MathUtils.lerp(0.65, 1.35, p);
+        targetCamX = cut.focusX + Math.sin(cut.focusHeading + orbit) * 7.6;
+        targetCamY = cut.focusY + THREE.MathUtils.lerp(0.7, 1.45, p);
+        targetCamZ = cut.focusZ + Math.cos(cut.focusHeading + orbit) * 7.6;
+        lookX = THREE.MathUtils.lerp(cut.focusX, this.px, p * 0.32);
+        lookY = cut.focusY + 0.25;
+        lookZ = THREE.MathUtils.lerp(cut.focusZ, this.pz, p * 0.32);
+        cutFov = THREE.MathUtils.lerp(42, 50, p);
+        cutRoll = sideSign * THREE.MathUtils.degToRad(6.2 * (1 - p * 0.55));
       } else if (cut.kind === 'breaker' || cut.kind === 'roadblock' || cut.kind === 'billboard') {
         // Low angled dynamic impact cam framing the player blasting through the obstacle & flying debris!
         const sideSign = cut.orbitAngle >= 0 ? 1 : -1;
@@ -8816,6 +9065,15 @@ export class MostWantedEngine {
           label: tm.label,
         });
       }
+      for (const pd of FAIRHAVEN_POLICE_STATIONS) {
+        minimap.push({
+          x: pd.x,
+          z: pd.z,
+          heading: pd.yaw,
+          kind: 'police_station',
+          label: pd.shortName,
+        });
+      }
     }
     if (this.isFinalEscape) {
       minimap.push({ x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, heading: 0, kind: 'bridge' });
@@ -8921,6 +9179,19 @@ export class MostWantedEngine {
         bossRivalName: ev?.bossRank
           ? BLACKLIST_RIVALS.find((r) => r.rank === ev.bossRank)?.name
           : undefined,
+        bountyTarget: ev?.type === 'bountyRun' ? (ev.targetBounty ?? 5000) : undefined,
+        bountyCurrent: ev?.type === 'bountyRun' ? Math.round(this.pursuitBounty) : undefined,
+        takedownsDone: ev?.type === 'takedown' ? this.copsDisabled : undefined,
+        takedownsTarget: ev?.type === 'takedown' ? (ev.targetTakedowns ?? 2) : undefined,
+        pursuitEventPhase:
+          ev?.type === 'bountyRun' || ev?.type === 'takedown'
+            ? this.racePursuitPhase
+            : undefined,
+        dispatchPrecinctName:
+          ev?.type === 'bountyRun' || ev?.type === 'takedown'
+            ? this.activeDispatchPrecinctName ||
+              (ev.stationId ? getPoliceStationById(ev.stationId)?.name : undefined)
+            : undefined,
       };
     }
 

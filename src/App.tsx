@@ -1520,8 +1520,10 @@ export default function App() {
   const handleStartPursuit = useCallback(() => {
     setOverlay({ kind: 'playing' });
     engineRef.current?.sound.unlock();
-    engineRef.current?.triggerPursuit(Math.max(1, getActiveCar(careerRef.current).heatLevel));
-    engineRef.current?.showBanner('POLICE PURSUIT INITIATED!', 'red', 2.4);
+    engineRef.current?.dispatchPursuitFromStation(
+      undefined,
+      Math.max(1, getActiveCar(careerRef.current).heatLevel),
+    );
   }, []);
 
   const handleResetCareer = useCallback(() => {
@@ -1724,7 +1726,16 @@ export default function App() {
             setOverlay({ kind: 'playing' });
           }}
           onPreviewRivalCar={(spec, visuals) => {
-            engineRef.current?.previewVehicle(spec, visuals);
+            engineRef.current?.previewVehicle(spec, visuals, undefined, 'carSwitch');
+            engineRef.current?.setGarageCameraAngle('orbit');
+            engineRef.current?.setGarageAutoRotate(true);
+          }}
+          onOrbitShowcase={(deltaYaw, deltaPitch) => {
+            engineRef.current?.orbitGarageBy(deltaYaw, deltaPitch);
+          }}
+          onResetShowcaseOrbit={() => {
+            engineRef.current?.setGarageCameraAngle('orbit');
+            engineRef.current?.setGarageAutoRotate(true);
           }}
           onBossUnlockedSound={() => engineRef.current?.playBossUnlock()}
           onUiHover={() => engineRef.current?.playUiTick()}

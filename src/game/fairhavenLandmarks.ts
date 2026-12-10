@@ -11,6 +11,7 @@ import {
   getContainerTexture,
   getHighwaySignTexture,
 } from './textures';
+import { FAIRHAVEN_POLICE_STATIONS } from './policeStations';
 import type { DistrictId } from './types';
 
 export interface FairhavenServiceStation {
@@ -474,40 +475,221 @@ export function buildFairhavenMetropolisLandmarks(
     }
   }
 
-  // 2B. Fairhaven Police Department Headquarters (FPD Precinct 1)
+  // 2B. All 3 Fairhaven Police Stations (Central PD HQ, Harbor Precinct, Hillside Patrol Station)
+  // Built with blue/white precinct signage, illuminated dispatch bays, rooftop comms tower,
+  // and parked Fairhaven PD patrol interceptors ready to scramble.
   {
-    const plot = findClearRoadsidePlot('dt_north_entry', 29, 44, -1, isPointInRockportWater);
-    if (plot) {
+    const whiteTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.42,
+      metalness: 0.25,
+    });
+    const cruiserBodyWhiteMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      roughness: 0.28,
+      metalness: 0.45,
+    });
+    const cruiserBodyBlackMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.3,
+      metalness: 0.55,
+    });
+    const cruiserGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.12,
+      metalness: 0.85,
+    });
+    const wheelMat = new THREE.MeshStandardMaterial({
+      color: 0x090b10,
+      roughness: 0.82,
+      metalness: 0.15,
+    });
+    const redLightbarMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const blueLightbarMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const bayFloorGlowMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.72,
+    });
+    const bayInteriorMat = new THREE.MeshStandardMaterial({
+      color: 0x0b1628,
+      emissive: 0x1d4ed8,
+      emissiveIntensity: 0.55,
+      roughness: 0.5,
+      metalness: 0.3,
+    });
+
+    const buildParkedInterceptor = (): THREE.Group => {
+      const car = new THREE.Group();
+      const lowerHull = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.56, 4.65), cruiserBodyBlackMat);
+      lowerHull.position.set(0, 0.54, 0);
+      const doorBand = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.52, 2.05), cruiserBodyWhiteMat);
+      doorBand.position.set(0, 0.56, 0.05);
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.52, 2.15), cruiserBodyWhiteMat);
+      cabin.position.set(0, 1.04, -0.15);
+      const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.44, 2.22), cruiserGlassMat);
+      windshield.position.set(0, 1.02, -0.15);
+      const pushBar = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.42, 0.22), steelDarkMat);
+      pushBar.position.set(0, 0.48, 2.38);
+
+      // Red & Blue Roof Lightbar
+      const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.12, 0.34), steelDarkMat);
+      barBase.position.set(0, 1.34, -0.05);
+      const barRed = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.15, 0.28), redLightbarMat);
+      barRed.position.set(-0.32, 1.36, -0.05);
+      const barBlue = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.15, 0.28), blueLightbarMat);
+      barBlue.position.set(0.32, 1.36, -0.05);
+
+      // Headlights & Taillights
+      const hlMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+      for (const sx of [-0.68, 0.68]) {
+        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.08), hlMat);
+        hl.position.set(sx, 0.62, 2.34);
+        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 0.08), redLightbarMat);
+        tl.position.set(sx, 0.64, -2.34);
+        car.add(hl, tl);
+      }
+
+      // 4 Grounded Wheels
+      for (const wx of [-0.98, 0.98]) {
+        for (const wz of [-1.42, 1.42]) {
+          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.26, 10), wheelMat);
+          wheel.rotation.z = Math.PI * 0.5;
+          wheel.position.set(wx, 0.35, wz);
+          car.add(wheel);
+        }
+      }
+
+      car.add(lowerHull, doorBand, cabin, windshield, pushBar, barBase, barRed, barBlue);
+      return car;
+    };
+
+    for (const station of FAIRHAVEN_POLICE_STATIONS) {
       const g = new THREE.Group();
-      g.position.set(plot.x, getGroundHeight(plot.x, plot.z), plot.z);
-      g.rotation.y = plot.yaw;
+      const baseY = getGroundHeight(station.x, station.z);
+      g.position.set(station.x, baseY, station.z);
+      g.rotation.y = station.yaw;
 
-      const precinctBase = new THREE.Mesh(new THREE.BoxGeometry(42, 18, 26), darkConcreteMat);
-      precinctBase.position.set(0, 9, -4);
-      const upperWing = new THREE.Mesh(new THREE.BoxGeometry(30, 14, 18), glassTowerMat);
-      upperWing.position.set(0, 25, -4);
-      const blueTrim = new THREE.Mesh(new THREE.BoxGeometry(42.4, 0.85, 26.4), policeBlueGlowMat);
-      blueTrim.position.set(0, 17.8, -4);
+      const isHq = station.id === 'central_pd_hq';
+      const baseW = isHq ? 44 : 36;
+      const baseH = isHq ? 18 : 14;
+      const baseD = isHq ? 26 : 22;
 
-      // Precinct entrance awning + glowing blue badge sign
-      const portico = new THREE.Mesh(new THREE.BoxGeometry(18, 1.1, 7.5), steelDarkMat);
-      portico.position.set(0, 5.6, 12.2);
-      for (const sx of [-7.5, 7.5]) {
-        const col = new THREE.Mesh(new THREE.BoxGeometry(0.9, 5.6, 0.9), steelLightMat);
-        col.position.set(sx, 2.8, 15.2);
+      // Grounded forecourt apron pad
+      const apron = new THREE.Mesh(
+        new THREE.BoxGeometry(baseW + 14, 0.24, baseD + 26),
+        darkConcreteMat,
+      );
+      apron.position.set(0, 0.12, 6);
+      g.add(apron);
+
+      // Main Precinct Concrete Base + White Fascia + Blue Light Trim
+      const precinctBase = new THREE.Mesh(
+        new THREE.BoxGeometry(baseW, baseH, baseD),
+        darkConcreteMat,
+      );
+      precinctBase.position.set(0, baseH * 0.5, -5);
+
+      const whiteFascia = new THREE.Mesh(
+        new THREE.BoxGeometry(baseW + 0.5, 1.25, baseD + 0.5),
+        whiteTrimMat,
+      );
+      whiteFascia.position.set(0, baseH - 1.5, -5);
+
+      const blueTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(baseW + 0.8, 0.72, baseD + 0.8),
+        policeBlueGlowMat,
+      );
+      blueTrim.position.set(0, baseH - 0.35, -5);
+
+      // Upper Command Glass Wing
+      const upperW = isHq ? 30 : 22;
+      const upperH = isHq ? 14 : 9;
+      const upperWing = new THREE.Mesh(
+        new THREE.BoxGeometry(upperW, upperH, baseD * 0.68),
+        glassTowerMat,
+      );
+      upperWing.position.set(0, baseH + upperH * 0.5, -5);
+
+      // Illuminated Dispatch Garage Bays (2 glowing drive-out bays on the front facade)
+      const bayOffsets = isHq ? [-11.5, 11.5] : [-9.5, 9.5];
+      for (const bx of bayOffsets) {
+        const bayRecess = new THREE.Mesh(new THREE.BoxGeometry(8.2, 5.2, 1.4), bayInteriorMat);
+        bayRecess.position.set(bx, 2.7, baseD * 0.5 - 5.1);
+        const bayHeader = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.45, 1.6), policeBlueGlowMat);
+        bayHeader.position.set(bx, 5.45, baseD * 0.5 - 4.9);
+        const bayStrip = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.08, 9.2), bayFloorGlowMat);
+        bayStrip.position.set(bx, 0.28, baseD * 0.5 - 0.2);
+        g.add(bayRecess, bayHeader, bayStrip);
+      }
+
+      // Central Portico Canopy + Blue/White Pillars
+      const portico = new THREE.Mesh(new THREE.BoxGeometry(13.5, 1.15, 7.2), whiteTrimMat);
+      portico.position.set(0, 5.8, baseD * 0.5 - 1.5);
+      const porticoStripe = new THREE.Mesh(
+        new THREE.BoxGeometry(13.8, 0.42, 7.45),
+        policeBlueGlowMat,
+      );
+      porticoStripe.position.set(0, 6.45, baseD * 0.5 - 1.5);
+      for (const sx of [-5.8, 5.8]) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.9, 5.8, 0.9), steelLightMat);
+        col.position.set(sx, 2.9, baseD * 0.5 + 1.4);
         g.add(col);
       }
 
-      const pdTex = createFacadeSignTexture('FAIRHAVEN PD HQ', 'HIGHWAY TASK FORCE · PRECINCT 1', '#0a1628', '#38bdf8', maxAniso);
-      const pdSign = new THREE.Mesh(new THREE.BoxGeometry(18, 4.2, 0.45), new THREE.MeshBasicMaterial({ map: pdTex }));
-      pdSign.position.set(0, 11.8, 9.25);
+      // High-Contrast Illuminated FAIRHAVEN PD Facade Sign
+      const pdTex = createFacadeSignTexture(
+        `FAIRHAVEN PD · ${station.shortName.toUpperCase()}`,
+        `${station.precinctCode} · RAPID DISPATCH`,
+        '#091529',
+        '#38bdf8',
+        maxAniso,
+      );
+      const pdSign = new THREE.Mesh(
+        new THREE.BoxGeometry(isHq ? 22 : 18, 4.2, 0.5),
+        new THREE.MeshBasicMaterial({ map: pdTex }),
+      );
+      pdSign.position.set(0, baseH - 4.8, baseD * 0.5 - 4.55);
 
-      // Rooftop police dispatch comms tower & pulsing beacon
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.65, 18, 6), steelLightMat);
-      mast.position.set(9, 40, -4);
-      const mastBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.7, 8, 8), policeBlueGlowMat);
-      mastBeacon.position.set(9, 49.5, -4);
-      g.add(precinctBase, upperWing, blueTrim, portico, pdSign, mast, mastBeacon);
+      // Rooftop Dispatch Comms Tower & Glowing Police Beacon
+      const mastH = isHq ? 18 : 13;
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.65, mastH, 6), steelLightMat);
+      mast.position.set(upperW * 0.32, baseH + upperH + mastH * 0.5, -5);
+      const mastBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.85, 8, 8), blueLightbarMat);
+      mastBeacon.position.set(upperW * 0.32, baseH + upperH + mastH + 0.6, -5);
+
+      // 3 Parked Fairhaven PD Patrol Interceptors angled in the forecourt dispatch bays
+      const cruiserSlots: Array<{ x: number; z: number; yaw: number }> = [
+        { x: bayOffsets[0], z: baseD * 0.5 + 3.2, yaw: 0.14 },
+        { x: bayOffsets[1], z: baseD * 0.5 + 3.2, yaw: -0.14 },
+        { x: 0, z: baseD * 0.5 + 7.4, yaw: 0.32 },
+      ];
+      for (const slot of cruiserSlots) {
+        const parkedCop = buildParkedInterceptor();
+        parkedCop.position.set(slot.x, 0.24, slot.z);
+        parkedCop.rotation.y = slot.yaw;
+        g.add(parkedCop);
+      }
+
+      // Glowing Dispatch Trigger Strip facing the road
+      const triggerStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(baseW * 0.72, 0.06, 1.1),
+        bayFloorGlowMat,
+      );
+      triggerStrip.position.set(0, 0.27, baseD * 0.5 + 12.2);
+
+      g.add(
+        precinctBase,
+        whiteFascia,
+        blueTrim,
+        upperWing,
+        portico,
+        porticoStripe,
+        pdSign,
+        mast,
+        mastBeacon,
+        triggerStrip,
+      );
 
       root.add(g);
     }

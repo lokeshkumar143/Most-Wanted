@@ -23,7 +23,24 @@ export type RaceEventType =
   | 'drift'
   | 'timeTrial'
   | 'endurance'
-  | 'duel';
+  | 'duel'
+  | 'bountyRun'
+  | 'takedown';
+
+export interface PoliceStationDef {
+  id: 'central_pd_hq' | 'harbor_pd_precinct' | 'hillside_pd_station';
+  name: string;
+  shortName: string;
+  precinctCode: string;
+  district: DistrictId;
+  districtLabel: string;
+  nodeId: string;
+  sideSign: 1 | -1;
+  offsetX: number;
+  offsetZ: number;
+  dispatchRadiusM: number;
+  description: string;
+}
 
 export type MusicMood = 'race' | 'pursuit' | 'cruising' | 'garage';
 
@@ -200,10 +217,14 @@ export interface RaceEvent {
   bountyReward: number;
   opponentsCount: number;
   aiDifficulty: number; // 0.6..1.05
-  startTimeLimit?: number; // for tollbooth
+  startTimeLimit?: number; // for tollbooth / bountyRun / takedown
   targetDriftScore?: number; // for drift events
   targetGoldTimeSec?: number; // for timeTrial events
   sectorCount?: number; // for timeTrial sector splits
+  targetBounty?: number; // for bountyRun events
+  targetTakedowns?: number; // for takedown / pursuit breaker combat events
+  startHeat?: number; // initial pursuit heat level for bountyRun / takedown
+  stationId?: PoliceStationDef['id']; // dispatching precinct for pursuit challenges
   waypoints: Waypoint[];
   routePoints?: Array<{ x: number; z: number }>;
   isBossEvent?: boolean;
@@ -398,6 +419,12 @@ export interface ActiveRaceHud {
   bossSeriesTotal?: number;
   bossRivalRank?: number;
   bossRivalName?: string;
+  bountyTarget?: number;
+  bountyCurrent?: number;
+  takedownsDone?: number;
+  takedownsTarget?: number;
+  pursuitEventPhase?: 'objective' | 'evade';
+  dispatchPrecinctName?: string;
 }
 
 export interface MinimapEntity {
@@ -425,7 +452,8 @@ export interface MinimapEntity {
     | 'driftzone'
     | 'ramp'
     | 'billboard'
-    | 'gas';
+    | 'gas'
+    | 'police_station';
   label?: string;
   rank?: number;
 }
@@ -464,7 +492,8 @@ export type CinematicCutKind =
   | 'breaker'
   | 'jump'
   | 'nearmiss'
-  | 'billboard';
+  | 'billboard'
+  | 'takedown';
 
 export interface CinematicCutHud {
   active: boolean;

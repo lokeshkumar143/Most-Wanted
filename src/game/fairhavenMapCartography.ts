@@ -1,4 +1,5 @@
 import { DEALERSHIP_POS, SAFEHOUSE_POS } from './data';
+import { FAIRHAVEN_POLICE_STATIONS } from './policeStations';
 import { RAILWAY_STATION_POS } from './railwaySystem';
 import {
   EDGE_POLYLINES,
@@ -568,9 +569,21 @@ export function getFairhavenCartographyData(): FairhavenCartographyData {
     }
   }
 
-  // 7. Distinct Iconic Fairhaven Architectural Landmark Footprints (Grand Central, FPD Precinct, Hospital, Safehouse, Car Lot)
-  const pdNode = NODE_BY_ID.dt_north_entry ?? uvToWorld(0.32, 0.64);
+  // 7. Distinct Iconic Fairhaven Architectural Landmark Footprints (Grand Central, 3 FPD Precincts, Hospital, Safehouse, Car Lot)
   const hospNode = NODE_BY_ID.dt_east_hwy ?? uvToWorld(0.46, 0.72);
+  const policeStationLandmarks: SpecialLandmarkFootprint[] = FAIRHAVEN_POLICE_STATIONS.map((st) => ({
+    id: st.id,
+    name: st.name,
+    shortCode: 'PD',
+    kind: 'police',
+    x: st.x,
+    z: st.z,
+    w: st.id === 'central_pd_hq' ? 165 : 140,
+    d: st.id === 'central_pd_hq' ? 120 : 105,
+    h: st.id === 'central_pd_hq' ? 54 : 40,
+    rot: st.yaw,
+    accent: '#2563EB',
+  }));
   const specialLandmarks: SpecialLandmarkFootprint[] = [
     {
       id: 'grand_central_station',
@@ -585,19 +598,7 @@ export function getFairhavenCartographyData(): FairhavenCartographyData {
       rot: 0.06,
       accent: '#D97706',
     },
-    {
-      id: 'fairhaven_pd_precinct',
-      name: 'Fairhaven PD Precinct',
-      shortCode: 'PD',
-      kind: 'police',
-      x: pdNode.x - 115,
-      z: pdNode.z + 75,
-      w: 155,
-      d: 115,
-      h: 52,
-      rot: 0,
-      accent: '#2563EB',
-    },
+    ...policeStationLandmarks,
     {
       id: 'fairhaven_general_hospital',
       name: 'Fairhaven General Hospital',

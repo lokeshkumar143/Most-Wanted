@@ -816,6 +816,29 @@ export function GameHud({
           ctx.fillStyle = '#fbbf24';
           ctx.fillRect(-2.4, -2.4, 4.8, 4.8);
           ctx.restore();
+        } else if (m.kind === 'police_station') {
+          // Crisp Fairhaven PD Shield Pin on live GPS minimap
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.beginPath();
+          ctx.moveTo(0, -7.2);
+          ctx.lineTo(6.2, -4.4);
+          ctx.lineTo(5.6, 1.8);
+          ctx.lineTo(0, 7.2);
+          ctx.lineTo(-5.6, 1.8);
+          ctx.lineTo(-6.2, -4.4);
+          ctx.closePath();
+          ctx.fillStyle = '#1d4ed8';
+          ctx.fill();
+          ctx.strokeStyle = '#e0f2fe';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 6.5px monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('PD', 0, 0.5);
+          ctx.restore();
         } else if (m.kind === 'speedtrap') {
           ctx.save();
           ctx.translate(mx, my);
@@ -1096,20 +1119,27 @@ export function GameHud({
                   className="w-2 h-2"
                   style={{
                     backgroundColor:
-                      hud.cinematicCut.kind === 'police_spot' ? '#E62E2D' : '#F59E0B',
+                      hud.cinematicCut.kind === 'police_spot' || hud.cinematicCut.kind === 'takedown'
+                        ? '#E62E2D'
+                        : '#F59E0B',
                   }}
                 />
                 <span
                   className="font-mono-num text-[11px] font-bold uppercase tracking-[0.22em]"
                   style={{
-                    color: hud.cinematicCut.kind === 'police_spot' ? '#E62E2D' : '#F59E0B',
+                    color:
+                      hud.cinematicCut.kind === 'police_spot' || hud.cinematicCut.kind === 'takedown'
+                        ? '#E62E2D'
+                        : '#F59E0B',
                   }}
                 >
                   {hud.cinematicCut.label}
                 </span>
               </div>
               <span className="font-mono-num text-[10px] uppercase tracking-[0.2em] text-[#8A909E]">
-                FAIRHAVEN LIVE CAM · {Math.round((hud.timeScale ?? 0.35) * 100)}%
+                {hud.cinematicCut.kind === 'takedown'
+                  ? `TAKEDOWN IMPACT CAM · ${Math.round((hud.timeScale ?? 0.35) * 100)}%`
+                  : `FAIRHAVEN LIVE CAM · ${Math.round((hud.timeScale ?? 0.35) * 100)}%`}
               </span>
             </div>
           ) : (
@@ -1533,19 +1563,43 @@ export function GameHud({
                   {!hud.race.isFinalEscape &&
                     !hud.race.isChallenge &&
                     hud.race.type !== 'tollbooth' &&
-                    hud.race.type !== 'timeTrial' && (
+                    hud.race.type !== 'timeTrial' &&
+                    hud.race.type !== 'bountyRun' &&
+                    hud.race.type !== 'takedown' && (
                       <span className="font-display font-bold text-2xl leading-none text-[#E62E2D] tabular-nums">
                         {ordinalPos(hud.race.position)}
                         <span className="text-xs text-[#8A909E]">/{hud.race.totalRacers}</span>
                       </span>
                     )}
+                  {(hud.race.type === 'bountyRun' || hud.race.type === 'takedown') && (
+                    <span
+                      className={`font-mono-num text-[10px] font-bold uppercase tracking-[0.16em] px-2 py-0.5 border shrink-0 ${
+                        hud.race.type === 'takedown'
+                          ? 'bg-[#E62E2D]/18 border-[#E62E2D]/60 text-[#E62E2D]'
+                          : 'bg-[#F59E0B]/18 border-[#F59E0B]/60 text-[#F59E0B]'
+                      }`}
+                    >
+                      {hud.race.type === 'takedown' ? 'PD TAKEDOWN' : 'BOUNTY RUN'}
+                    </span>
+                  )}
                   <span className="font-display font-bold text-base tracking-[0.08em] text-[#F4F5F7] uppercase truncate">
                     {hud.race.eventName}
                   </span>
                 </div>
-                <span className="font-mono-num font-bold text-sm text-[#F4F5F7] shrink-0">
-                  {hud.race.type === 'tollbooth'
-                    ? `${hud.race.timeRemainingSec.toFixed(1)}s`
+                <span
+                  className={`font-mono-num font-bold text-sm shrink-0 ${
+                    (hud.race.type === 'tollbooth' ||
+                      hud.race.type === 'bountyRun' ||
+                      hud.race.type === 'takedown') &&
+                    hud.race.timeRemainingSec < 25
+                      ? 'text-[#E62E2D]'
+                      : 'text-[#F4F5F7]'
+                  }`}
+                >
+                  {hud.race.type === 'tollbooth' ||
+                  hud.race.type === 'bountyRun' ||
+                  hud.race.type === 'takedown'
+                    ? formatTime(hud.race.timeRemainingSec)
                     : formatTime(hud.race.elapsedSec)}
                 </span>
               </div>
@@ -1632,6 +1686,25 @@ export function GameHud({
                     </span>
                     <span className="text-[#F59E0B]">{formatDist(hud.race.distanceToGoalM)}</span>
                   </>
+                ) : hud.race.type === 'bountyRun' ? (
+                  <>
+                    <span className="text-[#F59E0B] font-bold tabular-nums">
+                      BOUNTY {(hud.race.bountyCurrent ?? 0).toLocaleString()} /{' '}
+                      {(hud.race.bountyTarget ?? 5000).toLocaleString()}
+                    </span>
+                    <span className="text-[#60A5FA] truncate">
+                      {hud.race.dispatchPrecinctName ?? 'FAIRHAVEN PD DISPATCH'}
+                    </span>
+                  </>
+                ) : hud.race.type === 'takedown' ? (
+                  <>
+                    <span className="text-[#E62E2D] font-bold tabular-nums">
+                      CRUISERS BLASTED {hud.race.takedownsDone ?? 0} / {hud.race.takedownsTarget ?? 2}
+                    </span>
+                    <span className="text-[#60A5FA] truncate">
+                      {hud.race.dispatchPrecinctName ?? 'FAIRHAVEN PD DISPATCH'}
+                    </span>
+                  </>
                 ) : (
                   <>
                     {(hud.race.type === 'circuit' || hud.race.type === 'knockout') && (
@@ -1646,6 +1719,78 @@ export function GameHud({
                   </>
                 )}
               </div>
+
+              {hud.race.type === 'bountyRun' && (
+                <div className="mt-2 pt-1.5 border-t border-white/10 space-y-1.5 text-[10px] font-mono-num">
+                  <div className="h-1.5 w-full bg-white/10 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-150 ${
+                        hud.race.pursuitEventPhase === 'evade' ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
+                      }`}
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            ((hud.race.bountyCurrent ?? 0) /
+                              Math.max(1, hud.race.bountyTarget ?? 5000)) *
+                              100,
+                          ),
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={
+                        hud.race.pursuitEventPhase === 'evade'
+                          ? 'text-[#10B981] font-bold uppercase tracking-[0.12em]'
+                          : 'text-[#CBD5E1]'
+                      }
+                    >
+                      {hud.race.pursuitEventPhase === 'evade'
+                        ? 'TARGET MET — EVADE PD OR DOCK IN A SAFEHOUSE TO BANK!'
+                        : 'SMASH ROADBLOCKS & PURSUIT BREAKERS TO RACK UP BOUNTY'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {hud.race.type === 'takedown' && (
+                <div className="mt-2 pt-1.5 border-t border-white/10 space-y-1.5 text-[10px] font-mono-num">
+                  <div className="flex items-center gap-1.5">
+                    {Array.from({ length: Math.max(1, hud.race.takedownsTarget ?? 2) }).map(
+                      (_, idx) => {
+                        const cleared = idx < (hud.race?.takedownsDone ?? 0);
+                        return (
+                          <div
+                            key={idx}
+                            className={`h-2 flex-1 transition-colors duration-200 ${
+                              cleared
+                                ? hud.race?.pursuitEventPhase === 'evade'
+                                  ? 'bg-[#10B981]'
+                                  : 'bg-[#E62E2D]'
+                                : 'bg-white/12'
+                            }`}
+                          />
+                        );
+                      },
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={
+                        hud.race.pursuitEventPhase === 'evade'
+                          ? 'text-[#10B981] font-bold uppercase tracking-[0.12em]'
+                          : 'text-[#CBD5E1]'
+                      }
+                    >
+                      {hud.race.pursuitEventPhase === 'evade'
+                        ? 'ALL CRUISERS BLASTED — EVADE FAIRHAVEN PD TO WIN!'
+                        : 'RAM, WALL-SHUNT, OR DROP PURSUIT BREAKERS ON PD CRUISERS'}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {hud.race.type === 'drift' && (
                 <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between gap-3 text-[11px] font-mono-num">
@@ -1720,18 +1865,43 @@ export function GameHud({
                       >
                         {hud.race.dragShiftFeedback ||
                           (hud.race.dragShiftZone === 'perfect'
-                            ? 'SHIFT UP NOW [E] — OPTIMAL'
+                            ? 'PERFECT SHIFT WINDOW — HIT [E] / ↑!'
                             : hud.race.dragShiftZone === 'overrev'
-                              ? 'REDLINE — SHIFT [E]!'
-                              : 'HOLD W · PRESS [E] TO SHIFT')}
+                              ? 'OVER-REV REDLINE — SHIFT [E] / ↑ NOW!'
+                              : hud.race.dragShiftZone === 'good'
+                                ? 'GOOD SHIFT ZONE — [E] UP · [Q] DOWN'
+                                : 'MANUAL SHIFT — [E]/↑ UP · [Q]/↓ DOWN')}
                       </span>
                     </div>
-                    <span className="text-[#8A909E] shrink-0">GEAR {hud.gear}/6</span>
+                    <span className="text-[#F4F5F7] font-bold shrink-0">GEAR {hud.gear}/6</span>
                   </div>
+
+                  {/* RPM Shift-Light Strip (Early -> Good -> Perfect Green -> Over-Rev Red) */}
+                  <div className="grid grid-cols-16 gap-[2px]">
+                    {Array.from({ length: 16 }).map((_, idx) => {
+                      const rpmFrac = Math.min(1, Math.max(0, (hud.rpm - 1200) / 6800));
+                      const lit = idx / 16 < rpmFrac;
+                      const segColor =
+                        idx >= 14
+                          ? 'bg-[#E62E2D]'
+                          : idx >= 11
+                            ? 'bg-[#10B981]'
+                            : idx >= 8
+                              ? 'bg-[#F59E0B]'
+                              : 'bg-[#38F2FF]';
+                      return (
+                        <div
+                          key={idx}
+                          className={`h-1.5 transition-colors duration-75 ${lit ? segColor : 'bg-white/10'}`}
+                        />
+                      );
+                    })}
+                  </div>
+
                   {(hud.race.dragBlowoutRisk ?? 0) > 0.04 && (
                     <div className="flex items-center gap-2 text-[9px]">
                       <span className="text-[#E62E2D] font-bold uppercase tracking-[0.14em] shrink-0">
-                        ENGINE TEMP
+                        BLOWOUT RISK
                       </span>
                       <div className="h-1 flex-1 bg-white/10 overflow-hidden">
                         <div

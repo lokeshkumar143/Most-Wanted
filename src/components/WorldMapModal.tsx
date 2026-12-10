@@ -86,6 +86,7 @@ import {
   makeCenteredBox,
   type ScreenBox,
 } from '../game/mapMarkerLayout';
+import { FAIRHAVEN_POLICE_STATIONS } from '../game/policeStations';
 import type { BlacklistRival, CareerState, HudSnapshot, RaceEvent } from '../game/types';
 import { GameEmblem } from './GameLogo';
 import { TurnDirectionIcon } from './TurnDirectionIcon';
@@ -116,6 +117,7 @@ type SelectedPlace = {
   category:
     | 'safehouse'
     | 'shed'
+    | 'police'
     | 'shop'
     | 'landmark'
     | 'bridge'
@@ -615,22 +617,6 @@ export function WorldMapModal({
       };
     });
     const extraCivic: SelectedPlace[] = [];
-    const pdLm = cartography.specialLandmarks.find((s) => s.id === 'fairhaven_pd_precinct');
-    if (pdLm && !base.some((b) => b.id === pdLm.id)) {
-      const n = NODE_BY_ID.dt_north_entry;
-      extraCivic.push({
-        id: pdLm.id,
-        name: pdLm.name,
-        subtitle: 'Central Police Headquarters & Pursuit Dispatch',
-        category: 'landmark',
-        district: 'Civic Center · Downtown',
-        x: pdLm.x,
-        z: pdLm.z,
-        roadX: n ? n.x : pdLm.x,
-        roadZ: n ? n.z : pdLm.z,
-        color: '#2563EB',
-      });
-    }
     const hospLm = cartography.specialLandmarks.find((s) => s.id === 'fairhaven_general_hospital');
     if (hospLm && !base.some((b) => b.id === hospLm.id)) {
       const n = NODE_BY_ID.dt_east_hwy;
@@ -649,6 +635,23 @@ export function WorldMapModal({
     }
     return [...base, ...extraCivic];
   }, [cartography]);
+
+  const policeStationPlaces: SelectedPlace[] = useMemo(
+    () =>
+      FAIRHAVEN_POLICE_STATIONS.map((st) => ({
+        id: st.id,
+        name: st.name,
+        subtitle: `${st.precinctCode} · High-Speed Pursuit Dispatch`,
+        category: 'police' as const,
+        district: st.districtLabel,
+        x: st.x,
+        z: st.z,
+        roadX: st.roadX,
+        roadZ: st.roadZ,
+        color: '#2563EB',
+      })),
+    [],
+  );
 
   const speedTrapPlaces: SelectedPlace[] = useMemo(
     () =>
@@ -992,6 +995,7 @@ export function WorldMapModal({
     shops,
     safehousePlaces,
     hidingShedPlaces,
+    policeStationPlaces,
     landmarkPlaces,
     speedTrapPlaces,
     driftZonePlaces,
@@ -1038,6 +1042,7 @@ export function WorldMapModal({
     shops,
     safehousePlaces,
     hidingShedPlaces,
+    policeStationPlaces,
     landmarkPlaces,
     speedTrapPlaces,
     driftZonePlaces,
@@ -1304,6 +1309,7 @@ export function WorldMapModal({
         shops,
         safehousePlaces,
         hidingShedPlaces,
+        policeStationPlaces,
         landmarkPlaces,
         speedTrapPlaces,
         driftZonePlaces,
@@ -2835,6 +2841,77 @@ export function WorldMapModal({
           return false;
         };
 
+        // 5G-0. Fairhaven Police Stations (Distinct Blue/White Police Shield Pins · FAIRHAVEN PD)
+        for (const pd of policeStationPlaces) {
+          const { sx, sy, visible } = screenOf(pd.x, pd.z);
+          if (!visible || sx < -32 || sx > w + 32 || sy < -32 || sy > h + 32) continue;
+          const isSel = selectedPlace?.id === pd.id;
+          if (!isSel && overlapsRouteMarker(sx, sy, 12, 3)) continue;
+
+          ctx.save();
+          ctx.translate(sx, sy);
+
+          // Crisp Police Shield Emblem
+          const sc = isSel ? 1.24 : 1.05;
+          ctx.scale(sc, sc);
+          ctx.shadowColor = 'rgba(37, 99, 235, 0.55)';
+          ctx.shadowBlur = isSel ? 12 : 7;
+
+          ctx.beginPath();
+          ctx.moveTo(0, -11);
+          ctx.lineTo(9.2, -7.2);
+          ctx.lineTo(8.2, 2.2);
+          ctx.quadraticCurveTo(6.4, 8.2, 0, 11.4);
+          ctx.quadraticCurveTo(-6.4, 8.2, -8.2, 2.2);
+          ctx.lineTo(-9.2, -7.2);
+          ctx.closePath();
+          ctx.fillStyle = isSel ? '#1D4ED8' : '#0B2354';
+          ctx.fill();
+          ctx.lineWidth = isSel ? 2.2 : 1.8;
+          ctx.strokeStyle = '#E0F2FE';
+          ctx.stroke();
+
+          // Inner blue top chevron + PD text
+          ctx.shadowBlur = 0;
+          ctx.beginPath();
+          ctx.moveTo(-6.2, -5.2);
+          ctx.lineTo(0, -8.0);
+          ctx.lineTo(6.2, -5.2);
+          ctx.lineWidth = 1.3;
+          ctx.strokeStyle = '#38BDF8';
+          ctx.stroke();
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '800 7.5px ui-monospace, SFMono-Regular, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('PD', 0, 1.5);
+          ctx.restore();
+
+          // FAIRHAVEN PD Label
+          const pdLabel = effectiveZoom >= 1.45 || isSel ? `FAIRHAVEN PD · ${pd.name.replace('Fairhaven ', '').toUpperCase()}` : 'FAIRHAVEN PD';
+          ctx.save();
+          ctx.font = '800 8.5px ui-monospace, SFMono-Regular, monospace';
+          const tw = ctx.measureText(pdLabel).width;
+          const box: ScreenBox = {
+            x0: sx - tw * 0.5 - 4,
+            y0: sy + 13,
+            x1: sx + tw * 0.5 + 4,
+            y1: sy + 26,
+          };
+          if (isSel || canPlaceBox(placedBoxes, box)) {
+            placedBoxes.push(box);
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            ctx.lineWidth = 3.2;
+            ctx.strokeStyle = mapPalette.labelHalo;
+            ctx.strokeText(pdLabel, sx, sy + 14);
+            ctx.fillStyle = '#60A5FA';
+            ctx.fillText(pdLabel, sx, sy + 14);
+          }
+          ctx.restore();
+        }
+
         // 5G-1. Safehouse Garages (Emerald #10B981 House / Garage Pins with SAFEHOUSE labels)
         const isLightMap = mapPalette.nightFactor < 0.55;
         for (const sh of safehousePlaces) {
@@ -3646,6 +3723,13 @@ export function WorldMapModal({
         return;
       }
     }
+    for (const pd of policeStationPlaces) {
+      const s = tf.worldToScreen(pd.x, pd.z);
+      if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 16) {
+        setHoveredLabel(`FAIRHAVEN PD · ${pd.name}`);
+        return;
+      }
+    }
     for (const sh of safehousePlaces) {
       const s = tf.worldToScreen(sh.x, sh.z);
       if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 15) {
@@ -3757,6 +3841,16 @@ export function WorldMapModal({
       if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 14) {
         setSelectedEvent(ev);
         setSelectedPlace(null);
+        return;
+      }
+    }
+
+    // 2.4 Hit test Fairhaven Police Stations
+    for (const pd of policeStationPlaces) {
+      const s = tf.worldToScreen(pd.x, pd.z);
+      if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 16) {
+        setSelectedPlace(pd);
+        setSelectedEvent(null);
         return;
       }
     }
@@ -5105,9 +5199,44 @@ export function WorldMapModal({
                 </section>
               )}
 
-              {/* TAB 3: SAFEHOUSES, COVERED SHEDS, SHOPS, LANDMARKS, RAILWAY STATION & DISTRICTS */}
+              {/* TAB 3: POLICE STATIONS, SAFEHOUSES, COVERED SHEDS, SHOPS, LANDMARKS & DISTRICTS */}
               {!customTrack && sidebarTab === 'places' && (
                 <section className="space-y-3">
+                  {/* FAIRHAVEN POLICE STATIONS (3) */}
+                  <div className="space-y-1.5" data-testid="places-police-stations">
+                    <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
+                      <Shield className="w-3.5 h-3.5 text-[#38BDF8]" />
+                      <span>Fairhaven Police Stations ({policeStationPlaces.length})</span>
+                    </h4>
+                    {policeStationPlaces.map((pd) => (
+                      <button
+                        key={pd.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPlace(pd);
+                          setSelectedEvent(null);
+                          setCameraView('top2d');
+                          setCamCenter({ x: pd.x, z: pd.z });
+                          setCamZoom(2.4);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-lg bg-[#091529] hover:bg-[#0f2242] border border-sky-500/40 hover:border-sky-400 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                            <span className="text-[9px] font-mono-num font-extrabold px-1 py-0.5 bg-[#2563EB] text-white shrink-0">
+                              PD
+                            </span>
+                            <span className="truncate">{pd.name}</span>
+                          </div>
+                          <div className="text-[10px] text-sky-200/75 truncate">
+                            {pd.district} · Pursuit Dispatch &amp; Takedown Hub
+                          </div>
+                        </div>
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#38BDF8] shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+
                   {/* SAFEHOUSE GARAGES (4) */}
                   <div className="space-y-1.5">
                     <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
