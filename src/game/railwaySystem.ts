@@ -78,6 +78,99 @@ export const RAILWAY_TRACK_POINTS: RoadPoint[] = (() => {
   return pts;
 })();
 
+// Line 2: Downtown Elevated Metro Viaduct ("Blue / Red Line El")
+const DOWNTOWN_EL_CONTROL_UV: Array<[number, number]> = [
+  [0.19, 0.67],
+  [0.30, 0.655],
+  [0.43, 0.685],
+  [0.54, 0.74],
+  [0.50, 0.835],
+  [0.36, 0.86],
+  [0.22, 0.825],
+  [0.15, 0.745],
+];
+
+// Line 3: Harbor & Bayfront Elevated Metro ("Green Line El") linking Grand Central -> Docks -> Coastal Bay
+const HARBOR_EL_CONTROL_UV: Array<[number, number]> = [
+  [0.41, 0.44],
+  [0.54, 0.48],
+  [0.65, 0.54],
+  [0.76, 0.59],
+  [0.82, 0.69],
+  [0.74, 0.76],
+  [0.62, 0.71],
+  [0.52, 0.62],
+];
+
+const downtownElCurve3D = new THREE.CatmullRomCurve3(
+  DOWNTOWN_EL_CONTROL_UV.map(([u, v]) => {
+    const pt = uvToWorld(u, v);
+    return new THREE.Vector3(pt.x, 0, pt.z);
+  }),
+  true,
+  'centripetal',
+  0.45,
+);
+
+const harborElCurve3D = new THREE.CatmullRomCurve3(
+  HARBOR_EL_CONTROL_UV.map(([u, v]) => {
+    const pt = uvToWorld(u, v);
+    return new THREE.Vector3(pt.x, 0, pt.z);
+  }),
+  true,
+  'centripetal',
+  0.45,
+);
+
+function sampleClosedCurve(curve: THREE.CatmullRomCurve3, samples: number): RoadPoint[] {
+  const pts: RoadPoint[] = [];
+  for (let i = 0; i <= samples; i++) {
+    const p = curve.getPointAt((i % samples) / samples);
+    pts.push({ x: p.x, z: p.z });
+  }
+  return pts;
+}
+
+export const DOWNTOWN_EL_TRACK_POINTS: RoadPoint[] = sampleClosedCurve(downtownElCurve3D, 220);
+export const HARBOR_EL_TRACK_POINTS: RoadPoint[] = sampleClosedCurve(harborElCurve3D, 200);
+
+export interface MetroRailLineInfo {
+  id: string;
+  name: string;
+  color: string;
+  elevated: boolean;
+  lengthM: number;
+  points: RoadPoint[];
+}
+
+// Three-line Fairhaven City Metro Rail network
+export const METRO_RAIL_LINES: MetroRailLineInfo[] = [
+  {
+    id: 'metro_line_1_commuter',
+    name: 'Grand Central Commuter Loop',
+    color: '#fbbf24',
+    elevated: false,
+    lengthM: RAILWAY_LENGTH,
+    points: RAILWAY_TRACK_POINTS,
+  },
+  {
+    id: 'metro_line_2_downtown_el',
+    name: 'Downtown Elevated Metro (Blue/Red El)',
+    color: '#38bdf8',
+    elevated: true,
+    lengthM: downtownElCurve3D.getLength(),
+    points: DOWNTOWN_EL_TRACK_POINTS,
+  },
+  {
+    id: 'metro_line_3_harbor_el',
+    name: 'Harbor & Bayfront Express (Green Line El)',
+    color: '#10b981',
+    elevated: true,
+    lengthM: harborElCurve3D.getLength(),
+    points: HARBOR_EL_TRACK_POINTS,
+  },
+];
+
 // Exact parametric u on the closed loop closest to Rockport Central Station
 const STATION_U = (() => {
   let bestU = 0.08;
@@ -1012,37 +1105,7 @@ export function buildRailwaySystem(
     ),
   ];
 
-  // 7. NYC ELEVATED STEEL METRO VIADUCT ("THE EL") WEAVING OVER DOWNTOWN & INDUSTRIAL DISTRICT!
-  const elControlUv: Array<[number, number]> = [
-    [0.19, 0.67],
-    [0.30, 0.655],
-    [0.43, 0.685],
-    [0.54, 0.74],
-    [0.50, 0.835],
-    [0.36, 0.86],
-    [0.22, 0.825],
-    [0.15, 0.745],
-  ];
-  const elCurve = new THREE.CatmullRomCurve3(
-    elControlUv.map(([u, v]) => {
-      const pt = uvToWorld(u, v);
-      return new THREE.Vector3(pt.x, 0, pt.z);
-    }),
-    true,
-    'centripetal',
-    0.45,
-  );
-  const elLength = elCurve.getLength();
-  const EL_DECK_CLEARANCE = 11.2;
-  const elElevFn = (x: number, z: number) => getGroundHeight(x, z) + EL_DECK_CLEARANCE;
-
-  const elSampleCount = 220;
-  const elPoints: RoadPoint[] = [];
-  for (let i = 0; i <= elSampleCount; i++) {
-    const p = elCurve.getPointAt((i % elSampleCount) / elSampleCount);
-    elPoints.push({ x: p.x, z: p.z });
-  }
-
+  // 7. ELEVATED STEEL METRO VIADUCTS: Line 2 (Downtown Blue/Red El) + Line 3 (Harbor Green Line El)
   const elSteelMat = new THREE.MeshStandardMaterial({
     color: 0x26313e,
     roughness: 0.48,
@@ -1052,86 +1115,102 @@ export function buildRailwaySystem(
   const elSignalGreenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
   const elSignalRedMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
 
-  // Continuous riveted steel plate-girder viaduct bed + twin steel rails + amber electrified third rail!
-  const elDeckGeo = createTrackRibbon(elPoints, 2.85, 0, -1.25, 0.06, elElevFn);
-  group.add(new THREE.Mesh(elDeckGeo, elSteelMat));
-  for (const side of [-1, 1]) {
-    const elSideGirder = createTrackRibbon(elPoints, 0.34, side * 2.75, -1.35, 0.75, elElevFn);
-    group.add(new THREE.Mesh(elSideGirder, elSteelMat));
-    const elRail = createTrackRibbon(elPoints, 0.11, side * 0.88, 0.06, 0.24, elElevFn);
-    group.add(new THREE.Mesh(elRail, railMat));
-  }
-  // Electrified NYC third-rail safety cover strip
-  const thirdRail = createTrackRibbon(elPoints, 0.14, 1.55, 0.12, 0.32, elElevFn);
-  group.add(new THREE.Mesh(thirdRail, elThirdRailMat));
+  const buildElevatedViaduct = (
+    curve: THREE.CatmullRomCurve3,
+    points: RoadPoint[],
+    clearanceM: number,
+  ) => {
+    const len = curve.getLength();
+    const elevFn = (x: number, z: number) => getGroundHeight(x, z) + clearanceM;
 
-  // Instanced Riveted Steel Trestle Bent Columns & Overhead Track Signals along "The El"
-  const elColCount = Math.floor(elLength / 38);
-  const elColInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.95, 1.0, 0.95), elSteelMat, elColCount * 2);
-  const elCapInst = new THREE.InstancedMesh(new THREE.BoxGeometry(7.2, 0.95, 1.1), elSteelMat, elColCount);
-  const elSigInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.38, 6, 6), elSignalGreenMat, Math.floor(elColCount / 3));
-  let elCIdx = 0;
-  let elSIdx = 0;
-  for (let i = 0; i < elColCount; i++) {
-    const u = i / elColCount;
-    const p = elCurve.getPointAt(u);
-    const t = elCurve.getTangentAt(u);
-    const yaw = Math.atan2(t.x, t.z);
-    const gY = getGroundHeight(p.x, p.z);
-    const rx = Math.cos(yaw);
-    const rz = -Math.sin(yaw);
-
-    // Cross-beam cap directly beneath the elevated steel viaduct
-    dummy.position.set(p.x, gY + EL_DECK_CLEARANCE - 1.55, p.z);
-    dummy.rotation.set(0, yaw, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    elCapInst.setMatrixAt(i, dummy.matrix);
-
-    // Twin steel trestle columns dropping smoothly down to ground grade
-    const colH = EL_DECK_CLEARANCE + 1.4;
+    const deckGeo = createTrackRibbon(points, 2.85, 0, -1.25, 0.06, elevFn);
+    group.add(new THREE.Mesh(deckGeo, elSteelMat));
     for (const side of [-1, 1]) {
-      dummy.position.set(p.x + rx * side * 2.95, gY + colH * 0.5 - 1.5, p.z + rz * side * 2.95);
-      dummy.rotation.set(0, yaw, 0);
-      dummy.scale.set(1, colH, 1);
-      dummy.updateMatrix();
-      elColInst.setMatrixAt(elCIdx++, dummy.matrix);
+      const sideGirder = createTrackRibbon(points, 0.34, side * 2.75, -1.35, 0.75, elevFn);
+      group.add(new THREE.Mesh(sideGirder, elSteelMat));
+      const rail = createTrackRibbon(points, 0.11, side * 0.88, 0.06, 0.24, elevFn);
+      group.add(new THREE.Mesh(rail, railMat));
     }
+    const thirdRail = createTrackRibbon(points, 0.14, 1.55, 0.12, 0.32, elevFn);
+    group.add(new THREE.Mesh(thirdRail, elThirdRailMat));
 
-    if (i % 3 === 0 && elSIdx < Math.floor(elColCount / 3)) {
-      dummy.position.set(p.x + rx * 2.95, gY + EL_DECK_CLEARANCE + 2.8, p.z + rz * 2.95);
-      dummy.rotation.set(0, 0, 0);
+    const colCount = Math.floor(len / 42);
+    const colInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.95, 1.0, 0.95), elSteelMat, colCount * 2);
+    const capInst = new THREE.InstancedMesh(new THREE.BoxGeometry(7.2, 0.95, 1.1), elSteelMat, colCount);
+    const sigCount = Math.max(1, Math.floor(colCount / 3));
+    const sigInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.38, 6, 6), elSignalGreenMat, sigCount);
+    let cIdx = 0;
+    let sIdx = 0;
+    for (let i = 0; i < colCount; i++) {
+      const u = i / colCount;
+      const p = curve.getPointAt(u);
+      const t = curve.getTangentAt(u);
+      const yaw = Math.atan2(t.x, t.z);
+      const gY = getGroundHeight(p.x, p.z);
+      const rx = Math.cos(yaw);
+      const rz = -Math.sin(yaw);
+
+      dummy.position.set(p.x, gY + clearanceM - 1.55, p.z);
+      dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      elSigInst.setMatrixAt(elSIdx++, dummy.matrix);
-    }
-  }
-  elColInst.instanceMatrix.needsUpdate = true;
-  elCapInst.instanceMatrix.needsUpdate = true;
-  elSigInst.instanceMatrix.needsUpdate = true;
-  elColInst.computeBoundingSphere();
-  elCapInst.computeBoundingSphere();
-  elSigInst.computeBoundingSphere();
-  elColInst.frustumCulled = false;
-  elCapInst.frustumCulled = false;
-  elSigInst.frustumCulled = false;
-  group.add(elColInst, elCapInst, elSigInst);
+      capInst.setMatrixAt(i, dummy.matrix);
 
-  // Two Live Animated Stainless-Steel NYC Fairhaven Metro Commuter Trains gliding overhead on "The El"!
-  const buildElMetroTrain = (startU: number, direction: 1 | -1, stripeHex: number) => {
+      const colH = clearanceM + 1.4;
+      for (const side of [-1, 1]) {
+        dummy.position.set(p.x + rx * side * 2.95, gY + colH * 0.5 - 1.5, p.z + rz * side * 2.95);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(1, colH, 1);
+        dummy.updateMatrix();
+        colInst.setMatrixAt(cIdx++, dummy.matrix);
+      }
+
+      if (i % 3 === 0 && sIdx < sigCount) {
+        dummy.position.set(p.x + rx * 2.95, gY + clearanceM + 2.8, p.z + rz * 2.95);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        sigInst.setMatrixAt(sIdx++, dummy.matrix);
+      }
+    }
+    colInst.instanceMatrix.needsUpdate = true;
+    capInst.instanceMatrix.needsUpdate = true;
+    sigInst.instanceMatrix.needsUpdate = true;
+    colInst.computeBoundingSphere();
+    capInst.computeBoundingSphere();
+    sigInst.computeBoundingSphere();
+    colInst.frustumCulled = false;
+    capInst.frustumCulled = false;
+    sigInst.frustumCulled = false;
+    group.add(colInst, capInst, sigInst);
+
+    return { curve, length: len, elevFn };
+  };
+
+  const downtownEl = buildElevatedViaduct(downtownElCurve3D, DOWNTOWN_EL_TRACK_POINTS, 11.2);
+  const harborEl = buildElevatedViaduct(harborElCurve3D, HARBOR_EL_TRACK_POINTS, 12.4);
+
+  // Live Animated Stainless-Steel Fairhaven Metro Trains gliding overhead on Line 2 & Line 3!
+  const buildElMetroTrain = (
+    line: { curve: THREE.CatmullRomCurve3; length: number; elevFn: (x: number, z: number) => number },
+    startU: number,
+    direction: 1 | -1,
+    stripeHex: number,
+    speedMs = 28,
+  ) => {
     const cars: THREE.Group[] = [];
     for (let i = 0; i < 5; i++) {
-      // Classic brushed stainless-steel NYC subway/El car with MTA-style color stripe!
       const car = buildTrainCarMesh(i === 0, 0xcbd5e1, 0x1e293b, stripeHex);
       group.add(car);
       cars.push(car);
     }
-    return { u: startU, direction, speedMs: 28, cars, spacingM: 16.5 };
+    return { line, u: startU, direction, speedMs, cars, spacingM: 16.5 };
   };
 
   const elTrains = [
-    buildElMetroTrain(0.12, 1, 0x2563eb), // Fairhaven Downtown Blue Line El
-    buildElMetroTrain(0.62, -1, 0xe62e2d), // Fairhaven Express Red Line El
+    buildElMetroTrain(downtownEl, 0.12, 1, 0x2563eb, 28), // Line 2: Fairhaven Downtown Blue Line El
+    buildElMetroTrain(downtownEl, 0.62, -1, 0xe62e2d, 29), // Line 2: Fairhaven Express Red Line El
+    buildElMetroTrain(harborEl, 0.25, 1, 0x10b981, 31), // Line 3: Fairhaven Harbor Green Line El
   ];
 
   // Reusable zero-GC temp vectors for per-frame train alignment (surface + elevated!)
@@ -1165,17 +1244,17 @@ export function buildRailwaySystem(
   };
 
   const positionElTrainCars = (elTrain: (typeof elTrains)[number]) => {
-    const spacingU = elTrain.spacingM / elLength;
+    const spacingU = elTrain.spacingM / elTrain.line.length;
     for (let i = 0; i < elTrain.cars.length; i++) {
       const carU = (((elTrain.u - i * spacingU * elTrain.direction) % 1) + 1) % 1;
-      elCurve.getPointAt(carU, _pt);
-      elCurve.getTangentAt(carU, _tan);
+      elTrain.line.curve.getPointAt(carU, _pt);
+      elTrain.line.curve.getTangentAt(carU, _tan);
       const fwdX = _tan.x * elTrain.direction;
       const fwdZ = _tan.z * elTrain.direction;
       const heading = Math.atan2(fwdX, fwdZ);
-      const yCenter = elElevFn(_pt.x, _pt.z);
-      const yAhead = elElevFn(_pt.x + fwdX * 6, _pt.z + fwdZ * 6);
-      const yBehind = elElevFn(_pt.x - fwdX * 6, _pt.z - fwdZ * 6);
+      const yCenter = elTrain.line.elevFn(_pt.x, _pt.z);
+      const yAhead = elTrain.line.elevFn(_pt.x + fwdX * 6, _pt.z + fwdZ * 6);
+      const yBehind = elTrain.line.elevFn(_pt.x - fwdX * 6, _pt.z - fwdZ * 6);
       const slopePitch = -Math.atan2(yAhead - yBehind, 12);
 
       const car = elTrain.cars[i];
@@ -1240,9 +1319,9 @@ export function buildRailwaySystem(
       positionTrainCars(train);
     }
 
-    // Advance Overhead NYC Elevated Metro Trains continuously along "The El"!
+    // Advance Overhead Elevated Metro Trains continuously along Line 2 & Line 3!
     for (const elTrain of elTrains) {
-      elTrain.u = (((elTrain.u + (elTrain.speedMs * safeDt * elTrain.direction) / elLength) % 1) + 1) % 1;
+      elTrain.u = (((elTrain.u + (elTrain.speedMs * safeDt * elTrain.direction) / elTrain.line.length) % 1) + 1) % 1;
       positionElTrainCars(elTrain);
     }
 

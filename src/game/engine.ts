@@ -79,9 +79,11 @@ import {
 } from './textures';
 import {
   buildRockportWorld,
+  constrainToRoadCorridor as constrainToFairhavenCorridor,
   getDistrictAt,
   getRockportGroundHeight,
   type RockportWorld,
+  type ShelterBayCollider,
 } from './world';
 import { RAILWAY_STATION_POS } from './railwaySystem';
 
@@ -4052,28 +4054,20 @@ export class MostWantedEngine {
     this.airflowMesh.instanceMatrix.needsUpdate = true;
   }
 
-  // Strictly constrains any vehicle to the curved Rockport road corridors (guardrail sliding),
-  // while cleanly permitting the player to drive straight into Safehouse Garages & Covered Hiding Sheds!
+  // Strictly constrains any vehicle to the curved Fairhaven road corridors (soft guardrail sliding +
+  // solid tunnel/basement roofs), while cleanly permitting drive-in Safehouse Garages & Covered Hiding Sheds!
   private constrainToRoadCorridor(
     x: number,
     z: number,
     allowBridgeJump: boolean,
     allowShelters = false,
-  ): { x: number; z: number; hit: boolean; dirX: number; dirZ: number } {
-    // Allow airborne flight over the West Rosewood Old Broken Bridge chasm during Final Escape!
-    if (allowBridgeJump) {
-      const br = getEscapeBridgeProgress(x, z);
-      if (br.onBridge && br.progress > 0.88) {
-        return { x, z, hit: false, dirX: -0.84, dirZ: 0.54 };
-      }
-    }
-
+  ): { x: number; z: number; hit: boolean; dirX: number; dirZ: number; ceilingY: number | null } {
     // When a custom uploaded map track is active, lock road corridor physics 1-to-1 to the custom track
     if (this.customTrack && this.customTrack.points.length >= 2) {
       const cproj = projectOntoCustomTrack(this.customTrack.points, x, z);
       const maxOffset = ROAD_HALF_WIDTH - 1.85;
       if (cproj.dist <= maxOffset) {
-        return { x, z, hit: false, dirX: cproj.dirX, dirZ: cproj.dirZ };
+        return { x, z, hit: false, dirX: cproj.dirX, dirZ: cproj.dirZ, ceilingY: null };
       }
       const scale = maxOffset / Math.max(0.001, cproj.dist);
       return {
@@ -4082,111 +4076,51 @@ export class MostWantedEngine {
         hit: true,
         dirX: cproj.dirX,
         dirZ: cproj.dirZ,
+        ceilingY: null,
       };
     }
 
-    // Allow player car to pull smoothly off the road shoulder into any Safehouse Garage or Covered Hiding Shed
+    let shelters: ShelterBayCollider[] | undefined;
     if (allowShelters) {
-      const checkBay = (
-        sx: number,
-        sz: number,
-        heading: number,
-        bayWidth: number,
-        bayDepth: number,
-        lockedShut: boolean,
-      ): { x: number; z: number; hit: boolean; dirX: number; dirZ: number } | null => {
-        const dx = x - sx;
-        const dz = z - sz;
-        if (dx * dx + dz * dz > 625) return null; // >25m quick reject
-        const outX = Math.sin(heading);
-        const outZ = Math.cos(heading);
-        const rightX = Math.cos(heading);
-        const rightZ = -Math.sin(heading);
-        const localZ = dx * outX + dz * outZ;
-        const localX = dx * rightX + dz * rightZ;
-        const halfW = bayWidth * 0.5;
-        const halfD = bayDepth * 0.5;
-
-        // Inside driveway apron or covered bay corridor
-        if (Math.abs(localX) <= halfW + 1.6 && localZ >= -halfD - 1.5 && localZ <= halfD + 14.5) {
-          let clampedX = localX;
-          let clampedZ = localZ;
-          let hit = false;
-
-          // Physical stop against closed steel garage shutter when locked by active police line-of-sight!
-          if (lockedShut && clampedZ < halfD + 1.55) {
-            clampedZ = halfD + 1.55;
-            hit = true;
-          }
-
-          // Side walls inside the bay
-          if (clampedZ < halfD + 1.2) {
-            const maxX = halfW - 1.45;
-            if (clampedX > maxX) {
-              clampedX = maxX;
-              hit = true;
-            } else if (clampedX < -maxX) {
-              clampedX = -maxX;
-              hit = true;
-            }
-          }
-
-          // Rear wall stop inside the bay
-          const minZ = -halfD + 2.2;
-          if (clampedZ < minZ) {
-            clampedZ = minZ;
-            hit = true;
-          }
-
-          return {
-            x: sx + rightX * clampedX + outX * clampedZ,
-            z: sz + rightZ * clampedX + outZ * clampedZ,
-            hit,
-            dirX: outX,
-            dirZ: outZ,
-          };
-        }
-        return null;
-      };
-
       const pursuitLocked = this.pursuitStage === 'pursuit';
+      shelters = [];
       for (let i = 0; i < this.world.safehouses.length; i++) {
         const sh = this.world.safehouses[i];
-        const lockedNow = pursuitLocked && this.activeShelterId !== sh.id;
-        const res = checkBay(sh.x, sh.z, sh.heading, sh.bayWidth, sh.bayDepth, lockedNow);
-        if (res) return res;
+        shelters.push({
+          x: sh.x,
+          z: sh.z,
+          heading: sh.heading,
+          bayWidth: sh.bayWidth,
+          bayDepth: sh.bayDepth,
+          lockedShut: pursuitLocked && this.activeShelterId !== sh.id,
+        });
       }
       for (let i = 0; i < this.world.hidingSpots.length; i++) {
         const hs = this.world.hidingSpots[i];
-        const res = checkBay(hs.x, hs.z, hs.heading, hs.bayWidth, hs.bayDepth, false);
-        if (res) return res;
+        shelters.push({
+          x: hs.x,
+          z: hs.z,
+          heading: hs.heading,
+          bayWidth: hs.bayWidth,
+          bayDepth: hs.bayDepth,
+          lockedShut: false,
+        });
       }
     }
 
-    const proj = projectOntoRoadNetwork(x, z, allowBridgeJump);
-    const maxOffset = proj.edgeHalfWidth - 1.45;
-    if (proj.dist <= maxOffset) {
-      return { x, z, hit: false, dirX: proj.dirX, dirZ: proj.dirZ };
-    }
-
-    // Allow smooth wide sweeping turns inside rounded intersection throat discs so corners never snag!
-    if (proj.nearIntersection) {
-      const junctionRad = proj.edgeHalfWidth + 4.8;
-      const junctionRadSq = junctionRad * junctionRad;
-      for (let i = 0; i < ROCKPORT_NODES.length; i++) {
-        const n = ROCKPORT_NODES[i];
-        const dx = x - n.x;
-        const dz = z - n.z;
-        if (dx * dx + dz * dz <= junctionRadSq) {
-          return { x, z, hit: false, dirX: proj.dirX, dirZ: proj.dirZ };
-        }
-      }
-    }
-
-    const scale = maxOffset / Math.max(0.001, proj.dist);
-    const nx = proj.closestX + (x - proj.closestX) * scale;
-    const nz = proj.closestZ + (z - proj.closestZ) * scale;
-    return { x: nx, z: nz, hit: true, dirX: proj.dirX, dirZ: proj.dirZ };
+    const res = constrainToFairhavenCorridor(x, z, {
+      allowBridgeJump,
+      y: this.py,
+      shelters,
+    });
+    return {
+      x: res.x,
+      z: res.z,
+      hit: res.hit,
+      dirX: res.dirX,
+      dirZ: res.dirZ,
+      ceilingY: res.ceilingY,
+    };
   }
 
   private updatePlayerPhysics(dt: number, simDt: number) {
@@ -4823,6 +4757,14 @@ export class MostWantedEngine {
         this.py = Math.max(0, surfaceY);
         this.pVy = 0;
         this.airTimeSec = 0;
+      }
+    }
+
+    // Enforce solid tunnel & basement roof ceiling so airborne vehicles never clip through overhead concrete slabs
+    if (col.ceilingY !== null && this.py > col.ceilingY - 1.65) {
+      this.py = col.ceilingY - 1.65;
+      if (this.pVy > 0) {
+        this.pVy = -Math.min(4.0, this.pVy * 0.35);
       }
     }
 

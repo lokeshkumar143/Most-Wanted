@@ -167,7 +167,7 @@ export const ROCKPORT_NODES: RockportNode[] = [
   makeNode('rw_hill_crest', 0.225, 0.055, 'rosewood', 'Fairhaven Ridge Tunnel Pass', false, false),
   makeNode('rw_west_jct', 0.155, 0.320, 'rosewood', 'Hillside West Interchange', false, true),
   makeNode('rw_nw_curve', 0.155, 0.175, 'rosewood', 'Skyline Hairpin Terrace', false, true),
-  makeNode('rw_north_ring', 0.315, 0.082, 'rosewood', 'Fairhaven North Beltway', false, false),
+  makeNode('rw_north_ring', 0.315, 0.082, 'rosewood', 'Fairhaven North Beltway', false, true),
   makeNode('rw_ne_loop', 0.535, 0.088, 'rosewood', 'North Viaduct Overpass', false, true),
   makeNode('rw_college_n', 0.328, 0.205, 'rosewood', 'Fairhaven Heights Plaza', false, true),
   makeNode('rw_college_s', 0.352, 0.285, 'rosewood', 'Heights Observation Deck', false, true),
@@ -192,7 +192,7 @@ export const ROCKPORT_NODES: RockportNode[] = [
 
   // INDUSTRIAL DOCKS & FREIGHT YARD (Southeast Fairhaven Port)
   makeNode('pc_boardwalk_ne', 0.905, 0.558, 'camden', 'East Bay Coastal Approach', false, true),
-  makeNode('pc_port_se', 0.892, 0.832, 'camden', 'Fairhaven Container Terminal', false, true),
+  makeNode('pc_port_se', 0.892, 0.832, 'camden', 'Fairhaven Container Terminal', false, false),
   makeNode('pc_bridge_bay', 0.648, 0.865, 'camden', 'Fairhaven Suspension Causeway', false, false),
   makeNode('pc_north_jct', 0.638, 0.618, 'camden', 'Freight Yard Turnpike', false, true),
   makeNode('pc_coast_e', 0.832, 0.572, 'camden', 'Harbor Boulevard East', false, true),
@@ -382,9 +382,9 @@ export const FAIRHAVEN_DRIFT_ZONES: FairhavenDriftZoneDef[] = [
   makeDriftZone('dz_coastal_bend', 'Bayfront Cliffside Drift', 'Coastal Highway', 'gp_cliff_loop', 160, 2100, 3600, 4800),
 ];
 
-// 81 unique, non-overlapping highway, street, bridge & tunnel segments across Rockport County
+// 99 unique, non-overlapping highway, street, bridge, tunnel & shortcut segments across Fairhaven City
 export const ROCKPORT_EDGES: RockportEdgeDef[] = [
-  // Old Rockport Broken Bridge escape spur (far West Rosewood)
+  // Old Fairhaven Broken Bridge escape spur (far West Hillside)
   {
     id: 'e_old_bridge',
     from: 'rw_west_jct',
@@ -399,12 +399,12 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     isEscapeBridge: true,
   },
 
-  // Rosewood Outer Ring & College Streets
+  // Hillside Outer Ring & Campus Streets
   {
     id: 'e_rw_1',
     from: 'rw_west_jct',
     to: 'rw_nw_curve',
-    streetName: 'Highway 99 West',
+    streetName: 'Fairhaven Route 9 West',
     viaUv: [[0.172, 0.252]],
     isHighway: true,
   },
@@ -412,7 +412,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_2',
     from: 'rw_nw_curve',
     to: 'rw_north_ring',
-    streetName: 'Highway 99 North',
+    streetName: 'Fairhaven Route 9 North',
     viaUv: [
       [0.205, 0.102],
       [0.262, 0.082],
@@ -423,7 +423,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_3',
     from: 'rw_north_ring',
     to: 'rw_ne_loop',
-    streetName: 'Hickley Field Pkwy',
+    streetName: 'Ridgeview Terrace Pkwy',
     viaUv: [
       [0.425, 0.112],
       [0.492, 0.088],
@@ -434,7 +434,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_4',
     from: 'rw_ne_loop',
     to: 'rw_east_hwy',
-    streetName: 'Highway 99 East',
+    streetName: 'Fairhaven Route 9 East',
     viaUv: [
       [0.562, 0.205],
       [0.556, 0.285],
@@ -453,7 +453,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_6',
     from: 'rw_west_jct',
     to: 'rw_south_west',
-    streetName: 'Heritage Heights Hwy',
+    streetName: 'Westridge Heights Hwy',
     viaUv: [[0.125, 0.392]],
     isHighway: true,
   },
@@ -461,7 +461,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_7',
     from: 'rw_south_west',
     to: 'rw_south_gate',
-    streetName: 'Heritage Heights Blvd',
+    streetName: 'Westridge Heights Blvd',
     viaUv: [[0.285, 0.502]],
     isHighway: true,
   },
@@ -476,7 +476,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_9',
     from: 'rw_west_jct',
     to: 'rw_safehouse',
-    streetName: 'Petersburg Ave',
+    streetName: 'Alderbrook Ave',
     viaUv: [[0.205, 0.342]],
   },
   {
@@ -787,7 +787,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_dt_5',
     from: 'dt_west_hwy',
     to: 'dt_sw_ramp',
-    streetName: 'Century Square Hwy',
+    streetName: 'Midtown Square Hwy',
     viaUv: [[0.232, 0.802]],
     isHighway: true,
   },
@@ -1322,29 +1322,37 @@ for (let si = 0; si < ALL_ROAD_SEGMENTS.length; si++) {
   }
 }
 
-// Dijkstra shortest road path between any two Rockport nodes (returning node IDs & exact road length)
+// Dijkstra shortest road path between any two Fairhaven nodes (returning node IDs, exact road length, and routing cost).
+// Shortcuts receive a high routing cost when avoidShortcuts=true so GPS and AI stay on main roads while players can cut through them.
+const SHORTCUT_ROUTING_MULTIPLIER = 12;
+const SHORTCUT_ROUTING_PENALTY_M = 25000;
+
 export function findShortestNodePathWithDist(
   startId: string,
   goalId: string,
   allowEscapeBridge = true,
-): { nodes: string[]; length: number } {
-  if (startId === goalId) return { nodes: [startId], length: 0 };
-  const dist: Record<string, number> = {};
+  avoidShortcuts = true,
+): { nodes: string[]; length: number; cost: number } {
+  if (startId === goalId) return { nodes: [startId], length: 0, cost: 0 };
+  const cost: Record<string, number> = {};
+  const realDist: Record<string, number> = {};
   const prev: Record<string, string | null> = {};
   const visited = new Set<string>();
 
   for (const n of ROCKPORT_NODES) {
-    dist[n.id] = Infinity;
+    cost[n.id] = Infinity;
+    realDist[n.id] = Infinity;
     prev[n.id] = null;
   }
-  dist[startId] = 0;
+  cost[startId] = 0;
+  realDist[startId] = 0;
 
   while (true) {
     let curr: string | null = null;
     let best = Infinity;
     for (const n of ROCKPORT_NODES) {
-      if (!visited.has(n.id) && dist[n.id] < best) {
-        best = dist[n.id];
+      if (!visited.has(n.id) && cost[n.id] < best) {
+        best = cost[n.id];
         curr = n.id;
       }
     }
@@ -1353,9 +1361,14 @@ export function findShortestNodePathWithDist(
 
     for (const link of ADJACENCY[curr]) {
       if (!allowEscapeBridge && link.edge.isEscapeBridge) continue;
-      const alt = dist[curr] + link.edge.length;
-      if (alt < dist[link.to]) {
-        dist[link.to] = alt;
+      const edgeCost =
+        avoidShortcuts && link.edge.isShortcut
+          ? link.edge.length * SHORTCUT_ROUTING_MULTIPLIER + SHORTCUT_ROUTING_PENALTY_M
+          : link.edge.length;
+      const altCost = cost[curr] + edgeCost;
+      if (altCost < cost[link.to]) {
+        cost[link.to] = altCost;
+        realDist[link.to] = realDist[curr] + link.edge.length;
         prev[link.to] = curr;
       }
     }
@@ -1368,16 +1381,17 @@ export function findShortestNodePathWithDist(
     cur = prev[cur];
   }
   out.reverse();
-  if (out[0] !== startId) return { nodes: [startId, goalId], length: Infinity };
-  return { nodes: out, length: dist[goalId] };
+  if (out[0] !== startId) return { nodes: [startId, goalId], length: Infinity, cost: Infinity };
+  return { nodes: out, length: realDist[goalId], cost: cost[goalId] };
 }
 
 export function findShortestNodePath(
   startId: string,
   goalId: string,
   allowEscapeBridge = true,
+  avoidShortcuts = true,
 ): string[] {
-  return findShortestNodePathWithDist(startId, goalId, allowEscapeBridge).nodes;
+  return findShortestNodePathWithDist(startId, goalId, allowEscapeBridge, avoidShortcuts).nodes;
 }
 
 // Expand a sequence of node IDs into dense spline Waypoints following the exact curved Rockport roads
@@ -1657,12 +1671,14 @@ export function computeExactRoadRoute(
     };
   }
 
-  // Evaluate all 4 endpoint combinations so the route NEVER backtracks unnecessarily!
+  // Evaluate all 4 endpoint combinations so the route NEVER backtracks unnecessarily
+  // and avoids narrow shortcuts unless the start/end itself lies on one.
   type Candidate = {
     startToTo: boolean;
     endFromFrom: boolean;
     nodes: string[];
     totalLen: number;
+    totalCost: number;
   };
   let best: Candidate | null = null;
 
@@ -1672,10 +1688,11 @@ export function computeExactRoadRoute(
     for (const endFromFrom of [true, false]) {
       const endNodeId = endFromFrom ? endEdge.from : endEdge.to;
       const endPartialLen = endFromFrom ? eDist : endEdge.length - eDist;
-      const mid = findShortestNodePathWithDist(startNodeId, endNodeId, allowEscapeBridge);
+      const mid = findShortestNodePathWithDist(startNodeId, endNodeId, allowEscapeBridge, true);
       const totalLen = startPartialLen + mid.length + endPartialLen;
-      if (!best || totalLen < best.totalLen) {
-        best = { startToTo, endFromFrom, nodes: mid.nodes, totalLen };
+      const totalCost = startPartialLen + mid.cost + endPartialLen;
+      if (!best || totalCost < best.totalCost) {
+        best = { startToTo, endFromFrom, nodes: mid.nodes, totalLen, totalCost };
       }
     }
   }

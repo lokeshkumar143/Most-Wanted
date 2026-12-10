@@ -7,6 +7,7 @@ import {
   PERF_SHOP_POS,
 } from './data';
 import {
+  EDGE_BY_ID,
   EDGE_POLYLINES,
   FAIRHAVEN_DRIFT_ZONES,
   FAIRHAVEN_SPEED_TRAPS,
@@ -267,6 +268,238 @@ export function getRockportGroundHeight(x: number, z: number): number {
     return 4.5; // Landing deck across the broken span!
   }
   return getFairhavenTerrainElevation(x, z) + getElevatedBridgeHeight(x, z);
+}
+
+export interface RoadCeilingInfo {
+  ceilingY: number | null;
+  inTunnel: boolean;
+  inBasement: boolean;
+  edgeId: string;
+}
+
+export interface ShelterBayCollider {
+  x: number;
+  z: number;
+  heading: number;
+  bayWidth: number;
+  bayDepth: number;
+  lockedShut: boolean;
+}
+
+export interface RoadCorridorOptions {
+  allowBridgeJump?: boolean;
+  y?: number;
+  carHeight?: number;
+  shelters?: ShelterBayCollider[];
+}
+
+export interface RoadCorridorResult {
+  x: number;
+  y: number;
+  z: number;
+  hit: boolean;
+  hitRoof: boolean;
+  ceilingY: number | null;
+  inTunnel: boolean;
+  inBasement: boolean;
+  dirX: number;
+  dirZ: number;
+  edgeId: string;
+}
+
+/**
+ * Returns solid overhead roof height (in world Y meters) when a position lies
+ * inside a highway tunnel tube (11.4m crown) or multi-level basement concourse (10.8m slab),
+ * or null when under open sky.
+ */
+export function getRoadCeilingHeight(
+  x: number,
+  z: number,
+  allowEscapeBridge = false,
+): RoadCeilingInfo {
+  const proj = projectOntoRoadNetwork(x, z, allowEscapeBridge);
+  const edge = EDGE_BY_ID[proj.edgeId];
+  if (!edge) {
+    return { ceilingY: null, inTunnel: false, inBasement: false, edgeId: proj.edgeId };
+  }
+  const isBasement = edge.zoneType === 'basement';
+  const isTunnel = edge.isTunnel && !isBasement;
+  if (!isBasement && !isTunnel) {
+    return { ceilingY: null, inTunnel: false, inBasement: false, edgeId: edge.id };
+  }
+
+  // Only enforce the solid roof inside the actual covered tunnel/basement span (past the open portal aprons)
+  const segBase = edge.cumDist[proj.pointIndex] ?? 0;
+  const segNext = edge.cumDist[proj.pointIndex + 1] ?? edge.length;
+  const distAlong = segBase + (segNext - segBase) * proj.segT;
+  const portalMargin = isBasement ? 24 : 30;
+  if (distAlong < portalMargin || edge.length - distAlong < portalMargin) {
+    return { ceilingY: null, inTunnel: false, inBasement: false, edgeId: edge.id };
+  }
+
+  const deckY = getRockportGroundHeight(proj.closestX, proj.closestZ);
+  const clearanceM = isBasement ? 10.8 : 11.4;
+  return {
+    ceilingY: deckY + clearanceM,
+    inTunnel: isTunnel || isBasement,
+    inBasement: isBasement,
+    edgeId: edge.id,
+  };
+}
+
+/**
+ * Constrains any vehicle cleanly inside the Fairhaven City curved road corridors
+ * with soft guardrail wall-sliding, snag-free intersection throat discs, drive-in
+ * shelter/safehouse bays, and solid tunnel/basement roof height clamping.
+ */
+export function constrainToRoadCorridor(
+  x: number,
+  z: number,
+  options: RoadCorridorOptions = {},
+): RoadCorridorResult {
+  const allowBridgeJump = !!options.allowBridgeJump;
+  const carHeight = options.carHeight ?? 1.65;
+  const inputY = options.y ?? getRockportGroundHeight(x, z);
+
+  // Allow airborne flight over the Old Fairhaven Broken Bridge chasm during Final Escape
+  if (allowBridgeJump) {
+    const br = getEscapeBridgeProgress(x, z);
+    if (br.onBridge && br.progress > 0.88) {
+      return {
+        x,
+        y: inputY,
+        z,
+        hit: false,
+        hitRoof: false,
+        ceilingY: null,
+        inTunnel: false,
+        inBasement: false,
+        dirX: -0.84,
+        dirZ: 0.54,
+        edgeId: 'e_old_bridge',
+      };
+    }
+  }
+
+  // Optional drive-in shelter bays (Safehouse garages & covered hiding sheds)
+  if (options.shelters && options.shelters.length > 0) {
+    for (let i = 0; i < options.shelters.length; i++) {
+      const sh = options.shelters[i];
+      const dx = x - sh.x;
+      const dz = z - sh.z;
+      if (dx * dx + dz * dz > 625) continue;
+      const outX = Math.sin(sh.heading);
+      const outZ = Math.cos(sh.heading);
+      const rightX = Math.cos(sh.heading);
+      const rightZ = -Math.sin(sh.heading);
+      const localZ = dx * outX + dz * outZ;
+      const localX = dx * rightX + dz * rightZ;
+      const halfW = sh.bayWidth * 0.5;
+      const halfD = sh.bayDepth * 0.5;
+
+      if (Math.abs(localX) <= halfW + 1.6 && localZ >= -halfD - 1.5 && localZ <= halfD + 14.5) {
+        let clampedX = localX;
+        let clampedZ = localZ;
+        let hit = false;
+
+        if (sh.lockedShut && clampedZ < halfD + 1.55) {
+          clampedZ = halfD + 1.55;
+          hit = true;
+        }
+        if (clampedZ < halfD + 1.2) {
+          const maxX = halfW - 1.45;
+          if (clampedX > maxX) {
+            clampedX = maxX;
+            hit = true;
+          } else if (clampedX < -maxX) {
+            clampedX = -maxX;
+            hit = true;
+          }
+        }
+        const minZ = -halfD + 2.2;
+        if (clampedZ < minZ) {
+          clampedZ = minZ;
+          hit = true;
+        }
+
+        const nx = sh.x + rightX * clampedX + outX * clampedZ;
+        const nz = sh.z + rightZ * clampedX + outZ * clampedZ;
+        const insideBay = clampedZ < halfD;
+        const ceilingY = insideBay ? getRockportGroundHeight(sh.x, sh.z) + 5.2 : null;
+        let outY = inputY;
+        let hitRoof = false;
+        if (ceilingY !== null && outY > ceilingY - carHeight) {
+          outY = ceilingY - carHeight;
+          hitRoof = true;
+        }
+        return {
+          x: nx,
+          y: outY,
+          z: nz,
+          hit,
+          hitRoof,
+          ceilingY,
+          inTunnel: insideBay,
+          inBasement: false,
+          dirX: outX,
+          dirZ: outZ,
+          edgeId: '',
+        };
+      }
+    }
+  }
+
+  const proj = projectOntoRoadNetwork(x, z, allowBridgeJump);
+  const maxOffset = proj.edgeHalfWidth - 1.45;
+  let nx = x;
+  let nz = z;
+  let hit = false;
+
+  if (proj.dist > maxOffset) {
+    let insideJunctionDisc = false;
+    if (proj.nearIntersection) {
+      const junctionRad = proj.edgeHalfWidth + 4.8;
+      const junctionRadSq = junctionRad * junctionRad;
+      for (let i = 0; i < ROCKPORT_NODES.length; i++) {
+        const n = ROCKPORT_NODES[i];
+        const dx = x - n.x;
+        const dz = z - n.z;
+        if (dx * dx + dz * dz <= junctionRadSq) {
+          insideJunctionDisc = true;
+          break;
+        }
+      }
+    }
+    if (!insideJunctionDisc) {
+      const scale = maxOffset / Math.max(0.001, proj.dist);
+      nx = proj.closestX + (x - proj.closestX) * scale;
+      nz = proj.closestZ + (z - proj.closestZ) * scale;
+      hit = true;
+    }
+  }
+
+  // Solid tunnel & basement roof check
+  const roof = getRoadCeilingHeight(nx, nz, allowBridgeJump);
+  let outY = inputY;
+  let hitRoof = false;
+  if (roof.ceilingY !== null && outY > roof.ceilingY - carHeight) {
+    outY = roof.ceilingY - carHeight;
+    hitRoof = true;
+  }
+
+  return {
+    x: nx,
+    y: outY,
+    z: nz,
+    hit,
+    hitRoof,
+    ceilingY: roof.ceilingY,
+    inTunnel: roof.inTunnel,
+    inBasement: roof.inBasement,
+    dirX: proj.dirX,
+    dirZ: proj.dirZ,
+    edgeId: proj.edgeId,
+  };
 }
 
 function seededRand(seed: number) {

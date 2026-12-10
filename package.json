@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "node --experimental-strip-types --import ./scripts/ts-loader.mjs --test src/game/__tests__/fairhavenMap.test.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

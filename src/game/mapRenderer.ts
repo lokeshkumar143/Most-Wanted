@@ -7,7 +7,7 @@ import {
   uvToWorld,
   worldToUv,
 } from './rockportGraph';
-import { RAILWAY_STATION_POS, RAILWAY_TRACK_POINTS } from './railwaySystem';
+import { METRO_RAIL_LINES, RAILWAY_STATION_POS } from './railwaySystem';
 
 let cachedMapUrl: string | null = null;
 
@@ -297,8 +297,9 @@ export function getCustomRockportMapUrl(): string {
   drawRoadPass((e) => e.isEscapeBridge, 'rgba(255, 0, 127, 0.78)', 15, [18, 12]);
   drawRoadPass((e) => e.isEscapeBridge, '#f8fafc', 2.4);
 
-  // Pass H: Continuous Rockport Railway Loop (exact 1-to-1 tracks, bridges & level crossings)
-  if (RAILWAY_TRACK_POINTS.length >= 2) {
+  // Pass H: Three-Line Fairhaven City Metro Rail Network (Commuter Loop + Downtown El + Harbor Green Line El)
+  for (const line of METRO_RAIL_LINES) {
+    if (line.points.length < 2) continue;
     const drawRailPass = (color: string, width: number, dash?: number[]) => {
       ctx.save();
       ctx.strokeStyle = color;
@@ -307,7 +308,7 @@ export function getCustomRockportMapUrl(): string {
       ctx.lineJoin = 'round';
       if (dash) ctx.setLineDash(dash);
       ctx.beginPath();
-      RAILWAY_TRACK_POINTS.forEach((pt, idx) => {
+      line.points.forEach((pt, idx) => {
         const [rx, ry] = toPx(pt.x, pt.z);
         if (idx === 0) ctx.moveTo(rx, ry);
         else ctx.lineTo(rx, ry);
@@ -316,11 +317,18 @@ export function getCustomRockportMapUrl(): string {
       ctx.stroke();
       ctx.restore();
     };
-    drawRailPass('rgba(8, 11, 17, 0.92)', 11);
-    drawRailPass('rgba(251, 191, 36, 0.72)', 3.6);
-    drawRailPass('rgba(248, 250, 252, 0.85)', 7.5, [2.5, 9.5]);
+    if (line.elevated) {
+      drawRailPass('rgba(8, 11, 17, 0.72)', 7.5);
+      drawRailPass(line.color, 2.8, [10, 6]);
+    } else {
+      drawRailPass('rgba(8, 11, 17, 0.92)', 11);
+      drawRailPass('rgba(251, 191, 36, 0.72)', 3.6);
+      drawRailPass('rgba(248, 250, 252, 0.85)', 7.5, [2.5, 9.5]);
+    }
+  }
 
-    // Highlight Rockport Central Station terminal footprint along the tracks
+  // Highlight Fairhaven Grand Central Station terminal footprint along the tracks
+  {
     const [sx, sy] = toPx(RAILWAY_STATION_POS.x, RAILWAY_STATION_POS.z);
     ctx.save();
     ctx.fillStyle = '#0f172a';
