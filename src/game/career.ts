@@ -338,7 +338,7 @@ function getLiveMilestoneValue(
 }
 
 export function getRivalProgress(career: CareerState, rival: BlacklistRival) {
-  const totalWins = career.rapSheet.racesWon;
+  const totalWins = Number.isFinite(career.rapSheet?.racesWon) ? career.rapSheet.racesWon : 0;
   const winsCurrent = Math.min(rival.requiredWins, totalWins);
   const winsMet = totalWins >= rival.requiredWins;
 

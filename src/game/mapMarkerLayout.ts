@@ -274,8 +274,8 @@ export function computeRouteMarkerLayout(params: {
     }
 
     const label = kind === 'start' ? 'START' : 'FINISH';
-    const halfW = kind === 'start' ? 32 : 35;
-    const halfH = 11;
+    const halfW = kind === 'start' ? 35 : 38;
+    const halfH = 13;
 
     // Gate badge sits cleanly above the gate (-22px in Y) so the gate pin & road stay visible
     const preferredX = Math.max(halfW + 6, Math.min(viewport.w - halfW - 6, sp.sx));
@@ -353,6 +353,11 @@ export function computeRouteMarkerLayout(params: {
     }
   }
 
+  // Reserve player car arrow BEFORE Corner Badges so no turn badge ever sits behind the cyan player arrow
+  if (playerScreen) {
+    registry.reserve(makeCenteredBox(playerScreen.sx, playerScreen.sy, 18, 18));
+  }
+
   // ── PRIORITY 3: CORNER BADGES (HP > S > 90°) ───────────────────────────────
   const corners: PlacedCornerBadge[] = [];
   if (showCornerMarkers) {
@@ -407,12 +412,6 @@ export function computeRouteMarkerLayout(params: {
         box: placed.box,
       });
     }
-  }
-
-  // Reserve player arrow box AFTER route telemetry so player icon is protected from lower-priority
-  // POIs / street labels / rival tags (while player arrow itself still draws cleanly on top).
-  if (playerScreen) {
-    registry.reserve(makeCenteredBox(playerScreen.sx, playerScreen.sy, 16, 16));
   }
 
   return {

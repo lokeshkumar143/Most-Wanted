@@ -2021,13 +2021,13 @@ export function WorldMapModal({
         ctx.lineJoin = 'round';
         for (const line of METRO_RAIL_LINES) {
           if (line.points.length < 2) continue;
-          if (tracePolyline(line.points, line.isLoop)) {
+          if (tracePolyline(line.points, true)) {
             ctx.strokeStyle = mapPalette.railBallast;
             ctx.lineWidth = widthPx(44, 4.4);
             ctx.setLineDash([]);
             ctx.stroke();
           }
-          if (tracePolyline(line.points, line.isLoop)) {
+          if (tracePolyline(line.points, true)) {
             ctx.strokeStyle = mapPalette.railCore;
             ctx.lineWidth = widthPx(20, 1.9);
             ctx.setLineDash([6, 5]);
@@ -2825,12 +2825,23 @@ export function WorldMapModal({
           ctx.restore();
         }
 
+        // Helper: ensure lower-priority POI icons never overlap START, FINISH, checkpoints, or turn badges
+        const overlapsRouteMarker = (sx: number, sy: number, r: number, pad = 4): boolean => {
+          const ext = r + pad;
+          const b: ScreenBox = { x0: sx - ext, y0: sy - ext, x1: sx + ext, y1: sy + ext };
+          for (let i = 0; i < routeLayout.allRouteBoxes.length; i++) {
+            if (boxesOverlap(b, routeLayout.allRouteBoxes[i].box)) return true;
+          }
+          return false;
+        };
+
         // 5G-1. Safehouse Garages (Emerald #10B981 House / Garage Pins with SAFEHOUSE labels)
         const isLightMap = mapPalette.nightFactor < 0.55;
         for (const sh of safehousePlaces) {
           const { sx, sy, visible } = screenOf(sh.x, sh.z);
           if (!visible || sx < -28 || sx > w + 28 || sy < -28 || sy > h + 28) continue;
           const isSel = selectedPlace?.id === sh.id;
+          if (!isSel && overlapsRouteMarker(sx, sy, 11, 3)) continue;
           const accent = sh.unlocked ? '#10B981' : isLightMap ? '#0F766E' : '#34D399';
           ctx.save();
           ctx.translate(sx, sy);
@@ -2904,6 +2915,7 @@ export function WorldMapModal({
           const { sx, sy, visible } = screenOf(hs.x, hs.z);
           if (!visible || sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
           const isSel = selectedPlace?.id === hs.id;
+          if (!isSel && overlapsRouteMarker(sx, sy, 9, 3)) continue;
           ctx.save();
           ctx.translate(sx, sy);
 
@@ -2958,6 +2970,7 @@ export function WorldMapModal({
           const { sx, sy, visible } = screenOf(sh.x, sh.z);
           if (!visible || sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
           const isSel = selectedPlace?.id === sh.id;
+          if (!isSel && overlapsRouteMarker(sx, sy, 8, 3)) continue;
           const shopAccent = isLightMap
             ? sh.id === 'dealership'
               ? '#059669'
@@ -3034,6 +3047,7 @@ export function WorldMapModal({
           const { sx, sy, visible } = screenOf(stPlace.x, stPlace.z);
           if (!visible || sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
           const isSel = selectedPlace?.id === stPlace.id;
+          if (!isSel && overlapsRouteMarker(sx, sy, 7, 3)) continue;
           const cleared = (career.speedTrapsCleared ?? []).includes(stPlace.id);
           ctx.save();
           ctx.translate(sx, sy);
@@ -3077,6 +3091,7 @@ export function WorldMapModal({
           const { sx, sy, visible } = screenOf(dz.x, dz.z);
           if (!visible || sx < -28 || sx > w + 28 || sy < -28 || sy > h + 28) continue;
           const isSel = selectedPlace?.id === dz.id;
+          if (!isSel && overlapsRouteMarker(sx, sy, 8, 3)) continue;
           const cleared = (career.driftZonesCleared ?? []).includes(dz.id);
           ctx.save();
           ctx.translate(sx, sy);
@@ -3126,6 +3141,7 @@ export function WorldMapModal({
           const { sx, sy, visible } = screenOf(startPt.x, startPt.z);
           if (!visible || sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
           const isSelected = selectedEvent?.id === ev.id;
+          if (!isSelected && overlapsRouteMarker(sx, sy, 8, 3)) continue;
           const isDone = career.completedEventIds.includes(ev.id);
           ctx.save();
           ctx.translate(sx, sy);
@@ -3155,61 +3171,66 @@ export function WorldMapModal({
               const isSelected = selectedEvent?.id === activeBossEvent.id;
               const pulse = 15 + Math.sin(now * 0.006) * 3.5;
 
-              ctx.save();
-              ctx.translate(sx, sy);
+              const diamondBlocked = overlapsRouteMarker(sx, sy, 12, 3);
+              if (!diamondBlocked) {
+                ctx.save();
+                ctx.translate(sx, sy);
 
-              // Outer crimson radar pulse ring
-              ctx.beginPath();
-              ctx.arc(0, 0, ready ? pulse : 13.5, 0, Math.PI * 2);
-              ctx.fillStyle = ready
-                ? 'rgba(230, 46, 45, 0.24)'
-                : 'rgba(230, 46, 45, 0.12)';
-              ctx.fill();
-              ctx.strokeStyle = ready ? '#E62E2D' : 'rgba(230, 46, 45, 0.65)';
-              ctx.lineWidth = isSelected ? 2.4 : 1.6;
-              if (!ready) ctx.setLineDash([4, 3]);
-              ctx.stroke();
-              ctx.setLineDash([]);
+                // Outer crimson radar pulse ring
+                ctx.beginPath();
+                ctx.arc(0, 0, ready ? pulse : 13.5, 0, Math.PI * 2);
+                ctx.fillStyle = ready
+                  ? 'rgba(230, 46, 45, 0.24)'
+                  : 'rgba(230, 46, 45, 0.12)';
+                ctx.fill();
+                ctx.strokeStyle = ready ? '#E62E2D' : 'rgba(230, 46, 45, 0.65)';
+                ctx.lineWidth = isSelected ? 2.4 : 1.6;
+                if (!ready) ctx.setLineDash([4, 3]);
+                ctx.stroke();
+                ctx.setLineDash([]);
 
-              // Crimson Boss Gate Diamond
-              ctx.save();
-              ctx.rotate(Math.PI / 4);
-              const size = isSelected ? 10 : 8.6;
-              ctx.fillStyle = ready ? '#E62E2D' : '#1A1116';
-              ctx.strokeStyle = ready ? '#F59E0B' : '#E62E2D';
-              ctx.lineWidth = 2;
-              ctx.fillRect(-size, -size, size * 2, size * 2);
-              ctx.strokeRect(-size, -size, size * 2, size * 2);
-              ctx.restore();
+                // Crimson Boss Gate Diamond
+                ctx.save();
+                ctx.rotate(Math.PI / 4);
+                const size = isSelected ? 10 : 8.6;
+                ctx.fillStyle = ready ? '#E62E2D' : '#1A1116';
+                ctx.strokeStyle = ready ? '#F59E0B' : '#E62E2D';
+                ctx.lineWidth = 2;
+                ctx.fillRect(-size, -size, size * 2, size * 2);
+                ctx.strokeRect(-size, -size, size * 2, size * 2);
+                ctx.restore();
 
-              // Rank inside diamond
-              ctx.fillStyle = '#FFFFFF';
-              ctx.font = '900 8.5px ui-monospace, SFMono-Regular, monospace';
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText(`#${activeBossRival.rank}`, 0, 0.5);
+                // Rank inside diamond
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = '900 8.5px ui-monospace, SFMono-Regular, monospace';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(`#${activeBossRival.rank}`, 0, 0.5);
+                ctx.restore();
+              }
 
-              // Floating Rival / Boss Gate Callout Pill (collision-checked so it NEVER covers route badges!)
+              // Floating Rival / Boss Gate Callout Pill (collision-checked with generous pad so it NEVER touches START/FINISH/Checkpoints/Turns!)
               const tagText = ready
                 ? `#${String(activeBossRival.rank).padStart(2, '0')} ${activeBossRival.name.toUpperCase()} · READY`
                 : `#${String(activeBossRival.rank).padStart(2, '0')} ${activeBossRival.name.toUpperCase()}`;
+              ctx.save();
               ctx.font = '800 8.5px ui-sans-serif, system-ui, sans-serif';
               const tw = ctx.measureText(tagText).width;
+              ctx.restore();
               const bw = tw + 14;
               const bh = 16;
               const placedTag = routeLayout.registry.tryPlaceWithNormalNudge(
                 sx,
-                sy - 26,
-                bw * 0.5 + 2,
-                bh * 0.5 + 2,
+                sy - 30,
+                bw * 0.5 + 3,
+                bh * 0.5 + 3,
                 0,
                 -1,
                 { w, h },
-                [0, 22, -50, 38, -68],
-                2,
-                true,
+                [0, 20, -64, 40, -84],
+                5,
+                false,
               );
-              ctx.restore();
               if (placedTag) {
                 ctx.save();
                 ctx.fillStyle = ready ? 'rgba(28, 7, 10, 0.94)' : 'rgba(13, 17, 25, 0.92)';
@@ -3989,105 +4010,147 @@ export function WorldMapModal({
               }`}
             />
 
-            {/* TOP-LEFT CAMERA TABS, THEME TOGGLE & TRACE ROUTE BUTTON DIRECTLY UNDER TABS */}
-            <div className="absolute top-3 left-3 z-10 flex flex-col items-start gap-1.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div className="flex items-center rounded-lg bg-[#090d16]/90 backdrop-blur-md border border-slate-700/75 p-0.5">
-                  <button
-                    onClick={() => {
-                      setCameraView('top2d');
-                      if (camZoom > 2.2) setCamZoom(1.04);
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                      cameraView === 'top2d'
-                        ? 'bg-[#00f0ff] text-[#050810]'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    2D Overhead
-                  </button>
-                  <button
-                    onClick={() => {
-                      setTraceMode(false);
-                      setCameraView('street');
-                      if (selectedStreetInfo) {
-                        setCamCenter({ x: selectedStreetInfo.centerX, z: selectedStreetInfo.centerZ });
-                      } else if (primaryAnalysis?.startGate) {
-                        setCamCenter({ x: primaryAnalysis.startGate.x, z: primaryAnalysis.startGate.z });
-                      } else {
-                        setCamCenter({ x: playerX, z: playerZ });
-                      }
-                      setCamZoom(2.55);
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                      cameraView === 'street'
-                        ? 'bg-[#00f0ff] text-[#050810]'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    Street View 2.5D
-                  </button>
-                  <button
-                    onClick={() => {
-                      setTraceMode(false);
-                      setCameraView('nav3d');
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                      cameraView === 'nav3d'
-                        ? 'bg-[#00f0ff] text-[#050810]'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    Forward Nav
-                  </button>
-                </div>
-
-                {!customTrack && (
-                  <div
-                    className="flex items-center rounded-lg bg-[#090d16]/90 backdrop-blur-md border border-slate-700/75 p-0.5"
-                    title={`Map Theme · Live Clock ${hud?.weather?.clockText ?? '13:30'} (${mapPalette.phase})`}
-                  >
+            {/* TOP MAP TOOLBAR: SINGLE RESPONSIVE BAR (NEVER OVERLAPS AT 1024px) */}
+            <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex flex-col gap-1.5 pointer-events-none">
+              {/* ROW 1: VIEW TABS + THEME TOGGLE + ZOOM/FIT/LOCATE/RESET */}
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+                  <div className="flex items-center rounded-lg bg-[#090d16]/92 backdrop-blur-md border border-slate-700/75 p-0.5">
                     <button
-                      onClick={() => setMapThemeMode('auto')}
-                      className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                        mapThemeMode === 'auto'
-                          ? 'bg-[#F59E0B] text-[#050810]'
+                      onClick={() => {
+                        setCameraView('top2d');
+                        if (camZoom > 2.2) setCamZoom(1.04);
+                      }}
+                      className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        cameraView === 'top2d'
+                          ? 'bg-[#00f0ff] text-[#050810]'
                           : 'text-slate-300 hover:text-white'
                       }`}
-                      title={`Auto-sync map colors with Fairhaven clock (${hud?.weather?.clockText ?? '13:30'})`}
                     >
-                      <span>Auto</span>
+                      2D Overhead
                     </button>
                     <button
-                      onClick={() => setMapThemeMode('day')}
-                      className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                        mapThemeMode === 'day'
-                          ? 'bg-[#F59E0B] text-[#050810]'
+                      onClick={() => {
+                        setTraceMode(false);
+                        setCameraView('street');
+                        if (selectedStreetInfo) {
+                          setCamCenter({ x: selectedStreetInfo.centerX, z: selectedStreetInfo.centerZ });
+                        } else if (primaryAnalysis?.startGate) {
+                          setCamCenter({ x: primaryAnalysis.startGate.x, z: primaryAnalysis.startGate.z });
+                        } else {
+                          setCamCenter({ x: playerX, z: playerZ });
+                        }
+                        setCamZoom(2.55);
+                      }}
+                      className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        cameraView === 'street'
+                          ? 'bg-[#00f0ff] text-[#050810]'
                           : 'text-slate-300 hover:text-white'
                       }`}
-                      title="Full-Color Daylight Map"
                     >
-                      <Sun className="w-3 h-3" />
-                      <span>Day</span>
+                      Street View 2.5D
                     </button>
                     <button
-                      onClick={() => setMapThemeMode('night')}
-                      className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                        mapThemeMode === 'night'
-                          ? 'bg-[#2563EB] text-white'
+                      onClick={() => {
+                        setTraceMode(false);
+                        setCameraView('nav3d');
+                      }}
+                      className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        cameraView === 'nav3d'
+                          ? 'bg-[#00f0ff] text-[#050810]'
                           : 'text-slate-300 hover:text-white'
                       }`}
-                      title="Dark Navy Tactical Map"
                     >
-                      <Moon className="w-3 h-3" />
-                      <span>Night</span>
+                      Forward Nav
                     </button>
                   </div>
-                )}
+
+                  {!customTrack && (
+                    <div
+                      className="flex items-center rounded-lg bg-[#090d16]/92 backdrop-blur-md border border-slate-700/75 p-0.5"
+                      title={`Map Theme · Live Clock ${hud?.weather?.clockText ?? '13:30'} (${mapPalette.phase})`}
+                    >
+                      <button
+                        onClick={() => setMapThemeMode('auto')}
+                        className={`flex items-center gap-1 px-1.5 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          mapThemeMode === 'auto'
+                            ? 'bg-[#F59E0B] text-[#050810]'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                        title={`Auto-sync map colors with Fairhaven clock (${hud?.weather?.clockText ?? '13:30'})`}
+                      >
+                        <span>Auto</span>
+                      </button>
+                      <button
+                        onClick={() => setMapThemeMode('day')}
+                        className={`flex items-center gap-1 px-1.5 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          mapThemeMode === 'day'
+                            ? 'bg-[#F59E0B] text-[#050810]'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                        title="Full-Color Daylight Map"
+                      >
+                        <Sun className="w-3 h-3" />
+                        <span>Day</span>
+                      </button>
+                      <button
+                        onClick={() => setMapThemeMode('night')}
+                        className={`flex items-center gap-1 px-1.5 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          mapThemeMode === 'night'
+                            ? 'bg-[#2563EB] text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                        title="Dark Navy Tactical Map"
+                      >
+                        <Moon className="w-3 h-3" />
+                        <span>Night</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* ZOOM, FIT, LOCATE CAR & RESET CLUSTER */}
+                <div className="flex items-center gap-0.5 rounded-lg bg-[#070b14]/94 border border-slate-700/80 p-0.5 pointer-events-auto">
+                  <button
+                    onClick={() => setCamZoom((z) => Math.min(5, z * 1.3))}
+                    className="p-1 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
+                    title="Zoom In"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => setCamZoom((z) => Math.max(0.85, z / 1.3))}
+                    className="p-1 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
+                    title="Zoom Out"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={fitRouteInView}
+                    className="px-1.5 py-1 rounded text-[10.5px] font-bold text-[#67f6ff] hover:bg-slate-800/80 cursor-pointer whitespace-nowrap"
+                    title="Fit active route to view"
+                  >
+                    Fit
+                  </button>
+                  <button
+                    onClick={centerOnCar}
+                    className="p-1 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
+                    title="Locate Player Car"
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={resetFullMap}
+                    className="p-1 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
+                    title="Reset Full Map"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
-              {/* SECOND ROW UNDER TABS: TRACE ROUTE + ROUTE PREVIEW CONTROLS */}
-              <div className="flex flex-wrap items-center gap-1.5">
+              {/* ROW 2 DIRECTLY UNDER TABS: TRACE ROUTE + ROUTE PREVIEW CONTROLS */}
+              <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto self-start">
                 {onUpdateCustomTrack && (
                   <button
                     onClick={() => {
@@ -4095,7 +4158,7 @@ export function WorldMapModal({
                       setTraceMode((v) => !v);
                       setTracePoints([]);
                     }}
-                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       traceMode
                         ? 'bg-[#ff007f] text-white border-[#ff70b8]'
                         : 'bg-[#070b14]/94 text-slate-200 border-slate-700/80 hover:border-[#ff007f]/70'
@@ -4110,14 +4173,14 @@ export function WorldMapModal({
                   <div className="flex items-center gap-1 rounded-lg bg-[#070b14]/94 border border-slate-700/80 p-0.5">
                     <button
                       onClick={() => setNavPlaying((p) => !p)}
-                      className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold text-cyan-300 hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+                      className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold text-cyan-300 hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {navPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
                       <span>{navPlaying ? 'Pause' : 'Play'}</span>
                     </button>
                     <button
                       onClick={() => setNavFollowTarget((t) => (t === 'route' ? 'car' : 'route'))}
-                      className="px-2 py-1 rounded-md text-[11px] font-bold text-slate-300 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+                      className="px-2 py-0.5 rounded-md text-[10.5px] font-bold text-slate-300 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {navFollowTarget === 'route' ? 'Follow Preview' : 'Follow Car'}
                     </button>
@@ -4127,7 +4190,7 @@ export function WorldMapModal({
 
               {/* FORWARD-NAV TURN GUIDANCE HUD BANNER (NEXT TURN ARROW + DISTANCE + STREET NAME) */}
               {cameraView === 'nav3d' && navGuidance && (
-                <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#070c16]/95 border border-[#00f0ff]/45">
+                <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#070c16]/95 border border-[#00f0ff]/45 pointer-events-auto self-start">
                   <TurnDirectionIcon guidance={navGuidance} size={26} />
                   <div className="leading-tight min-w-0">
                     <div className="text-xs font-bold text-white uppercase tracking-wide">
@@ -4144,47 +4207,6 @@ export function WorldMapModal({
                   </div>
                 </div>
               )}
-            </div>
-
-            {/* TOP-RIGHT ZOOM & VIEW CONTROLS */}
-            <div className="absolute top-3 right-3 z-10 flex flex-col gap-1.5">
-              <div className="flex items-center gap-1 rounded-lg bg-[#070b14]/94 border border-slate-700/80 p-1">
-                <button
-                  onClick={() => setCamZoom((z) => Math.min(5, z * 1.3))}
-                  className="p-1.5 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
-                  title="Zoom In"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={() => setCamZoom((z) => Math.max(0.85, z / 1.3))}
-                  className="p-1.5 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
-                  title="Zoom Out"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={fitRouteInView}
-                  className="px-2 py-1 rounded text-[11px] font-bold text-[#67f6ff] hover:bg-slate-800/80 cursor-pointer whitespace-nowrap"
-                  title="Fit active route to view"
-                >
-                  Fit
-                </button>
-                <button
-                  onClick={centerOnCar}
-                  className="p-1.5 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
-                  title="Locate Player Car"
-                >
-                  <Crosshair className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={resetFullMap}
-                  className="p-1.5 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
-                  title="Reset Full Map"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                </button>
-              </div>
             </div>
 
             {/* INTERACTIVE ROUTE TRACE TOOLBAR (BOTTOM-CENTER) */}

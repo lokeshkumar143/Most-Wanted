@@ -1562,7 +1562,10 @@ export function extractOrderedRouteStreets(points: RoadPoint[]): OrderedRouteStr
       accumM += Math.hypot(sampled[i].x - sampled[i - 1].x, sampled[i].z - sampled[i - 1].z);
     }
     const p = sampled[i];
-    const proj = projectOntoRoadNetwork(p.x, p.z, true);
+    let proj = projectOntoRoadNetwork(p.x, p.z, false);
+    if (proj.dist > 5) {
+      proj = projectOntoRoadNetwork(p.x, p.z, true);
+    }
     const edge = EDGE_BY_ID[proj.edgeId];
     if (!edge || !edge.streetName) continue;
 
@@ -1592,12 +1595,15 @@ export function extractOrderedRouteStreets(points: RoadPoint[]): OrderedRouteStr
     }
   }
 
-  // Collapse tiny single-sample intersection glitches (A -> B (<35m) -> A)
+  // Collapse tiny single-sample intersection glitches (A -> B (<35m) -> A) and 0m leading junction stubs
   const cleaned: OrderedRouteStreet[] = [];
   for (let i = 0; i < result.length; i++) {
     const cur = result[i];
     const prev = cleaned[cleaned.length - 1];
     const next = result[i + 1];
+    if (cleaned.length === 0 && next && cur.lengthM < 15) {
+      continue;
+    }
     if (prev && next && prev.streetName === next.streetName && cur.lengthM <= 35) {
       continue;
     }
@@ -1606,6 +1612,15 @@ export function extractOrderedRouteStreets(points: RoadPoint[]): OrderedRouteStr
       continue;
     }
     cleaned.push({ ...cur });
+  }
+  // If a closed loop ends with a tiny stub on the same street it started on, merge into entry 0
+  if (
+    cleaned.length >= 2 &&
+    cleaned[cleaned.length - 1].streetName === cleaned[0].streetName &&
+    cleaned[cleaned.length - 1].lengthM <= 65
+  ) {
+    cleaned[0].lengthM += cleaned[cleaned.length - 1].lengthM;
+    cleaned.pop();
   }
   return cleaned;
 }
@@ -1781,7 +1796,8 @@ export function projectOntoRoadNetwork(
     for (let i = 0; i < bucket.length; i++) {
       checkSeg(ALL_ROAD_SEGMENTS[bucket[i]]);
     }
-  } else {
+  }
+  if (bestDistSq === Infinity) {
     for (let i = 0; i < ALL_ROAD_SEGMENTS.length; i++) {
       checkSeg(ALL_ROAD_SEGMENTS[i]);
     }
