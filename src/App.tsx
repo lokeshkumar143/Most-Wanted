@@ -93,7 +93,9 @@ export default function App() {
   const careerRef = useRef<CareerState>(career);
   careerRef.current = career;
 
-  const [overlay, setOverlay] = useState<OverlayState>({ kind: 'loading' });
+  const [overlay, setOverlay] = useState<OverlayState>(() =>
+    career.storyIntroSeen ? { kind: 'title' } : { kind: 'loading' },
+  );
   const overlayRef = useRef<OverlayState>(overlay);
   overlayRef.current = overlay;
 
@@ -984,14 +986,32 @@ export default function App() {
 
   const handleStartCareer = useCallback(() => {
     engineRef.current?.sound.unlock();
-    if (!career.prologueDone) {
+    if (!career.prologueDone && !career.storyIntroSeen) {
       handleOpenPrologue('career');
     } else if (career.finalEscapeActive && !career.finalEscapeDone) {
       setOverlay({ kind: 'story', chapter: 'ch7_escape' });
     } else {
+      if (!career.prologueDone || !career.started) {
+        commitCareer((prev) => ({
+          ...prev,
+          started: true,
+          prologueDone: true,
+          storyIntroSeen: true,
+          promoSeen: true,
+          storyChapter: prev.storyChapter === 'ch1_arrival' ? 'ch4_climb' : prev.storyChapter,
+        }));
+      }
       setOverlay({ kind: 'playing' });
     }
-  }, [career.prologueDone, career.finalEscapeActive, career.finalEscapeDone, handleOpenPrologue]);
+  }, [
+    career.prologueDone,
+    career.storyIntroSeen,
+    career.started,
+    career.finalEscapeActive,
+    career.finalEscapeDone,
+    commitCareer,
+    handleOpenPrologue,
+  ]);
 
   const handlePrologueBeatChange = useCallback((beat: number) => {
     engineRef.current?.setPrologueBeat(beat);
@@ -1028,15 +1048,21 @@ export default function App() {
       eng?.endAct2Cutscene();
       eng?.endAct3Showroom();
       eng?.cancelCurrentActivity();
+      const wasTitleReplay =
+        overlayRef.current.kind === 'storyIntro' && overlayRef.current.nextAction === 'title';
       commitCareer((prev) => ({
         ...prev,
         started: true,
         storyIntroSeen: true,
+        promoSeen: true,
         driverCallsign: callsign ?? prev.driverCallsign,
         cash: prev.prologueDone ? prev.cash : Math.max(25000, prev.cash),
       }));
-      if (careerRef.current.prologueDone) {
-        setOverlay({ kind: 'playing' });
+      if (wasTitleReplay) {
+        eng?.rebuildPlayerCar(getActiveCar(careerRef.current));
+        setOverlay({ kind: 'title' });
+      } else if (careerRef.current.prologueDone) {
+        setOverlay({ kind: 'title' });
       } else {
         handleOpenStarterCarLot();
       }
@@ -1082,12 +1108,22 @@ export default function App() {
 
   const handleEnterFreeRoam = useCallback(() => {
     engineRef.current?.sound.unlock();
-    if (!career.prologueDone) {
+    if (!career.prologueDone && !career.storyIntroSeen) {
       handleOpenStarterCarLot();
     } else {
+      if (!career.prologueDone || !career.started) {
+        commitCareer((prev) => ({
+          ...prev,
+          started: true,
+          prologueDone: true,
+          storyIntroSeen: true,
+          promoSeen: true,
+          storyChapter: prev.storyChapter === 'ch1_arrival' ? 'ch4_climb' : prev.storyChapter,
+        }));
+      }
       setOverlay({ kind: 'playing' });
     }
-  }, [career.prologueDone, handleOpenStarterCarLot]);
+  }, [career.prologueDone, career.storyIntroSeen, career.started, commitCareer, handleOpenStarterCarLot]);
 
   const handleStoryContinue = useCallback(
     (chapter: StoryChapterId) => {
@@ -1508,11 +1544,17 @@ export default function App() {
 
   const handleLoadingComplete = useCallback(() => {
     if (!careerRef.current.storyIntroSeen) {
+      // Mark first-time intro as seen immediately so subsequent launches go straight to the Lobby Pod
+      commitCareer((prev) => ({
+        ...prev,
+        storyIntroSeen: true,
+        promoSeen: true,
+      }));
       handleOpenPrologue('career');
     } else {
       setOverlay({ kind: 'title' });
     }
-  }, [handleOpenPrologue]);
+  }, [commitCareer, handleOpenPrologue]);
 
   const activeSpec = getCarSpec(activeCar.specId);
   const liveWeatherMode = hud?.weather?.mode ?? weatherMode;
@@ -1559,7 +1601,12 @@ export default function App() {
           onNewCareer={() => {
             handleResetCareer();
             setOpeningMission(null);
-            handleOpenPrologue('career');
+            commitCareer((prev) => ({
+              ...prev,
+              storyIntroSeen: true,
+              promoSeen: true,
+            }));
+            setOverlay({ kind: 'title' });
           }}
           onFreeRoam={handleEnterFreeRoam}
           onOpenGarage={() => {
@@ -1624,7 +1671,11 @@ export default function App() {
             engineRef.current?.setRivalStancePreview(rank, visuals.paintColor, visuals.secondaryColor);
           }}
           onRollOut={() => handleRollOutToTarget15()}
-          onOpenFullBoard={() => setOverlay({ kind: 'blacklist', returnTo: 'playing' })}
+          onEnterLobby={() => {
+            engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
+            setOverlay({ kind: 'title' });
+          }}
+          onOpenFullBoard={() => setOverlay({ kind: 'blacklist', returnTo: 'title' })}
         />
       )}
 

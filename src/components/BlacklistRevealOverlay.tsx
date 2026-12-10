@@ -43,6 +43,7 @@ interface BlacklistRevealOverlayProps {
   onMetalSlam: () => void;
   onPreviewRivalCar?: (spec: CarSpec, visuals: CarVisuals, rank: number) => void;
   onRollOut: () => void;
+  onEnterLobby?: () => void;
   onOpenFullBoard: () => void;
 }
 
@@ -52,6 +53,7 @@ export const BlacklistRevealOverlay: React.FC<BlacklistRevealOverlayProps> = ({
   onMetalSlam,
   onPreviewRivalCar,
   onRollOut,
+  onEnterLobby,
   onOpenFullBoard,
 }) => {
   const sortedAsc = useMemo(
@@ -242,14 +244,25 @@ export const BlacklistRevealOverlay: React.FC<BlacklistRevealOverlayProps> = ({
           <div className="pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
             {phase === 'locked' ? (
               <>
-                <button
-                  type="button"
-                  onClick={onOpenFullBoard}
-                  className="px-4 py-2.5 border border-white/15 hover:border-white/35 text-[#F4F5F7] font-display font-bold text-xs uppercase tracking-[0.14em] inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <ShieldAlert className="w-3.5 h-3.5 text-[#F59E0B]" />
-                  <span>INSPECT DOSSIERS</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onOpenFullBoard}
+                    className="px-4 py-2.5 border border-white/15 hover:border-white/35 text-[#F4F5F7] font-display font-bold text-xs uppercase tracking-[0.14em] inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5 text-[#F59E0B]" />
+                    <span>INSPECT DOSSIERS</span>
+                  </button>
+                  {onEnterLobby && (
+                    <button
+                      type="button"
+                      onClick={onEnterLobby}
+                      className="px-4 py-2.5 border border-white/25 hover:border-[#F59E0B] text-[#F4F5F7] font-display font-bold text-xs uppercase tracking-[0.14em] inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <span>ENTER LOBBY</span>
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={onRollOut}

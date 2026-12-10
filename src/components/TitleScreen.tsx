@@ -73,10 +73,11 @@ export function TitleScreen({
   const menuItems = [
     {
       id: 'career',
-      label: career.started ? 'CONTINUE CAREER' : 'START CAREER',
-      meta: career.started
-        ? `TARGET #${String(currentTarget.rank).padStart(2, '0')} · ${currentTarget.alias.toUpperCase()}`
-        : 'PROLOGUE · PINK-SLIP SHOWDOWN',
+      label: career.started || career.storyIntroSeen ? 'CONTINUE CAREER' : 'START CAREER',
+      meta:
+        career.started || career.storyIntroSeen
+          ? `TARGET #${String(currentTarget.rank).padStart(2, '0')} · ${currentTarget.alias.toUpperCase()}`
+          : 'PROLOGUE · PINK-SLIP SHOWDOWN',
       action: () => {
         onUiConfirm?.();
         onContinueCareer();
