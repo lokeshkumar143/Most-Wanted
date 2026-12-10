@@ -608,6 +608,7 @@ export interface RaceFinishResult {
   position: number;
   totalRacers: number;
   elapsedSec: number;
+  topSpeedMph?: number;
   cashEarned: number;
   bountyEarned: number;
   speedtrapScore?: number;
@@ -623,6 +624,16 @@ export interface RaceFinishResult {
   challengeId?: string;
   isFinalEscape?: boolean;
   reason?: string;
+}
+
+export interface PostRaceRevealContext {
+  result: RaceFinishResult;
+  previousCompletedEventIds: string[];
+  previousBounty: number;
+  previousMilestonesDone: number;
+  previousQualifyingDone: number;
+  previousCanChallenge: boolean;
+  targetRank: number;
 }
 
 export interface PursuitEndResult {

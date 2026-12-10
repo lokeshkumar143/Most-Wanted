@@ -27,6 +27,7 @@ import type {
   CareerState,
   CarSpec,
   CarVisuals,
+  PostRaceRevealContext,
   RaceEvent,
 } from '../game/types';
 import { BrandLogo } from './BrandLogo';
@@ -36,6 +37,7 @@ import { TopStatusStrip } from './TopStatusStrip';
 
 interface BlacklistDashboardModalProps {
   career: CareerState;
+  postRaceReveal?: PostRaceRevealContext | null;
   onClose: () => void;
   onChallengeRival: (rival: BlacklistRival, event: RaceEvent) => void;
   onLaunchQualifyingRace?: (event: RaceEvent) => void;
@@ -45,6 +47,9 @@ interface BlacklistDashboardModalProps {
   onPreviewRivalCar?: (spec: CarSpec, visuals: CarVisuals) => void;
   onOrbitShowcase?: (deltaYaw: number, deltaPitch?: number) => void;
   onResetShowcaseOrbit?: () => void;
+  onStartHeroPan?: () => void;
+  onBossUnlockZoom?: () => void;
+  onClearReveal?: () => void;
   onBossUnlockedSound?: () => void;
   onUiHover?: () => void;
   onUiConfirm?: () => void;
@@ -101,6 +106,7 @@ const CarSilhouetteSvg: React.FC<{
 
 export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = ({
   career,
+  postRaceReveal,
   onClose,
   onChallengeRival,
   onLaunchQualifyingRace,
@@ -110,6 +116,9 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
   onPreviewRivalCar,
   onOrbitShowcase,
   onResetShowcaseOrbit,
+  onStartHeroPan,
+  onBossUnlockZoom,
+  onClearReveal,
   onBossUnlockedSound,
   onUiHover,
   onUiConfirm,
@@ -120,12 +129,22 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
     [],
   );
 
-  const initialRank = career.currentTargetRank > 0 ? career.currentTargetRank : 1;
+  const initialRank =
+    postRaceReveal?.targetRank && postRaceReveal.targetRank > 0
+      ? postRaceReveal.targetRank
+      : career.currentTargetRank > 0
+        ? career.currentTargetRank
+        : 1;
   const [selectedRank, setSelectedRank] = useState<number>(initialRank);
   const [insideRival, setInsideRival] = useState<boolean>(false);
   const [selectedEventId, setSelectedEventId] = useState<string>('');
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
   const [unlockPulseRank, setUnlockPulseRank] = useState<number | null>(null);
+  const [revealStage, setRevealStage] = useState<'idle' | 'checkoff' | 'filling' | 'done'>(
+    postRaceReveal ? 'checkoff' : 'idle',
+  );
+  const [revealFillFrac, setRevealFillFrac] = useState<number>(postRaceReveal ? 0 : 1);
+  const [showBossUnlockStamp, setShowBossUnlockStamp] = useState<boolean>(false);
   const unlockCuePlayedRef = useRef<Set<number>>(new Set());
   const stripRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{ active: boolean; x: number; y: number }>({
@@ -190,18 +209,26 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
     onPreviewRivalCar,
     onClose,
     onUiHover,
+    onUiConfirm,
     onBossUnlockedSound,
+    onStartHeroPan,
+    onBossUnlockZoom,
+    onClearReveal,
   });
   callbacksRef.current = {
     onPreviewRivalCar,
     onClose,
     onUiHover,
+    onUiConfirm,
     onBossUnlockedSound,
+    onStartHeroPan,
+    onBossUnlockZoom,
+    onClearReveal,
   };
 
   // Trigger crisp metallic unlock sound & crimson border pulse when the active target hits 100%
   useEffect(() => {
-    if (isBossUnlocked && !unlockCuePlayedRef.current.has(selectedRival.rank)) {
+    if (isBossUnlocked && !postRaceReveal && !unlockCuePlayedRef.current.has(selectedRival.rank)) {
       unlockCuePlayedRef.current.add(selectedRival.rank);
       setUnlockPulseRank(selectedRival.rank);
       callbacksRef.current.onBossUnlockedSound?.();
@@ -210,7 +237,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
       }, 2800);
       return () => window.clearTimeout(timer);
     }
-  }, [isBossUnlocked, selectedRival.rank]);
+  }, [isBossUnlocked, selectedRival.rank, postRaceReveal]);
 
   // Sync live 3D car preview with each rival's signature livery when selected rival changes
   useEffect(() => {
@@ -218,6 +245,78 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
     const rivalVisuals = normalizeCarVisuals(selectedRival.visuals, selectedRival.carSpecId);
     callbacksRef.current.onPreviewRivalCar?.(spec, rivalVisuals);
   }, [selectedRival.rank, selectedRival.carSpecId]);
+
+  // Choreographed Post-Race Blacklist Rival Car & Milestone Reveal
+  useEffect(() => {
+    if (!postRaceReveal) return;
+    setSelectedRank(postRaceReveal.targetRank);
+    setDrawerOpen(true);
+    setInsideRival(false);
+    setRevealStage('checkoff');
+    setRevealFillFrac(0);
+    setShowBossUnlockStamp(false);
+
+    // Kick off slow hero camera pan across the active rival's hood, wheels & custom livery
+    const panTimer = window.setTimeout(() => {
+      callbacksRef.current.onStartHeroPan?.();
+    }, 60);
+
+    // 0.24s: Snap the just-completed race badge into [✓] COMPLETED with audio confirm
+    const checkTimer = window.setTimeout(() => {
+      if (postRaceReveal.result.won) {
+        callbacksRef.current.onUiConfirm?.();
+      }
+      setRevealStage('filling');
+    }, 240);
+
+    // 0.30s -> 1.12s: Smoothly fill Race Wins, Milestones & Police Bounty bars with metallic audio ticks
+    let raf = 0;
+    let lastTickSegment = -1;
+    const fillStartTimer = window.setTimeout(() => {
+      const start = performance.now();
+      const durationMs = 820;
+      const animateFill = (now: number) => {
+        const raw = Math.min(1, (now - start) / durationMs);
+        const eased = 1 - Math.pow(1 - raw, 3);
+        setRevealFillFrac(eased);
+        const seg = Math.floor(eased * 10);
+        if (seg > lastTickSegment && seg > 0) {
+          lastTickSegment = seg;
+          callbacksRef.current.onUiHover?.();
+        }
+        if (raw < 1) {
+          raf = requestAnimationFrame(animateFill);
+        } else {
+          setRevealStage('done');
+        }
+      };
+      raf = requestAnimationFrame(animateFill);
+    }, 300);
+
+    // 1.18s: If all requirements hit 100%, trigger unmistakable BOSS DUEL UNLOCKED stamp + 3D zoom!
+    const targetRivalObj =
+      orderedRivals.find((r) => r.rank === postRaceReveal.targetRank) ?? orderedRivals[0];
+    const unlockedAfterRace = getRivalProgress(career, targetRivalObj).canChallenge;
+    const unlockTimer = window.setTimeout(() => {
+      setRevealFillFrac(1);
+      setRevealStage('done');
+      if (unlockedAfterRace) {
+        setShowBossUnlockStamp(true);
+        setUnlockPulseRank(postRaceReveal.targetRank);
+        unlockCuePlayedRef.current.add(postRaceReveal.targetRank);
+        callbacksRef.current.onBossUnlockedSound?.();
+        callbacksRef.current.onBossUnlockZoom?.();
+      }
+    }, 1180);
+
+    return () => {
+      window.clearTimeout(panTimer);
+      window.clearTimeout(checkTimer);
+      window.clearTimeout(fillStartTimer);
+      window.clearTimeout(unlockTimer);
+      cancelAnimationFrame(raf);
+    };
+  }, [postRaceReveal, career, orderedRivals]);
 
   // Smooth scroll selected card into center of horizontal strip
   useEffect(() => {
@@ -339,9 +438,28 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
   };
 
   const selectedIndex = orderedRivals.findIndex((r) => r.rank === selectedRank);
+  const isRevealTarget = Boolean(postRaceReveal && selectedRival.rank === postRaceReveal.targetRank);
+  const animatedBountyCurrent = isRevealTarget && postRaceReveal
+    ? Math.round(
+        postRaceReveal.previousBounty +
+          (rivalProgress.bountyCurrent - postRaceReveal.previousBounty) * revealFillFrac,
+      )
+    : rivalProgress.bountyCurrent;
+  const animatedQualifyingDone = isRevealTarget && postRaceReveal
+    ? Math.round(
+        postRaceReveal.previousQualifyingDone +
+          (rivalProgress.qualifyingDone - postRaceReveal.previousQualifyingDone) * revealFillFrac,
+      )
+    : rivalProgress.qualifyingDone;
+  const animatedMilestonesDone = isRevealTarget && postRaceReveal
+    ? Math.round(
+        postRaceReveal.previousMilestonesDone +
+          (rivalProgress.milestonesDone - postRaceReveal.previousMilestonesDone) * revealFillFrac,
+      )
+    : rivalProgress.milestonesDone;
   const bountyRatio = Math.min(
     1,
-    rivalProgress.bountyCurrent / Math.max(1, rivalProgress.bountyRequired),
+    animatedBountyCurrent / Math.max(1, rivalProgress.bountyRequired),
   );
   const filledBountySegments = Math.round(bountyRatio * BOUNTY_SEGMENTS);
   const rankFormatted = `#${String(selectedRival.rank).padStart(2, '0')}`;
@@ -1166,6 +1284,34 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   : 'border-white/12'
             }`}
           >
+            {/* Post-Race Progress Reveal Stamp / BOSS DUEL UNLOCKED Banner */}
+            {showBossUnlockStamp && isRevealTarget && isBossUnlocked && (
+              <div
+                data-testid="boss-duel-unlocked-stamp"
+                className="px-5 py-3 bg-[#E62E2D] border-b border-white/25 flex items-center justify-between gap-3 shrink-0 animate-stamp-slam"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono-num text-[9px] font-bold uppercase tracking-[0.22em] text-[#FEF08A]">
+                    100% REQUIREMENTS MET · CAMERA LOCKED ON TARGET
+                  </div>
+                  <div className="font-display font-bold text-xl uppercase tracking-[0.06em] text-[#F4F5F7] leading-tight">
+                    BOSS DUEL UNLOCKED
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUiConfirm?.();
+                    onClearReveal?.();
+                    onChallengeRival(selectedRival, bossEvent);
+                  }}
+                  className="px-3.5 py-2 bg-[#0B0C0E] hover:bg-[#171A21] text-[#F4F5F7] font-display font-bold text-xs uppercase tracking-[0.14em] chamfer-4 shrink-0 cursor-pointer whitespace-nowrap"
+                >
+                  CHALLENGE NOW
+                </button>
+              </div>
+            )}
+
             {/* Locked Future Rival Preview Banner (#14 -> #01) */}
             {isLocked && (
               <div
@@ -1267,7 +1413,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                       rivalProgress.qualifyingMet ? 'text-[#10B981]' : 'text-[#F59E0B]'
                     }`}
                   >
-                    {rivalProgress.qualifyingDone} / {rivalProgress.qualifyingRequired} COMPLETED
+                    {animatedQualifyingDone} / {rivalProgress.qualifyingRequired} COMPLETED
                   </span>
                 </div>
 
@@ -1275,16 +1421,23 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   {rivalProgress.qualifyingRaces.map((item) => {
                     const ev = item.event;
                     const tm = eventTelemetryMap[ev.id] ?? getEventRouteTelemetry(ev);
-                    const done = item.completed;
+                    const isJustCompletedEvent =
+                      isRevealTarget &&
+                      postRaceReveal?.result.won &&
+                      postRaceReveal.result.eventId === ev.id;
+                    const done =
+                      item.completed && (!isJustCompletedEvent || revealStage !== 'checkoff');
                     const canClick = !isLocked;
 
                     return (
                       <div
                         key={ev.id}
                         data-testid={`qualifying-race-${ev.id}`}
-                        className={`group relative border chamfer-4 transition-colors ${
+                        className={`group relative border chamfer-4 transition-all duration-300 ${
                           done
-                            ? 'bg-[#10B981]/[0.07] border-[#10B981]/45'
+                            ? isJustCompletedEvent
+                              ? 'bg-[#10B981]/[0.16] border-[#10B981] shadow-[0_0_16px_rgba(16,185,129,0.22)]'
+                              : 'bg-[#10B981]/[0.07] border-[#10B981]/45'
                             : isLocked
                               ? 'bg-white/[0.02] border-white/10 opacity-75'
                               : 'bg-white/[0.03] border-white/14 hover:border-[#38F2FF]/75 hover:bg-white/[0.06]'
@@ -1325,7 +1478,11 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                             {/* Explicit Status Line */}
                             <div className="mt-1.5 flex items-center justify-between gap-2 font-mono-num text-[10px] uppercase tracking-[0.12em]">
                               {done ? (
-                                <span className="inline-flex items-center gap-1.5 text-[#10B981] font-bold">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 text-[#10B981] font-bold ${
+                                    isJustCompletedEvent ? 'animate-stamp-slam' : ''
+                                  }`}
+                                >
                                   <Check className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
                                   <span>[✓] COMPLETED</span>
                                 </span>
@@ -1407,7 +1564,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                       rivalProgress.milestonesMet ? 'text-[#10B981]' : 'text-[#F59E0B]'
                     }`}
                   >
-                    {rivalProgress.milestonesDone} / {rivalProgress.milestonesRequired} CLEARED
+                    {animatedMilestonesDone} / {rivalProgress.milestonesRequired} CLEARED
                   </span>
                 </div>
 
@@ -1486,7 +1643,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                       rivalProgress.bountyMet ? 'text-[#10B981]' : 'text-[#F4F5F7]'
                     }`}
                   >
-                    {rivalProgress.bountyCurrent.toLocaleString()} /{' '}
+                    {animatedBountyCurrent.toLocaleString()} /{' '}
                     {rivalProgress.bountyRequired.toLocaleString()} BTY
                   </span>
                 </div>
@@ -1494,7 +1651,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                 {/* 20-Segment Automotive Bounty Progress Bar */}
                 <div
                   role="progressbar"
-                  aria-valuenow={Math.min(rivalProgress.bountyCurrent, rivalProgress.bountyRequired)}
+                  aria-valuenow={Math.min(animatedBountyCurrent, rivalProgress.bountyRequired)}
                   aria-valuemin={0}
                   aria-valuemax={rivalProgress.bountyRequired}
                   aria-label="Required Police Bounty Progress"

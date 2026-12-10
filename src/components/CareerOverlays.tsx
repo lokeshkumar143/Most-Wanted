@@ -333,8 +333,10 @@ export function RewardMarkersModal({
   const maxPicks = 2;
 
   const togglePick = (id: string) => {
-    if (pickedIds.includes(id) || pickedIds.length >= maxPicks) return;
-    setPickedIds([...pickedIds, id]);
+    setPickedIds((prev) => {
+      if (prev.includes(id) || prev.length >= maxPicks) return prev;
+      return [...prev, id];
+    });
   };
 
   const pickedOptions = markers.filter((o) => pickedIds.includes(o.id));

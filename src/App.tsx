@@ -12,6 +12,8 @@ import { BlacklistDashboardModal } from './components/BlacklistDashboardModal';
 import { BlacklistRevealOverlay } from './components/BlacklistRevealOverlay';
 import { GameHud } from './components/GameHud';
 import { LoadingScreen } from './components/LoadingScreen';
+import { PinkSlipHandoverOverlay } from './components/PinkSlipHandoverOverlay';
+import { PostRaceVictoryOverlay } from './components/PostRaceVictoryOverlay';
 import { PromoTrailerOverlay } from './components/PromoTrailerOverlay';
 import { RivalStandoffOverlay } from './components/RivalStandoffOverlay';
 import { SafehouseModal, type SafehouseTab } from './components/SafehouseModal';
@@ -58,6 +60,8 @@ import type {
   GarageFeedbackCue,
   HudSnapshot,
   OpeningMissionProgress,
+  OwnedCar,
+  PostRaceRevealContext,
   PursuitEndResult,
   RaceEvent,
   RaceFinishResult,
@@ -74,7 +78,11 @@ type OverlayState =
   | { kind: 'storyIntro'; nextAction: 'career' | 'title' }
   | { kind: 'act2Cutscene' }
   | { kind: 'blacklistReveal'; starterCarName: string }
-  | { kind: 'blacklist'; returnTo: 'title' | 'playing' }
+  | {
+      kind: 'blacklist';
+      returnTo: 'title' | 'playing';
+      postRaceReveal?: PostRaceRevealContext | null;
+    }
   | { kind: 'playing' }
   | { kind: 'pause' }
   | { kind: 'map' }
@@ -82,6 +90,26 @@ type OverlayState =
   | { kind: 'story'; chapter: StoryChapterId }
   | { kind: 'starterPick' }
   | { kind: 'rewards'; rival: BlacklistRival; markers: RewardMarkerOption[] }
+  | {
+      kind: 'victoryShowcase';
+      result: RaceFinishResult;
+      revealContext: PostRaceRevealContext;
+      bossRewards?: { rival: BlacklistRival; markers: RewardMarkerOption[] };
+      nextBossLeg?: {
+        rivalName: string;
+        rivalRank: number;
+        nextLeg: number;
+        totalLegs: number;
+        nextEventName: string;
+      };
+      triggerMiaFinale?: boolean;
+    }
+  | {
+      kind: 'pinkSlipHandover';
+      rival: BlacklistRival;
+      wonCar: OwnedCar;
+      nextRank: number;
+    }
   | { kind: 'raceResult'; result: RaceFinishResult }
   | { kind: 'pursuitResult'; result: PursuitEndResult };
 
@@ -116,6 +144,29 @@ export default function App() {
   activeBossSeriesRef.current = activeBossSeries;
   const lastEventRef = useRef<RaceEvent | null>(null);
   const lastChallengeRef = useRef<ChallengeMission | null>(null);
+  const preRaceSnapshotRef = useRef<{
+    completedEventIds: string[];
+    bounty: number;
+    milestonesDone: number;
+    qualifyingDone: number;
+    canChallenge: boolean;
+    targetRank: number;
+  } | null>(null);
+
+  const capturePreRaceSnapshot = useCallback(() => {
+    const c = careerRef.current;
+    const targetRank = c.currentTargetRank > 0 ? c.currentTargetRank : 1;
+    const rival = BLACKLIST_RIVALS.find((r) => r.rank === targetRank);
+    const prog = rival ? getRivalProgress(c, rival) : null;
+    preRaceSnapshotRef.current = {
+      completedEventIds: [...c.completedEventIds],
+      bounty: c.bounty,
+      milestonesDone: prog?.milestonesDone ?? 0,
+      qualifyingDone: prog?.qualifyingDone ?? 0,
+      canChallenge: prog?.canChallenge ?? false,
+      targetRank,
+    };
+  }, []);
 
   const handleUploadMap = useCallback(async (file: File) => {
     setUploadError(null);
@@ -196,6 +247,10 @@ export default function App() {
       eng.setViewMode('showroom');
     } else if (overlay.kind === 'playing') {
       eng.setViewMode('playing');
+    } else if (overlay.kind === 'victoryShowcase') {
+      eng.setViewMode('victoryShowcase');
+    } else if (overlay.kind === 'pinkSlipHandover') {
+      eng.setViewMode('pinkSlipHandover');
     } else if (
       overlay.kind === 'safehouse' ||
       overlay.kind === 'blacklist' ||
@@ -563,6 +618,15 @@ export default function App() {
           return;
         }
 
+        // Build pre-race -> post-race reveal snapshot for animated Blacklist progress check-off
+        const prevSnap = preRaceSnapshotRef.current;
+        const beforeCareer = careerRef.current;
+        const targetRankForReveal =
+          prevSnap?.targetRank ??
+          (beforeCareer.currentTargetRank > 0 ? beforeCareer.currentTargetRank : 1);
+        const beforeRival = BLACKLIST_RIVALS.find((r) => r.rank === targetRankForReveal);
+        const beforeProg = beforeRival ? getRivalProgress(beforeCareer, beforeRival) : null;
+
         // Update Career stats (scaled by active Fairhaven difficulty mode)
         const diffMult = getDifficultyConfig(careerRef.current.difficulty).rewardMult;
         const scaledCash = Math.round(result.cashEarned * diffMult);
@@ -572,6 +636,17 @@ export default function App() {
           cashEarned: scaledCash,
           bountyEarned: scaledBounty,
         };
+
+        const revealContext: PostRaceRevealContext = {
+          result: scaledResult,
+          previousCompletedEventIds: prevSnap?.completedEventIds ?? [...beforeCareer.completedEventIds],
+          previousBounty: prevSnap?.bounty ?? beforeCareer.bounty,
+          previousMilestonesDone: prevSnap?.milestonesDone ?? beforeProg?.milestonesDone ?? 0,
+          previousQualifyingDone: prevSnap?.qualifyingDone ?? beforeProg?.qualifyingDone ?? 0,
+          previousCanChallenge: prevSnap?.canChallenge ?? beforeProg?.canChallenge ?? false,
+          targetRank: targetRankForReveal,
+        };
+        preRaceSnapshotRef.current = null;
 
         commitCareer((prev) => {
           const completedEventIds =
@@ -608,82 +683,108 @@ export default function App() {
           };
         });
 
+        // Immediately engage 0.3x Finish-Line Slow-Mo + 3.5s Rolling Victory Orbit in 3D!
+        engineRef.current?.startVictoryShowcase(result.won);
+
         // Multi-Race Blacklist Boss Showdown Series progression!
         if (result.isBossEvent && result.bossRank) {
           const rival = BLACKLIST_RIVALS.find((r) => r.rank === result.bossRank);
           const curSeries = activeBossSeriesRef.current;
-          if (rival) {
-            if (result.won) {
-              const eventIds = curSeries && curSeries.rivalRank === rival.rank
+          if (rival && result.won) {
+            const eventIds =
+              curSeries && curSeries.rivalRank === rival.rank
                 ? curSeries.eventIds
                 : rival.bossEvents;
-              const currentIdx = curSeries && curSeries.rivalRank === rival.rank
+            const currentIdx =
+              curSeries && curSeries.rivalRank === rival.rank
                 ? curSeries.currentLegIndex
                 : Math.max(0, eventIds.indexOf(result.eventId));
-              const nextIdx = currentIdx + 1;
+            const nextIdx = currentIdx + 1;
 
-              // Still more races left in this boss showdown series!
-              if (nextIdx < eventIds.length) {
-                const updatedSeries: ActiveBossSeries = {
-                  rivalRank: rival.rank,
+            // Still more races left in this boss showdown series!
+            if (nextIdx < eventIds.length) {
+              const updatedSeries: ActiveBossSeries = {
+                rivalRank: rival.rank,
+                rivalName: rival.name,
+                eventIds,
+                currentLegIndex: nextIdx,
+                wins: (curSeries?.wins ?? 0) + 1,
+                totalLegs: eventIds.length,
+              };
+              setActiveBossSeries(updatedSeries);
+              activeBossSeriesRef.current = updatedSeries;
+              const nextEv = RACE_EVENTS.find((e) => e.id === eventIds[nextIdx]);
+              setOverlay({
+                kind: 'victoryShowcase',
+                result: {
+                  ...scaledResult,
+                  seriesLeg: currentIdx + 1,
+                  seriesTotal: eventIds.length,
+                },
+                revealContext,
+                nextBossLeg: {
                   rivalName: rival.name,
-                  eventIds,
-                  currentLegIndex: nextIdx,
-                  wins: (curSeries?.wins ?? 0) + 1,
+                  rivalRank: rival.rank,
+                  nextLeg: nextIdx + 1,
                   totalLegs: eventIds.length,
+                  nextEventName: nextEv?.name ?? 'Next Showdown Leg',
+                },
+              });
+              return;
+            }
+
+            // All legs in the Boss Showdown series conquered!
+            setActiveBossSeries(null);
+            activeBossSeriesRef.current = null;
+
+            if (rival.rank === 1) {
+              // Conquered Razor's 5-Race Grand Finale! Reclaim BMW M3 GTR -> Victory Orbit -> Chapter 6 Mia's Secret
+              commitCareer((prev) => {
+                const hasM3 = prev.ownedCars.some((c) => c.specId === 'bmw_m3_gtr');
+                const m3 = hasM3
+                  ? prev.ownedCars.find((c) => c.specId === 'bmw_m3_gtr')!
+                  : createOwnedCar('bmw_m3_gtr', undefined, true);
+                const ownedCars = hasM3 ? prev.ownedCars : [...prev.ownedCars, m3];
+                const defeatedRanks = prev.defeatedRanks.includes(1)
+                  ? prev.defeatedRanks
+                  : [...prev.defeatedRanks, 1];
+                return {
+                  ...prev,
+                  ownedCars,
+                  activeCarId: m3.instanceId,
+                  defeatedRanks,
+                  currentTargetRank: 0,
+                  finalEscapeActive: true,
+                  storyChapter: 'ch6_mia',
                 };
-                setActiveBossSeries(updatedSeries);
-                activeBossSeriesRef.current = updatedSeries;
-                setOverlay({
-                  kind: 'raceResult',
-                  result: {
-                    ...scaledResult,
-                    seriesLeg: currentIdx + 1,
-                    seriesTotal: eventIds.length,
-                  },
-                });
-                return;
-              }
+              });
+              setOverlay({
+                kind: 'victoryShowcase',
+                result: scaledResult,
+                revealContext,
+                triggerMiaFinale: true,
+              });
+              return;
+            }
 
-              // All legs in the Boss Showdown series conquered!
-              setActiveBossSeries(null);
-              activeBossSeriesRef.current = null;
-
-              if (rival.rank === 1) {
-                // Conquered Razor's 5-Race Grand Finale! Reclaim BMW M3 GTR -> Chapter 6 Mia's Secret -> Heat 5+ Finale Escape
-                commitCareer((prev) => {
-                  const hasM3 = prev.ownedCars.some((c) => c.specId === 'bmw_m3_gtr');
-                  const m3 = hasM3
-                    ? prev.ownedCars.find((c) => c.specId === 'bmw_m3_gtr')!
-                    : createOwnedCar('bmw_m3_gtr', undefined, true);
-                  const ownedCars = hasM3 ? prev.ownedCars : [...prev.ownedCars, m3];
-                  const defeatedRanks = prev.defeatedRanks.includes(1)
-                    ? prev.defeatedRanks
-                    : [...prev.defeatedRanks, 1];
-                  return {
-                    ...prev,
-                    ownedCars,
-                    activeCarId: m3.instanceId,
-                    defeatedRanks,
-                    currentTargetRank: 0,
-                    finalEscapeActive: true,
-                    storyChapter: 'ch6_mia',
-                  };
-                });
-                setOverlay({ kind: 'story', chapter: 'ch6_mia' });
-                return;
-              }
-
-              if (!careerRef.current.defeatedRanks.includes(rival.rank)) {
-                const markers = generateRewardMarkers(rival);
-                setOverlay({ kind: 'rewards', rival, markers });
-                return;
-              }
+            if (!careerRef.current.defeatedRanks.includes(rival.rank)) {
+              const markers = generateRewardMarkers(rival);
+              setOverlay({
+                kind: 'victoryShowcase',
+                result: scaledResult,
+                revealContext,
+                bossRewards: { rival, markers },
+              });
+              return;
             }
           }
         }
 
-        setOverlay({ kind: 'raceResult', result: scaledResult });
+        setOverlay({
+          kind: 'victoryShowcase',
+          result: scaledResult,
+          revealContext,
+        });
       },
       onPursuitEnd: (rawResult) => {
         let finalResult = { ...rawResult };
@@ -793,7 +894,9 @@ export default function App() {
       overlay.kind !== 'starterPick' &&
       overlay.kind !== 'act2Cutscene' &&
       overlay.kind !== 'blacklistReveal' &&
-      overlay.kind !== 'promo'
+      overlay.kind !== 'promo' &&
+      overlay.kind !== 'victoryShowcase' &&
+      overlay.kind !== 'pinkSlipHandover'
     ) {
       engineRef.current?.rebuildPlayerCar(activeCar);
     }
@@ -1183,16 +1286,12 @@ export default function App() {
     (rival: BlacklistRival, picked: RewardMarkerOption[]) => {
       const nextRank = rival.rank - 1;
       const nextRival = BLACKLIST_RIVALS.find((r) => r.rank === nextRank);
-      commitCareer((prev) => {
-        let cash = prev.cash;
-        let passes = prev.getOutOfJailPasses;
-        let tokens = prev.uniquePerfTokens;
-        let ownedCars = [...prev.ownedCars];
-
-        for (const p of picked) {
-          if (p.type === 'pinkSlip') {
-            const wonCar = createOwnedCar(rival.carSpecId, rival.visuals, false);
-            wonCar.upgrades = {
+      const prevActiveCar = getActiveCar(careerRef.current);
+      const hasPinkSlip = picked.some((p) => p.type === 'pinkSlip');
+      const claimedRivalCar: OwnedCar | null = hasPinkSlip
+        ? (() => {
+            const c = createOwnedCar(rival.carSpecId, rival.visuals, false);
+            c.upgrades = {
               engine: 2,
               transmission: 2,
               turbo: 2,
@@ -1201,7 +1300,23 @@ export default function App() {
               tyres: 2,
               nitrous: 2,
             };
-            ownedCars.push(wonCar);
+            return c;
+          })()
+        : null;
+
+      commitCareer((prev) => {
+        let cash = prev.cash;
+        let passes = prev.getOutOfJailPasses;
+        let tokens = prev.uniquePerfTokens;
+        let ownedCars = [...prev.ownedCars];
+
+        if (claimedRivalCar) {
+          ownedCars.push(claimedRivalCar);
+        }
+
+        for (const p of picked) {
+          if (p.type === 'pinkSlip') {
+            continue;
           } else if (p.type === 'cash' || p.type === 'uniqueVisual') {
             cash += p.cashAmount ?? 8500;
           } else if (p.type === 'uniquePerf') {
@@ -1264,6 +1379,20 @@ export default function App() {
         'emerald',
         3.8,
       );
+
+      // Pink-Slip Boss Win Garage Handover Spotlight Cutscene!
+      if (claimedRivalCar) {
+        const rivalSpec = getCarSpec(rival.carSpecId);
+        const rivalVisuals = normalizeCarVisuals(rival.visuals, rival.carSpecId);
+        engineRef.current?.startPinkSlipHandover(rivalSpec, rivalVisuals, prevActiveCar);
+        setOverlay({
+          kind: 'pinkSlipHandover',
+          rival,
+          wonCar: claimedRivalCar,
+          nextRank: Math.max(1, nextRank),
+        });
+        return;
+      }
 
       if (nextRank === 1) {
         setOverlay({ kind: 'story', chapter: 'ch5_razor' });
@@ -1411,29 +1540,33 @@ export default function App() {
     engineRef.current?.orbitGarageBy(deltaYaw, deltaPitch);
   }, []);
 
-  const handleStartBossSeries = useCallback((rival: BlacklistRival) => {
-    const firstEv =
-      RACE_EVENTS.find((e) => e.id === rival.bossEvents[0]) ??
-      RACE_EVENTS.find((e) => e.bossRank === rival.rank);
-    if (!firstEv) return;
-    const series: ActiveBossSeries = {
-      rivalRank: rival.rank,
-      rivalName: rival.name,
-      eventIds: rival.bossEvents,
-      currentLegIndex: 0,
-      wins: 0,
-      totalLegs: rival.bossEvents.length,
-    };
-    setActiveBossSeries(series);
-    activeBossSeriesRef.current = series;
-    lastEventRef.current = firstEv;
-    lastChallengeRef.current = null;
-    engineRef.current?.startRaceEvent(firstEv, getActiveCar(careerRef.current), {
-      leg: 1,
-      total: series.totalLegs,
-    });
-    setOverlay({ kind: 'playing' });
-  }, []);
+  const handleStartBossSeries = useCallback(
+    (rival: BlacklistRival) => {
+      const firstEv =
+        RACE_EVENTS.find((e) => e.id === rival.bossEvents[0]) ??
+        RACE_EVENTS.find((e) => e.bossRank === rival.rank);
+      if (!firstEv) return;
+      capturePreRaceSnapshot();
+      const series: ActiveBossSeries = {
+        rivalRank: rival.rank,
+        rivalName: rival.name,
+        eventIds: rival.bossEvents,
+        currentLegIndex: 0,
+        wins: 0,
+        totalLegs: rival.bossEvents.length,
+      };
+      setActiveBossSeries(series);
+      activeBossSeriesRef.current = series;
+      lastEventRef.current = firstEv;
+      lastChallengeRef.current = null;
+      engineRef.current?.startRaceEvent(firstEv, getActiveCar(careerRef.current), {
+        leg: 1,
+        total: series.totalLegs,
+      });
+      setOverlay({ kind: 'playing' });
+    },
+    [capturePreRaceSnapshot],
+  );
 
   const handleLaunchNextBossLeg = useCallback(() => {
     const series = activeBossSeriesRef.current;
@@ -1441,6 +1574,7 @@ export default function App() {
     const nextEventId = series.eventIds[series.currentLegIndex];
     const nextEv = RACE_EVENTS.find((e) => e.id === nextEventId);
     if (!nextEv) return;
+    capturePreRaceSnapshot();
     lastEventRef.current = nextEv;
     lastChallengeRef.current = null;
     engineRef.current?.startRaceEvent(nextEv, getActiveCar(careerRef.current), {
@@ -1448,10 +1582,11 @@ export default function App() {
       total: series.totalLegs,
     });
     setOverlay({ kind: 'playing' });
-  }, []);
+  }, [capturePreRaceSnapshot]);
 
   const handleLaunchEvent = useCallback(
     (ev: RaceEvent) => {
+      capturePreRaceSnapshot();
       if (ev.isBossEvent && ev.bossRank) {
         const rival = BLACKLIST_RIVALS.find((r) => r.rank === ev.bossRank);
         const curSeries = activeBossSeriesRef.current;
@@ -1477,7 +1612,7 @@ export default function App() {
       engineRef.current?.startRaceEvent(ev, getActiveCar(careerRef.current));
       setOverlay({ kind: 'playing' });
     },
-    [handleStartBossSeries],
+    [handleStartBossSeries, capturePreRaceSnapshot],
   );
 
   const handleChallengeRivalByRank = useCallback(
@@ -1684,6 +1819,7 @@ export default function App() {
       {overlay.kind === 'blacklist' && (
         <BlacklistDashboardModal
           career={career}
+          postRaceReveal={overlay.postRaceReveal}
           onClose={() => {
             engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
             setOverlay({ kind: overlay.returnTo });
@@ -1736,6 +1872,17 @@ export default function App() {
           onResetShowcaseOrbit={() => {
             engineRef.current?.setGarageCameraAngle('orbit');
             engineRef.current?.setGarageAutoRotate(true);
+          }}
+          onStartHeroPan={() => {
+            engineRef.current?.startRivalHeroPan();
+          }}
+          onBossUnlockZoom={() => {
+            engineRef.current?.triggerBossUnlockZoom();
+          }}
+          onClearReveal={() => {
+            setOverlay((prev) =>
+              prev.kind === 'blacklist' ? { ...prev, postRaceReveal: null } : prev,
+            );
           }}
           onBossUnlockedSound={() => engineRef.current?.playBossUnlock()}
           onUiHover={() => engineRef.current?.playUiTick()}
@@ -1894,6 +2041,103 @@ export default function App() {
             engineRef.current?.startAct3StarterBoarding(specId);
           }}
           onSkipIntro={handleQuickStartFromShowroom}
+        />
+      )}
+
+      {overlay.kind === 'victoryShowcase' && (
+        <PostRaceVictoryOverlay
+          result={overlay.result}
+          playerCarLabel={(() => {
+            const c = getActiveCar(career);
+            const s = getCarSpec(c.specId);
+            return `${s.brand} ${s.name}`;
+          })()}
+          primaryCtaLabel={
+            overlay.triggerMiaFinale
+              ? 'Reclaim BMW M3 GTR'
+              : overlay.bossRewards
+                ? 'Claim 2 Pink-Slip Markers'
+                : overlay.nextBossLeg
+                  ? `Next Boss Leg (${overlay.nextBossLeg.nextLeg}/${overlay.nextBossLeg.totalLegs})`
+                  : 'Blacklist Progress Reveal'
+          }
+          secondaryNote={
+            overlay.bossRewards
+              ? `BOSS DEFEATED · SELECT 2 REWARD MARKERS FOR #${String(overlay.bossRewards.rival.rank).padStart(2, '0')} ${overlay.bossRewards.rival.name.toUpperCase()}`
+              : overlay.nextBossLeg
+                ? `NEXT SHOWDOWN LEG: ${overlay.nextBossLeg.nextEventName.toUpperCase()}`
+                : `TRANSITIONING TO BLACKLIST #${String(overlay.revealContext.targetRank).padStart(2, '0')} SHOWCASE`
+          }
+          onContinue={() => {
+            engineRef.current?.playUiConfirm();
+            if (overlay.triggerMiaFinale) {
+              setOverlay({ kind: 'story', chapter: 'ch6_mia' });
+              return;
+            }
+            if (overlay.bossRewards) {
+              setOverlay({
+                kind: 'rewards',
+                rival: overlay.bossRewards.rival,
+                markers: overlay.bossRewards.markers,
+              });
+              return;
+            }
+            if (overlay.nextBossLeg) {
+              handleLaunchNextBossLeg();
+              return;
+            }
+            setOverlay({
+              kind: 'blacklist',
+              returnTo: 'playing',
+              postRaceReveal: overlay.revealContext,
+            });
+          }}
+          onRetry={
+            lastEventRef.current
+              ? () => handleLaunchEvent(lastEventRef.current!)
+              : lastChallengeRef.current
+                ? () => handleLaunchChallenge(lastChallengeRef.current!)
+                : undefined
+          }
+          onFreeRoam={() => {
+            setActiveBossSeries(null);
+            activeBossSeriesRef.current = null;
+            engineRef.current?.rebuildPlayerCar(getActiveCar(careerRef.current));
+            setOverlay({ kind: 'playing' });
+          }}
+        />
+      )}
+
+      {overlay.kind === 'pinkSlipHandover' && (
+        <PinkSlipHandoverOverlay
+          rival={overlay.rival}
+          wonCar={overlay.wonCar}
+          fleetCount={career.ownedCars.length}
+          nextRivalLabel={(() => {
+            const nr = BLACKLIST_RIVALS.find((r) => r.rank === overlay.nextRank);
+            return nr
+              ? `Next Target · #${String(nr.rank).padStart(2, '0')} ${nr.name}`
+              : 'Open Blacklist 15';
+          })()}
+          onDriveWonCar={() => {
+            engineRef.current?.playUiConfirm();
+            engineRef.current?.clearPinkSlipHandover();
+            commitCareer((prev) => ({
+              ...prev,
+              activeCarId: overlay.wonCar.instanceId,
+            }));
+            engineRef.current?.rebuildPlayerCar(overlay.wonCar);
+            setOverlay({ kind: 'playing' });
+          }}
+          onOpenNextBlacklist={() => {
+            engineRef.current?.playUiConfirm();
+            engineRef.current?.clearPinkSlipHandover();
+            if (overlay.nextRank === 1) {
+              setOverlay({ kind: 'story', chapter: 'ch5_razor' });
+            } else {
+              setOverlay({ kind: 'blacklist', returnTo: 'playing' });
+            }
+          }}
         />
       )}
 

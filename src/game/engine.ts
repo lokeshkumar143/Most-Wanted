@@ -342,7 +342,9 @@ export type EngineViewMode =
   | 'prologue'
   | 'cutscene'
   | 'showroom'
-  | 'promo';
+  | 'promo'
+  | 'victoryShowcase'
+  | 'pinkSlipHandover';
 export type { Act2CutsceneStage };
 
 const RADIO_LINES = [
@@ -471,6 +473,7 @@ export class MostWantedEngine {
   private currentChallenge: ChallengeMission | null = null;
   private isFinalEscape = false;
   private raceElapsed = 0;
+  private racePeakSpeedMph = 0;
   private raceLap = 1;
   private raceWpIdx = 1;
   private raceTimeRemaining = 0;
@@ -518,7 +521,38 @@ export class MostWantedEngine {
   private garageRingAccentColor = new THREE.Color(0x00f0ff);
   private garageBaseRingColor = new THREE.Color(0x00f0ff);
   private garageWheelAngle = 0;
+  private garageHeroPanTimer = 0;
+  private garageBossZoomTimer = 0;
   private isPreviewingVehicle = false;
+  // Obstruction-free enclosed studio stage coordinate for Title, Garage, Blacklist Showcase & Pink-Slip Handover
+  private readonly studioStageX = 0;
+  private readonly studioStageY = -220;
+  private readonly studioStageZ = 0;
+
+  private isStudioShowcaseMode(): boolean {
+    return (
+      this.viewMode === 'garage' ||
+      this.viewMode === 'title' ||
+      this.viewMode === 'pinkSlipHandover' ||
+      (this.viewMode === 'promo' && this.promoShotIndex === 4)
+    );
+  }
+
+  // Post-Race 0.3x Finish-Line Slow-Mo + Rolling Victory Orbit Showcase
+  private victoryClock = 0;
+  private victoryWon = true;
+  private victoryOrbitAngle = 0;
+  private victorySimScale = 0.3;
+  private victoryCruiseSpeed = 30;
+  private victoryBackfireCooldown = 0;
+
+  // Pink-Slip Boss Win Garage Handover Spotlight Cutscene
+  private handoverClock = 0;
+  private handoverFleetRig: BuiltCarRig | null = null;
+  private handoverBaseX = 0;
+  private handoverBaseY = 0;
+  private handoverBaseZ = 0;
+  private handoverBaseHeading = 0;
   private gpsTarget: { x: number; z: number; label: string } | null = null;
   private cachedRoutePoints: Array<{ x: number; z: number }> = [];
   private lastRouteX = Infinity;
@@ -1797,7 +1831,11 @@ export class MostWantedEngine {
       upgrades,
     });
     this.isPreviewingVehicle = true;
-    this.playerRig.group.position.set(this.px, this.py, this.pz);
+    if (this.isStudioShowcaseMode()) {
+      this.playerRig.group.position.set(this.studioStageX, this.studioStageY, this.studioStageZ);
+    } else {
+      this.playerRig.group.position.set(this.px, this.py, this.pz);
+    }
     this.playerRig.group.rotation.y = this.pHeading;
     this.scene.add(this.playerRig.group);
 
@@ -1956,17 +1994,53 @@ export class MostWantedEngine {
     const prevMode = this.viewMode;
     this.viewMode = mode;
     this.garageTurntable.visible =
-      mode === 'garage' || mode === 'title' || (mode === 'promo' && this.promoShotIndex === 4);
+      mode === 'garage' ||
+      mode === 'title' ||
+      mode === 'pinkSlipHandover' ||
+      (mode === 'promo' && this.promoShotIndex === 4);
     if (mode !== 'playing') {
       this.clearKeys();
     }
-    if (mode === 'garage' || mode === 'showroom' || mode === 'title') {
+    if (prevMode === 'pinkSlipHandover' && mode !== 'pinkSlipHandover') {
+      this.clearPinkSlipHandover();
+    }
+    if (prevMode === 'victoryShowcase' && mode !== 'victoryShowcase') {
+      if (this.playerRig) {
+        this.playerRig.caliperMat.emissive.setHex(0x000000);
+        this.playerRig.caliperMat.emissiveIntensity = 0;
+        for (const flame of this.playerRig.nitroFlames) {
+          flame.visible = false;
+        }
+      }
+      this.timeScale = 1.0;
+    }
+    if (mode === 'garage' || mode === 'showroom' || mode === 'title' || mode === 'pinkSlipHandover') {
       this.sound.setMusicMood('garage', prevMode !== mode && mode === 'garage');
     } else if (mode === 'playing' && !this.currentRace && this.pursuitStage === 'none') {
       this.sound.setMusicMood('cruising', false);
     }
     if (mode === 'playing' && this.isPreviewingVehicle) {
       this.rebuildPlayerCar(this.activeCar);
+    }
+    if (mode === 'playing') {
+      this.playerRig.group.position.set(this.px, this.py, this.pz);
+      this.playerRig.group.rotation.set(0, this.pHeading, 0);
+    }
+    if (mode === 'garage' || mode === 'title') {
+      const sx = this.studioStageX;
+      const sy = this.studioStageY;
+      const sz = this.studioStageZ;
+      this.garageTurntable.visible = true;
+      this.garageTurntable.position.set(sx, sy, sz);
+      this.garageTurntable.rotation.y = this.pHeading;
+      this.playerRig.group.visible = true;
+      this.playerRig.group.position.set(sx, sy, sz);
+      this.playerRig.group.rotation.set(0, this.pHeading, 0);
+      const ang = mode === 'title' ? this.titleOrbitAngle : this.garageOrbitAngle;
+      const dist = mode === 'title' ? 5.75 : this.garageCurrentDist;
+      const camY = mode === 'title' ? 1.56 : this.garageCurrentCamY;
+      this.camera.position.set(sx + Math.cos(ang) * dist, sy + camY, sz + Math.sin(ang) * dist);
+      this.camera.lookAt(sx, sy + 0.52, sz);
     }
     if (mode !== 'prologue') {
       this.director.endAct1Walkup();
@@ -1975,6 +2049,8 @@ export class MostWantedEngine {
     }
     if (mode !== 'garage') {
       this.director.clearRivalStancePreview();
+      this.garageHeroPanTimer = 0;
+      this.garageBossZoomTimer = 0;
     }
     if (mode !== 'showroom' && mode !== 'cutscene') {
       this.director.endAct3Showroom();
@@ -1998,6 +2074,140 @@ export class MostWantedEngine {
       this.pSpeed = 0;
       this.pGear = 1;
       this.playerRig.group.rotation.set(0, this.pHeading, 0);
+    }
+  }
+
+  public startVictoryShowcase(won: boolean) {
+    this.victoryWon = won;
+    this.victoryClock = 0;
+    this.victorySimScale = 0.3;
+    this.victoryCruiseSpeed = Math.max(24, Math.min(44, Math.abs(this.pSpeed) || 34));
+    this.victoryOrbitAngle = 0.62; // Start at dramatic low front 3/4 hero angle
+    this.victoryBackfireCooldown = 0.08;
+    this.directorCut = null;
+    this.timeScale = 0.3;
+    this.viewMode = 'victoryShowcase';
+    this.garageTurntable.visible = false;
+    this.py = getRockportGroundHeight(this.px, this.pz);
+    this.playerRig.group.visible = true;
+    this.playerRig.group.position.set(this.px, this.py, this.pz);
+    this.playerRig.group.rotation.set(0, this.pHeading, 0);
+
+    // Celebratory finish-line flare burst + exhaust pop + hot brake smoke right at crossing
+    const fwdX = Math.sin(this.pHeading);
+    const fwdZ = Math.cos(this.pHeading);
+    const rightX = Math.cos(this.pHeading);
+    const rightZ = -Math.sin(this.pHeading);
+    const backX = this.px - fwdX * 2.35;
+    const backZ = this.pz - fwdZ * 2.35;
+    const flareHex = won ? 0xfef08a : 0x38bdf8;
+    // Emit celebratory finish-line flares flanking left/right road edges + rear exhaust backfire so windshield stays clear
+    this.emitParticles(this.px + rightX * 3.1 - fwdX * 0.8, this.py + 0.55, this.pz + rightZ * 3.1 - fwdZ * 0.8, 10, flareHex, 9.5, 0.72);
+    this.emitParticles(this.px - rightX * 3.1 - fwdX * 0.8, this.py + 0.55, this.pz - rightZ * 3.1 - fwdZ * 0.8, 10, won ? 0x10b981 : 0xe62e2d, 9.5, 0.72);
+    this.emitParticles(backX, this.py + 0.42, backZ, 12, 0xf97316, 8.8, 0.55);
+    this.emitParticles(backX, this.py + 0.22, backZ, 8, 0xd8e0eb, 3.8, 0.95);
+
+    // Immediately snap camera to the low-angle 3/4 front finish-line hero shot so frame 1 is perfectly framed
+    const sweepAngle = 0.52;
+    const dist = 5.45;
+    const initX = this.px + (fwdX * Math.cos(sweepAngle) + rightX * Math.sin(sweepAngle)) * dist;
+    const initZ = this.pz + (fwdZ * Math.cos(sweepAngle) + rightZ * Math.sin(sweepAngle)) * dist;
+    const initY = Math.max(this.py + 0.94, getRockportGroundHeight(initX, initZ) + 0.88);
+    this.camPos.set(initX, initY, initZ);
+    this.camLook.set(this.px + fwdX * 0.35, this.py + 0.64, this.pz + fwdZ * 0.35);
+    this.currentFov = 50;
+    this.camera.fov = 50;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.copy(this.camPos);
+    this.camera.up.set(0, 1, 0);
+    this.camera.lookAt(this.camLook);
+  }
+
+  public startRivalHeroPan() {
+    this.garageManualOrbit = false;
+    this.garageCameraAngle = 'orbit';
+    this.garageAutoRotate = true;
+    this.garageHeroPanTimer = 4.6;
+  }
+
+  public triggerBossUnlockZoom() {
+    this.garageManualOrbit = false;
+    this.garageCameraAngle = 'orbit';
+    this.garageBossZoomTimer = 2.8;
+    this.garageRingAccentColor.setHex(0xe62e2d);
+    this.garageKeyLight.intensity = 42;
+  }
+
+  public startPinkSlipHandover(rivalSpec: CarSpec, rivalVisuals: CarVisuals, playerCar: OwnedCar) {
+    this.clearPinkSlipHandover();
+    this.handoverClock = 0;
+    this.handoverBaseX = this.studioStageX;
+    this.handoverBaseY = this.studioStageY;
+    this.handoverBaseZ = this.studioStageZ;
+    this.handoverBaseHeading = 0.22;
+
+    this.viewMode = 'pinkSlipHandover';
+
+    // Build the won rival's tuned car as the hero vehicle rolling onto the center turntable
+    this.previewVehicle(
+      rivalSpec,
+      rivalVisuals,
+      {
+        engine: 2,
+        transmission: 2,
+        turbo: 2,
+        suspension: 2,
+        brakes: 2,
+        tyres: 2,
+        nitrous: 2,
+      },
+    );
+
+    // Park the player's own fleet car cleanly in the adjacent Safehouse bay slot
+    const fleetSpec = getCarSpec(playerCar.specId);
+    const fleetRig = buildVehicleMesh(fleetSpec, playerCar.visuals, {
+      maxAniso: this.maxAniso,
+      upgrades: playerCar.upgrades,
+    });
+    const fwdX = Math.sin(this.handoverBaseHeading);
+    const fwdZ = Math.cos(this.handoverBaseHeading);
+    const rightX = Math.cos(this.handoverBaseHeading);
+    const rightZ = -Math.sin(this.handoverBaseHeading);
+    fleetRig.group.position.set(
+      this.handoverBaseX - rightX * 3.45 - fwdX * 2.15,
+      this.handoverBaseY,
+      this.handoverBaseZ - rightZ * 3.45 - fwdZ * 2.15,
+    );
+    fleetRig.group.rotation.y = this.handoverBaseHeading + 0.34;
+    fleetRig.headlightBeams.visible = true;
+    fleetRig.headlightBeams.scale.set(0.55, 0.55, 0.45);
+    fleetRig.brakeLights.emissiveIntensity = 0.85;
+    this.scene.add(fleetRig.group);
+    this.handoverFleetRig = fleetRig;
+
+    this.garageTurntable.visible = true;
+    this.garageTurntable.position.set(this.handoverBaseX, this.handoverBaseY, this.handoverBaseZ);
+    this.garageTurntable.rotation.y = this.handoverBaseHeading;
+    this.garageBaseRingColor.setHex(0x10b981);
+    this.garageRingAccentColor.setHex(0xe62e2d);
+    this.sound.playChime('victory');
+
+    // Seed camera low inside the garage bay watching the car roll into the spotlight
+    this.camPos.set(
+      this.handoverBaseX + rightX * 3.8 + fwdX * 4.4,
+      this.handoverBaseY + 1.15,
+      this.handoverBaseZ + rightZ * 3.8 + fwdZ * 4.4,
+    );
+    this.camLook.set(this.handoverBaseX, this.handoverBaseY + 0.65, this.handoverBaseZ - fwdZ * 3.0);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
+  }
+
+  public clearPinkSlipHandover() {
+    if (this.handoverFleetRig) {
+      this.scene.remove(this.handoverFleetRig.group);
+      disposeCarRig(this.handoverFleetRig);
+      this.handoverFleetRig = null;
     }
   }
 
@@ -2606,6 +2816,8 @@ export class MostWantedEngine {
               : 2.1;
     this.camPos.set(this.px - fwdX * back, this.py + h, this.pz - fwdZ * back);
     this.camLook.set(this.px + fwdX * 48, this.py + 1.55, this.pz + fwdZ * 48);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
     this.camVel.set(0, 0, 0);
     this.camTrailHeading = this.pHeading;
     this.camCornerYaw = 0;
@@ -2984,12 +3196,16 @@ export class MostWantedEngine {
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.biomeColorCurrent);
-      const weatherFog = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(0.00028, 0.00017, dayWeight),
-        0.00046,
-        this.rainIntensity,
-      );
-      this.scene.fog.density = THREE.MathUtils.lerp(weatherFog, 0.00072, this.tunnelFactor);
+      if (this.isStudioShowcaseMode()) {
+        this.scene.fog.density = 0;
+      } else {
+        const weatherFog = THREE.MathUtils.lerp(
+          THREE.MathUtils.lerp(0.00028, 0.00017, dayWeight),
+          0.00046,
+          this.rainIntensity,
+        );
+        this.scene.fog.density = THREE.MathUtils.lerp(weatherFog, 0.00072, this.tunnelFactor);
+      }
     }
 
     // 6. Wet & Night Reflective Asphalt Clearcoat Sheen + Harborfront Damp Puddle Specular
@@ -3050,8 +3266,9 @@ export class MostWantedEngine {
     }
 
     // 8. 3D Falling Rain Streaks (single draw call, wraps cleanly around player, pauses inside tunnels/garage)
-    const effectiveRain =
-      this.viewMode === 'garage' ? 0 : this.rainIntensity * (1 - this.tunnelFactor);
+    const effectiveRain = this.isStudioShowcaseMode()
+      ? 0
+      : this.rainIntensity * (1 - this.tunnelFactor);
     if (effectiveRain > 0.025) {
       this.rainLines.visible = true;
       this.rainMat.opacity = Math.min(0.62, effectiveRain * 0.56);
@@ -3111,6 +3328,7 @@ export class MostWantedEngine {
     this.isFinalEscape = false;
     this.world.setBridgeOpen(false);
     this.raceElapsed = 0;
+    this.racePeakSpeedMph = 0;
     this.raceLap = 1;
     this.raceWpIdx = 1;
     this.raceTimeRemaining = event.startTimeLimit ?? 0;
@@ -6258,6 +6476,10 @@ export class MostWantedEngine {
     if (!this.currentRace) return;
 
     this.raceElapsed += dt;
+    const liveSpeedMph = Math.abs(this.pSpeed) * 2.237;
+    if (liveSpeedMph > this.racePeakSpeedMph) {
+      this.racePeakSpeedMph = liveSpeedMph;
+    }
     if (this.dragShiftFeedbackTimer > 0) {
       this.dragShiftFeedbackTimer = Math.max(0, this.dragShiftFeedbackTimer - dt);
       if (this.dragShiftFeedbackTimer === 0) this.dragShiftFeedback = '';
@@ -6656,6 +6878,10 @@ export class MostWantedEngine {
       position: pos,
       totalRacers: ev.opponentsCount + 1,
       elapsedSec: elapsed,
+      topSpeedMph: Math.max(
+        Math.round(this.racePeakSpeedMph),
+        Math.round(Math.abs(this.pSpeed) * 2.237),
+      ),
       cashEarned: won ? ev.cashReward : Math.round(ev.cashReward * 0.2),
       bountyEarned: won ? ev.bountyReward : Math.round(ev.bountyReward * 0.25),
       speedtrapScore: speedScore,
@@ -7790,8 +8016,12 @@ export class MostWantedEngine {
       if (this.garageWheelShowcase > 0) this.garageWheelShowcase = Math.max(0, this.garageWheelShowcase - clampedDt * 0.82);
       if (this.garageUnderglowPulse > 0) this.garageUnderglowPulse = Math.max(0, this.garageUnderglowPulse - clampedDt * 1.15);
 
+      const sx = this.studioStageX;
+      const sy = this.studioStageY;
+      const sz = this.studioStageZ;
+
       this.garageTurntable.visible = true;
-      this.garageTurntable.position.set(this.px, this.py, this.pz);
+      this.garageTurntable.position.set(sx, sy, sz);
       this.garageTurntable.rotation.y = this.pHeading;
 
       const pulsePeak = Math.max(this.garageBodyPulse, this.garageUnderglowPulse);
@@ -7817,11 +8047,11 @@ export class MostWantedEngine {
       }
 
       const dist = window.innerWidth < 768 ? 6.6 : 5.75;
-      const tx = this.px + Math.cos(this.titleOrbitAngle) * dist;
-      const tz = this.pz + Math.sin(this.titleOrbitAngle) * dist;
+      const tx = sx + Math.cos(this.titleOrbitAngle) * dist;
+      const tz = sz + Math.sin(this.titleOrbitAngle) * dist;
       const camBobY = 1.56 + Math.sin(this.titleOrbitAngle * 1.5) * 0.14;
 
-      this.playerRig.group.position.set(this.px, this.py, this.pz);
+      this.playerRig.group.position.set(sx, sy, sz);
       this.playerRig.group.rotation.set(0, this.pHeading, 0);
       this.playerRig.frontLeftWheel.rotation.y = 0.26;
       this.playerRig.frontRightWheel.rotation.y = 0.26;
@@ -7836,8 +8066,8 @@ export class MostWantedEngine {
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetTitleFov, 6, clampedDt);
         this.camera.updateProjectionMatrix();
       }
-      this.camera.position.set(tx, this.py + camBobY, tz);
-      this.camera.lookAt(this.px, this.py + 0.52, this.pz);
+      this.camera.position.set(tx, sy + camBobY, tz);
+      this.camera.lookAt(sx, sy + 0.52, sz);
       return;
     }
 
@@ -7851,17 +8081,21 @@ export class MostWantedEngine {
 
       if (this.promoShotIndex === 4) {
         // Shot 4: Commercial Studio Rim-Lit Hero Reveal
+        const sx = this.studioStageX;
+        const sy = this.studioStageY;
+        const sz = this.studioStageZ;
         this.garageTurntable.visible = true;
-        this.garageTurntable.position.set(this.px, this.py, this.pz);
+        this.garageTurntable.position.set(sx, sy, sz);
         this.garageTurntable.rotation.y = this.pHeading;
+        this.playerRig.group.position.set(sx, sy, sz);
         const ang = this.pHeading + 0.58 + this.promoClock * 0.24;
         const dist = 5.1;
         this.camera.position.set(
-          this.px + Math.sin(ang) * dist,
-          this.py + 1.32 + Math.sin(this.promoClock * 0.6) * 0.1,
-          this.pz + Math.cos(ang) * dist,
+          sx + Math.sin(ang) * dist,
+          sy + 1.32 + Math.sin(this.promoClock * 0.6) * 0.1,
+          sz + Math.cos(ang) * dist,
         );
-        this.camera.lookAt(this.px, this.py + 0.52, this.pz);
+        this.camera.lookAt(sx, sy + 0.52, sz);
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 38, 5, clampedDt);
         this.camera.updateProjectionMatrix();
         return;
@@ -8046,24 +8280,202 @@ export class MostWantedEngine {
       return;
     }
 
+    if (this.viewMode === 'victoryShowcase') {
+      const clampedDt = Math.min(0.05, dt);
+      const fwdX = Math.sin(this.pHeading);
+      const fwdZ = Math.cos(this.pHeading);
+      const rightX = Math.cos(this.pHeading);
+      const rightZ = -Math.sin(this.pHeading);
+
+      let targetX: number;
+      let targetY: number;
+      let targetZ: number;
+      let lookX: number;
+      let lookY: number;
+      let lookZ: number;
+      let targetFov: number;
+      let dampSpeed: number;
+
+      if (this.victoryClock < 1.2) {
+        // Phase 1 (0.0s -> 1.2s): 0.3x Finish-Line Low-Angle 3/4 Front Hero Shot
+        const p = Math.min(1, this.victoryClock / 1.2);
+        const sweepAngle = THREE.MathUtils.lerp(0.52, 0.78, p);
+        const dist = THREE.MathUtils.lerp(5.5, 4.75, p);
+        const cosA = Math.cos(sweepAngle);
+        const sinA = Math.sin(sweepAngle);
+        targetX = this.px + (fwdX * cosA + rightX * sinA) * dist;
+        targetZ = this.pz + (fwdZ * cosA + rightZ * sinA) * dist;
+        targetY = this.py + THREE.MathUtils.lerp(0.86, 1.02, p);
+        lookX = this.px + fwdX * 0.35;
+        lookY = this.py + 0.62;
+        lookZ = this.pz + fwdZ * 0.35;
+        targetFov = THREE.MathUtils.lerp(52, 46, p);
+        dampSpeed = 6.2;
+        this.victoryOrbitAngle = Math.atan2(targetZ - this.pz, targetX - this.px);
+      } else {
+        // Phase 2 (1.2s -> 4.7s+): Smooth Commercial Rolling Victory Orbit circling car in motion
+        this.victoryOrbitAngle += clampedDt * 0.62;
+        const orbitT = this.victoryClock - 1.2;
+        const dist = 5.15 + Math.sin(orbitT * 0.9) * 0.25;
+        targetX = this.px + Math.cos(this.victoryOrbitAngle) * dist;
+        targetZ = this.pz + Math.sin(this.victoryOrbitAngle) * dist;
+        targetY = this.py + 1.22 + Math.sin(orbitT * 1.15) * 0.22;
+        lookX = this.px + fwdX * 0.2;
+        lookY = this.py + 0.68;
+        lookZ = this.pz + fwdZ * 0.2;
+        targetFov = this.victoryWon ? 43 : 46;
+        dampSpeed = 5.4;
+      }
+
+      // Clamp victory camera cleanly above local terrain / bridge elevation so hills never occlude the hero car
+      const camGroundY = getRockportGroundHeight(targetX, targetZ);
+      targetY = Math.max(targetY, camGroundY + 0.88);
+
+      this.camPos.set(
+        THREE.MathUtils.damp(this.camPos.x, targetX, dampSpeed, clampedDt),
+        THREE.MathUtils.damp(this.camPos.y, targetY, dampSpeed, clampedDt),
+        THREE.MathUtils.damp(this.camPos.z, targetZ, dampSpeed, clampedDt),
+      );
+      const clampedCamGround = getRockportGroundHeight(this.camPos.x, this.camPos.z);
+      if (this.camPos.y < clampedCamGround + 0.78) {
+        this.camPos.y = clampedCamGround + 0.78;
+      }
+      this.camLook.set(
+        THREE.MathUtils.damp(this.camLook.x, lookX, dampSpeed + 1.6, clampedDt),
+        THREE.MathUtils.damp(this.camLook.y, lookY, dampSpeed + 1.6, clampedDt),
+        THREE.MathUtils.damp(this.camLook.z, lookZ, dampSpeed + 1.6, clampedDt),
+      );
+      this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 5.2, clampedDt);
+      if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
+        this.camera.fov = this.currentFov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.position.copy(this.camPos);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(this.camLook);
+      this.sunLight.position.set(this.px + 65, 110, this.pz + 55);
+      this.sunLight.target.position.set(this.px, this.py, this.pz);
+      return;
+    }
+
+    if (this.viewMode === 'pinkSlipHandover') {
+      const clampedDt = Math.min(0.05, dt);
+      const fwdX = Math.sin(this.handoverBaseHeading);
+      const fwdZ = Math.cos(this.handoverBaseHeading);
+      const rightX = Math.cos(this.handoverBaseHeading);
+      const rightZ = -Math.sin(this.handoverBaseHeading);
+
+      const t = this.handoverClock;
+      const rollP = Math.min(1, t / 2.4);
+      const easeOut = 1 - Math.pow(1 - rollP, 3);
+      const carZOffset = THREE.MathUtils.lerp(-6.4, 0, easeOut);
+      const carX = this.handoverBaseX + fwdX * carZOffset;
+      const carZ = this.handoverBaseZ + fwdZ * carZOffset;
+
+      let targetX: number;
+      let targetY: number;
+      let targetZ: number;
+      let lookX: number;
+      let lookY: number;
+      let lookZ: number;
+      let targetFov: number;
+
+      if (t < 2.6) {
+        // Phase 1: Low spotlight tracking shot watching the won rival car roll onto the turntable
+        targetX = this.handoverBaseX + rightX * THREE.MathUtils.lerp(3.6, 4.1, easeOut) + fwdX * THREE.MathUtils.lerp(4.4, 2.8, easeOut);
+        targetZ = this.handoverBaseZ + rightZ * THREE.MathUtils.lerp(3.6, 4.1, easeOut) + fwdZ * THREE.MathUtils.lerp(4.4, 2.8, easeOut);
+        targetY = this.handoverBaseY + THREE.MathUtils.lerp(0.95, 1.32, easeOut);
+        lookX = carX;
+        lookY = this.handoverBaseY + 0.62;
+        lookZ = carZ;
+        targetFov = 45;
+      } else {
+        // Phase 2: Commercial spotlight orbit framing both the newly claimed rival ride & player's fleet
+        const orbitAngle = Math.atan2(
+          rightZ * 4.1 + fwdZ * 2.8,
+          rightX * 4.1 + fwdX * 2.8,
+        ) + (t - 2.6) * 0.34;
+        const dist = 5.35;
+        targetX = this.handoverBaseX + Math.cos(orbitAngle) * dist;
+        targetZ = this.handoverBaseZ + Math.sin(orbitAngle) * dist;
+        targetY = this.handoverBaseY + 1.38 + Math.sin((t - 2.6) * 0.7) * 0.14;
+        lookX = this.handoverBaseX - rightX * 0.45;
+        lookY = this.handoverBaseY + 0.66;
+        lookZ = this.handoverBaseZ - rightZ * 0.45;
+        targetFov = 46;
+      }
+
+      this.camPos.set(
+        THREE.MathUtils.damp(this.camPos.x, targetX, 5.2, clampedDt),
+        THREE.MathUtils.damp(this.camPos.y, targetY, 5.2, clampedDt),
+        THREE.MathUtils.damp(this.camPos.z, targetZ, 5.2, clampedDt),
+      );
+      this.camLook.set(
+        THREE.MathUtils.damp(this.camLook.x, lookX, 6.4, clampedDt),
+        THREE.MathUtils.damp(this.camLook.y, lookY, 6.4, clampedDt),
+        THREE.MathUtils.damp(this.camLook.z, lookZ, 6.4, clampedDt),
+      );
+      this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 5.0, clampedDt);
+      if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
+        this.camera.fov = this.currentFov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.position.copy(this.camPos);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(this.camLook);
+
+      // Spotlight ring shimmer from crimson to emerald once car locks onto turntable
+      const lockMix = THREE.MathUtils.clamp((t - 2.0) / 0.8, 0, 1);
+      _colorTmp.setHex(0xe62e2d).lerp(this.garageBaseRingColor, lockMix);
+      this.garageRingMat.color.copy(_colorTmp);
+      this.garageKeyLight.intensity = 28 + Math.sin(t * 2.2) * 5;
+      return;
+    }
+
     if (this.viewMode === 'garage') {
       const clampedDt = Math.min(0.05, dt);
 
-      // Decay active live customization feedback timers smoothly
+      // Decay active live customization & Blacklist reveal feedback timers smoothly
       if (this.garageBodyPulse > 0) this.garageBodyPulse = Math.max(0, this.garageBodyPulse - clampedDt * 1.35);
       if (this.garageAeroPulse > 0) this.garageAeroPulse = Math.max(0, this.garageAeroPulse - clampedDt * 1.2);
       if (this.garageWheelShowcase > 0) this.garageWheelShowcase = Math.max(0, this.garageWheelShowcase - clampedDt * 0.82);
       if (this.garagePerfRev > 0) this.garagePerfRev = Math.max(0, this.garagePerfRev - clampedDt * 0.88);
       if (this.garageUnderglowPulse > 0) this.garageUnderglowPulse = Math.max(0, this.garageUnderglowPulse - clampedDt * 1.15);
       if (this.garageCarDrop > 0) this.garageCarDrop = Math.max(0, this.garageCarDrop - clampedDt * 2.4);
+      if (this.garageHeroPanTimer > 0) this.garageHeroPanTimer = Math.max(0, this.garageHeroPanTimer - clampedDt);
+      if (this.garageBossZoomTimer > 0) this.garageBossZoomTimer = Math.max(0, this.garageBossZoomTimer - clampedDt);
+
+      const heroPanActive = !this.garageManualOrbit && this.garageHeroPanTimer > 0 && this.garageBossZoomTimer <= 0;
+      const bossZoomActive = !this.garageManualOrbit && this.garageBossZoomTimer > 0;
 
       if (this.garageManualOrbit) {
+        this.garageHeroPanTimer = 0;
+        this.garageBossZoomTimer = 0;
         this.garageOrbitAngle = THREE.MathUtils.damp(
           this.garageOrbitAngle,
           this.garageTargetOrbitAngle,
           10,
           clampedDt,
         );
+      } else if (bossZoomActive) {
+        // Dramatic low 3/4 front zoom onto rival's signature car when Boss Duel unlocks
+        const targetAngle = Math.PI * 0.5 - this.pHeading - 0.52;
+        let diff = targetAngle - this.garageOrbitAngle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.garageOrbitAngle += diff * (1 - Math.exp(-5.4 * clampedDt));
+        this.garagePitchOffset = THREE.MathUtils.damp(this.garagePitchOffset, -0.34, 5.5, clampedDt);
+      } else if (heroPanActive) {
+        // Slow commercial hero pan across hood -> front wheels -> side livery
+        const panProgress = 1 - this.garageHeroPanTimer / 4.6;
+        const sweepOffset = THREE.MathUtils.lerp(0.32, 1.85, panProgress);
+        const targetAngle = Math.PI * 0.5 - this.pHeading - sweepOffset;
+        let diff = targetAngle - this.garageOrbitAngle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.garageOrbitAngle += diff * (1 - Math.exp(-4.2 * clampedDt));
+        const panPitch = Math.sin(panProgress * Math.PI * 2) * -0.22;
+        this.garagePitchOffset = THREE.MathUtils.damp(this.garagePitchOffset, panPitch, 4.5, clampedDt);
       } else if (this.garageCameraAngle === 'orbit') {
         if (this.garageAutoRotate) {
           this.garageOrbitAngle += clampedDt * 0.38;
@@ -8096,31 +8508,38 @@ export class MostWantedEngine {
       const isNarrowViewport = window.innerWidth < 768;
       const distExtra = isNarrowViewport ? 1.15 : 0;
       const desiredDist =
-        (this.garageCameraAngle === 'wheels'
-          ? 3.15
-          : this.garageCameraAngle === 'hood'
-            ? 3.75
-            : this.garageCameraAngle === 'exhaust'
-              ? 3.55
-              : this.garageCameraAngle === 'side'
-                ? 5.35
-                : this.garageCameraAngle === 'body'
-                  ? 4.85
-                  : this.garageCameraAngle === 'front' || this.garageCameraAngle === 'rear'
-                    ? 4.65
-                    : 5.05) + distExtra;
-      const desiredCamY =
-        this.garageCameraAngle === 'wheels'
-          ? 0.68
-          : this.garageCameraAngle === 'hood'
-            ? 1.72
-            : this.garageCameraAngle === 'exhaust'
-              ? 0.76
-              : this.garageCameraAngle === 'side'
-                ? 1.18
-                : this.garageCameraAngle === 'rear'
-                  ? 1.32
-                  : 1.44;
+        (bossZoomActive
+          ? 3.45
+          : heroPanActive
+            ? 4.05 + Math.sin((1 - this.garageHeroPanTimer / 4.6) * Math.PI) * 0.45
+            : this.garageCameraAngle === 'wheels'
+              ? 3.15
+              : this.garageCameraAngle === 'hood'
+                ? 3.75
+                : this.garageCameraAngle === 'exhaust'
+                  ? 3.55
+                  : this.garageCameraAngle === 'side'
+                    ? 5.35
+                    : this.garageCameraAngle === 'body'
+                      ? 4.85
+                      : this.garageCameraAngle === 'front' || this.garageCameraAngle === 'rear'
+                        ? 4.65
+                        : 5.05) + distExtra;
+      const desiredCamY = bossZoomActive
+        ? 1.02
+        : heroPanActive
+          ? 1.12
+          : this.garageCameraAngle === 'wheels'
+            ? 0.68
+            : this.garageCameraAngle === 'hood'
+              ? 1.72
+              : this.garageCameraAngle === 'exhaust'
+                ? 0.76
+                : this.garageCameraAngle === 'side'
+                  ? 1.18
+                  : this.garageCameraAngle === 'rear'
+                    ? 1.32
+                    : 1.44;
       this.garageCurrentDist = THREE.MathUtils.damp(
         this.garageCurrentDist,
         desiredDist,
@@ -8178,18 +8597,22 @@ export class MostWantedEngine {
         clampedDt,
       );
 
+      const sx = this.studioStageX;
+      const sy = this.studioStageY;
+      const sz = this.studioStageZ;
+
       const tx =
-        this.px +
+        sx +
         this.garageLookOffset.x * 0.45 +
         Math.cos(this.garageOrbitAngle) * this.garageCurrentDist;
       const tz =
-        this.pz +
+        sz +
         this.garageLookOffset.z * 0.45 +
         Math.sin(this.garageOrbitAngle) * this.garageCurrentDist;
 
-      // Seat turntable & studio rig flush under previewed car
+      // Seat turntable & studio rig cleanly at the obstruction-free obsidian showcase stage
       this.garageTurntable.visible = true;
-      this.garageTurntable.position.set(this.px, this.py, this.pz);
+      this.garageTurntable.position.set(sx, sy, sz);
       this.garageTurntable.rotation.y = this.pHeading;
 
       // Animate turntable ring color & studio key-light sweep during active cues
@@ -8198,6 +8621,7 @@ export class MostWantedEngine {
         this.garageAeroPulse,
         this.garageUnderglowPulse,
         this.garagePerfRev,
+        Math.min(1, this.garageBossZoomTimer / 2.8),
       );
       if (pulsePeak > 0.01) {
         const wave = Math.sin(pulsePeak * Math.PI);
@@ -8291,7 +8715,7 @@ export class MostWantedEngine {
       }
 
       // Clean showroom stance with suspension settle + rev rock
-      this.playerRig.group.position.set(this.px, this.py + dropY, this.pz);
+      this.playerRig.group.position.set(sx, sy + dropY, sz);
       this.playerRig.group.rotation.set(0, this.pHeading, revRockZ);
       this.playerRig.brakeLights.emissiveIntensity = 1.65 + revWave * 1.9;
       this.playerRig.reverseLights.emissiveIntensity = 0.06;
@@ -8311,11 +8735,11 @@ export class MostWantedEngine {
         this.camera.updateProjectionMatrix();
       }
 
-      this.camera.position.set(tx, this.py + this.garageCurrentCamY, tz);
+      this.camera.position.set(tx, sy + this.garageCurrentCamY, tz);
       this.camera.lookAt(
-        this.px + this.garageLookOffset.x,
-        this.py + this.garageLookOffset.y,
-        this.pz + this.garageLookOffset.z,
+        sx + this.garageLookOffset.x,
+        sy + this.garageLookOffset.y,
+        sz + this.garageLookOffset.z,
       );
       return;
     }
@@ -9472,7 +9896,7 @@ export class MostWantedEngine {
           this.updateTraffic(rawDt);
         }
       } else {
-        this.playerRig.group.position.set(this.px, this.py, this.pz);
+        this.playerRig.group.position.set(this.studioStageX, this.studioStageY, this.studioStageZ);
         this.playerRig.group.rotation.set(0, this.pHeading, 0);
         this.playerRig.frontLeftWheel.rotation.y = 0.25;
         this.playerRig.frontRightWheel.rotation.y = 0.25;
@@ -9588,6 +10012,165 @@ export class MostWantedEngine {
         speedbreaker: false,
         dt: rawDt,
       });
+    } else if (this.viewMode === 'victoryShowcase') {
+      // Post-Race 0.3x Finish-Line Slow-Mo (0..1.2s) -> 3.5s Rolling Victory Orbit along Fairhaven streets
+      this.victoryClock += rawDt;
+      const targetScale = this.victoryClock < 1.2 ? 0.30 : 0.68;
+      this.victorySimScale = THREE.MathUtils.damp(this.victorySimScale, targetScale, 4.2, rawDt);
+      const simDt = rawDt * this.victorySimScale;
+
+      const targetCruise = this.victoryClock < 1.2 ? this.victoryCruiseSpeed : 23.5;
+      this.pSpeed = THREE.MathUtils.damp(this.pSpeed, targetCruise, 2.4, rawDt);
+
+      // Keep car tracking cleanly down Fairhaven road centerline
+      const proj = projectOntoRoadNetwork(this.px, this.pz, false);
+      const dirDot = Math.sin(this.pHeading) * proj.dirX + Math.cos(this.pHeading) * proj.dirZ;
+      const tx = dirDot >= 0 ? proj.dirX : -proj.dirX;
+      const tz = dirDot >= 0 ? proj.dirZ : -proj.dirZ;
+      const targetHeading = Math.atan2(tx, tz);
+      const hDiff = Math.atan2(
+        Math.sin(targetHeading - this.pHeading),
+        Math.cos(targetHeading - this.pHeading),
+      );
+      this.pHeading += hDiff * Math.min(1, simDt * 4.5);
+      // Gentle lateral centering back onto road spine so car never drifts off into buildings
+      this.px += (proj.closestX - this.px) * Math.min(1, simDt * 1.4) + Math.sin(this.pHeading) * this.pSpeed * simDt;
+      this.pz += (proj.closestZ - this.pz) * Math.min(1, simDt * 1.4) + Math.cos(this.pHeading) * this.pSpeed * simDt;
+      this.py = getRockportGroundHeight(this.px, this.pz);
+
+      for (const wObj of this.playerRig.wheels) {
+        wObj.rotation.x += (this.pSpeed / Math.max(0.3, this.playerRig.wheelRadius)) * simDt;
+      }
+      this.playerRig.frontLeftWheel.rotation.y = THREE.MathUtils.clamp(hDiff * 0.7, -0.35, 0.35);
+      this.playerRig.frontRightWheel.rotation.y = THREE.MathUtils.clamp(hDiff * 0.7, -0.35, 0.35);
+      this.playerRig.group.position.set(this.px, this.py, this.pz);
+      this.playerRig.group.rotation.set(0, this.pHeading, THREE.MathUtils.clamp(-hDiff * 0.08, -0.05, 0.05));
+      this.playerRig.headlightBeams.visible = true;
+      this.playerRig.headlightBeams.scale.set(1.12, 1.12, 1.05);
+
+      // Glowing hot brake rotors + brake lights during finish-line slow-mo, cooling during rolling orbit
+      const rotorHeat = Math.max(0, 1 - this.victoryClock / 2.2);
+      if (rotorHeat > 0.02) {
+        this.playerRig.caliperMat.emissive.setHex(0xff5500);
+        this.playerRig.caliperMat.emissiveIntensity = rotorHeat * 3.2;
+      } else {
+        this.playerRig.caliperMat.emissive.setHex(0x000000);
+        this.playerRig.caliperMat.emissiveIntensity = 0;
+      }
+      this.playerRig.brakeLights.emissiveIntensity = this.victoryClock < 1.35 ? 3.8 : 1.45;
+
+      // Exhaust backfire flames & rear tire smoke plumes during finish-line hero sequence
+      this.victoryBackfireCooldown -= rawDt;
+      const inSlowMoHero = this.victoryClock < 1.35;
+      const backfirePop = inSlowMoHero && this.victoryBackfireCooldown <= 0;
+      for (const flame of this.playerRig.nitroFlames) {
+        flame.visible = inSlowMoHero && Math.sin(this.victoryClock * 26) > 0.1;
+        if (flame.visible) {
+          flame.scale.set(1.15, 1.15, 1.35 + Math.random() * 0.45);
+        }
+      }
+      if (backfirePop) {
+        this.victoryBackfireCooldown = 0.24;
+        const fwdX = Math.sin(this.pHeading);
+        const fwdZ = Math.cos(this.pHeading);
+        const backX = this.px - fwdX * 2.25;
+        const backZ = this.pz - fwdZ * 2.25;
+        this.emitParticles(backX, this.py + 0.42, backZ, 8, 0xf97316, 7.6, 0.46);
+        this.emitParticles(backX, this.py + 0.36, backZ, 5, 0x38bdf8, 8.2, 0.35);
+      }
+      if (this.victoryClock < 2.1 && Math.random() < (inSlowMoHero ? 0.65 : 0.25)) {
+        const fwdX = Math.sin(this.pHeading);
+        const fwdZ = Math.cos(this.pHeading);
+        const rightX = Math.cos(this.pHeading);
+        const rightZ = -Math.sin(this.pHeading);
+        const side = Math.random() > 0.5 ? 0.85 : -0.85;
+        const sx = this.px - fwdX * 1.45 + rightX * side;
+        const sz = this.pz - fwdZ * 1.45 + rightZ * side;
+        this.emitParticles(sx, this.py + 0.18, sz, 2, 0xdce4ee, 2.4, 0.95);
+      }
+
+      if (!this.customTrack) {
+        this.updateTrafficSignals(simDt);
+        this.updateTraffic(simDt);
+      }
+      this.updateParticles(simDt);
+      this.updateAirflowStreaks(simDt, true);
+      this.director.syncSeatedDriver(this.playerRig, true, 0, rawDt, now * 0.001);
+      this.sound.updateContinuous({
+        active: true,
+        rpm: this.victoryClock < 1.2 ? 6400 : 3800,
+        gear: this.victoryClock < 1.2 ? 5 : 4,
+        airflow: Math.min(1, this.pSpeed / 40),
+        shifting: false,
+        inTunnel: false,
+        throttle: true,
+        nitrous: inSlowMoHero,
+        drifting: false,
+        sirenActive: false,
+        isGtr: this.activeCar.specId === 'bmw_m3_gtr',
+        speedbreaker: inSlowMoHero,
+        dt: rawDt,
+      });
+    } else if (this.viewMode === 'pinkSlipHandover') {
+      // Pink-Slip Garage Handover Spotlight Cutscene: roll newly won rival car onto center turntable
+      this.handoverClock += rawDt;
+      const rollP = Math.min(1, this.handoverClock / 2.4);
+      const easeOut = 1 - Math.pow(1 - rollP, 3);
+      const prevRollP = Math.min(1, Math.max(0, this.handoverClock - rawDt) / 2.4);
+      const prevEaseOut = 1 - Math.pow(1 - prevRollP, 3);
+      const deltaDist = (easeOut - prevEaseOut) * 6.4;
+
+      const fwdX = Math.sin(this.handoverBaseHeading);
+      const fwdZ = Math.cos(this.handoverBaseHeading);
+      const carZOffset = THREE.MathUtils.lerp(-6.4, 0, easeOut);
+      const brakeDip = this.handoverClock > 2.0 && this.handoverClock < 2.75
+        ? Math.sin(((this.handoverClock - 2.0) / 0.75) * Math.PI) * 0.022
+        : 0;
+
+      this.playerRig.group.position.set(
+        this.handoverBaseX + fwdX * carZOffset,
+        this.handoverBaseY,
+        this.handoverBaseZ + fwdZ * carZOffset,
+      );
+      this.playerRig.group.rotation.set(brakeDip, this.handoverBaseHeading, 0);
+      for (const wObj of this.playerRig.wheels) {
+        wObj.rotation.x += deltaDist / Math.max(0.3, this.playerRig.wheelRadius);
+      }
+      const settledSteer = rollP >= 0.98 ? 0.24 : 0;
+      this.playerRig.frontLeftWheel.rotation.y = THREE.MathUtils.damp(
+        this.playerRig.frontLeftWheel.rotation.y,
+        settledSteer,
+        6,
+        rawDt,
+      );
+      this.playerRig.frontRightWheel.rotation.y = THREE.MathUtils.damp(
+        this.playerRig.frontRightWheel.rotation.y,
+        settledSteer,
+        6,
+        rawDt,
+      );
+      this.playerRig.headlightBeams.visible = true;
+      this.playerRig.headlightBeams.scale.set(0.85, 0.85, 0.75);
+      this.playerRig.brakeLights.emissiveIntensity = this.handoverClock > 1.85 && this.handoverClock < 2.75 ? 3.2 : 1.2;
+
+      this.director.syncSeatedDriver(this.playerRig, false, 0, rawDt, now * 0.001);
+      this.updateParticles(rawDt);
+      this.updateAirflowStreaks(rawDt, false);
+      this.sound.updateContinuous({
+        active: this.handoverClock < 2.6,
+        rpm: this.handoverClock < 2.2 ? 2400 : 1100,
+        gear: 1,
+        airflow: 0,
+        shifting: false,
+        inTunnel: false,
+        throttle: this.handoverClock < 1.9,
+        nitrous: false,
+        drifting: false,
+        sirenActive: false,
+        isGtr: false,
+        speedbreaker: false,
+        dt: rawDt,
+      });
     } else {
       if (this.viewMode === 'garage') {
         this.director.positionRivalStance(this.playerRig, rawDt);
@@ -9677,6 +10260,20 @@ export class MostWantedEngine {
 
     this.updateRouteGuideVisuals();
     this.updateCamera(rawDt);
+
+    // Cull outer 10km city world while inside the enclosed obsidian studio bay for instant, crisp showcase rendering
+    const inStudio = this.isStudioShowcaseMode();
+    this.world.root.visible = !inStudio && !this.customTrack;
+    if (inStudio) {
+      this.routeGuideMesh.visible = false;
+      this.rainLines.visible = false;
+      this.particleMesh.visible = false;
+      this.airflowMesh.visible = false;
+    } else {
+      this.particleMesh.visible = true;
+      this.airflowMesh.visible = true;
+    }
+
     if (this.postFxEnabled && this.postFx) {
       const nitrousActive =
         this.viewMode === 'playing' &&
@@ -9729,6 +10326,7 @@ export class MostWantedEngine {
     canvasEl.removeEventListener('contextmenu', this.handleCanvasContextMenu);
     canvasEl.removeEventListener('wheel', this.handleCanvasWheel);
     this.director.dispose();
+    this.clearPinkSlipHandover();
     this.clearRoamingRivals();
     this.airflowMesh.geometry.dispose();
     this.airflowMat.dispose();

@@ -188,6 +188,21 @@
   }
 }
 
+@keyframes aaa-stamp-slam {
+  0% {
+    opacity: 0.88;
+    transform: scale(1.06);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .animate-slide-up {
   animation: aaa-slide-up 340ms var(--ease-motorsport) both;
 }
@@ -206,6 +221,10 @@
 
 .animate-unlock-pulse {
   animation: aaa-crimson-unlock-pulse 1.35s var(--ease-motorsport) 2;
+}
+
+.animate-stamp-slam {
+  animation: aaa-stamp-slam 380ms var(--ease-motorsport) both;
 }
 
 .stagger-1 {
@@ -229,7 +248,8 @@
   .animate-slide-right,
   .animate-slide-left,
   .animate-fade-in,
-  .animate-unlock-pulse {
+  .animate-unlock-pulse,
+  .animate-stamp-slam {
     animation: none !important;
   }
 }
