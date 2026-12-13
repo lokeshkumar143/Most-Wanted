@@ -87,10 +87,8 @@ interface GameHudProps {
 
 const CAMERA_TOGGLE_OPTIONS: Array<{ mode: CameraMode; label: string }> = [
   { mode: 'chase', label: 'Chase' },
-  { mode: 'close', label: 'Close' },
   { mode: 'hood', label: 'Hood' },
   { mode: 'bumper', label: 'Bumper' },
-  { mode: 'wheel', label: 'Wheel' },
 ];
 
 function formatTime(sec: number): string {

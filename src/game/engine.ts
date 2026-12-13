@@ -96,6 +96,11 @@ import {
 const _v3A = new THREE.Vector3();
 const _v3B = new THREE.Vector3();
 const _v3C = new THREE.Vector3();
+const _upAxis = new THREE.Vector3(0, 1, 0);
+const _camHeadingQuat = new THREE.Quaternion();
+const _camOffset = new THREE.Vector3();
+const _camForward = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
 const _colorTmp = new THREE.Color();
 const ROUTE_CHEVRON_COUNT = 52;
@@ -404,6 +409,11 @@ export class MostWantedEngine {
   private camCornerYaw = 0;
   private camLateralLead = 0;
   private camTrailHeading = getOutgoingHeadingFromNode('rw_safehouse');
+  private camTrailQuat = new THREE.Quaternion().setFromAxisAngle(
+    _upAxis,
+    getOutgoingHeadingFromNode('rw_safehouse') + Math.PI,
+  );
+  private camTrailQuatInit = false;
   private camRollRad = 0;
   private camVibClock = 0;
   private titleOrbitAngle = 0.6;
@@ -467,11 +477,11 @@ export class MostWantedEngine {
   private bannerTone: HudSnapshot['bannerTone'] = 'amber';
   private bannerTimer = 0;
 
-  // Dynamic spring-damped camera physics
-  private camPos = new THREE.Vector3(SAFEHOUSE_POS.x - 5.5, 2.2, SAFEHOUSE_POS.z - 5.5);
+  // Dynamic exponential spring-damped camera physics
+  private camPos = new THREE.Vector3(SAFEHOUSE_POS.x - 6.2, 2.35, SAFEHOUSE_POS.z - 6.2);
   private camVel = new THREE.Vector3(0, 0, 0);
-  private camLook = new THREE.Vector3(SAFEHOUSE_POS.x, 1.5, SAFEHOUSE_POS.z);
-  private currentFov = 62;
+  private camLook = new THREE.Vector3(SAFEHOUSE_POS.x, 1.1, SAFEHOUSE_POS.z);
+  private currentFov = 60;
 
   // Input state
   private keys: InputState = {
@@ -2103,6 +2113,12 @@ export class MostWantedEngine {
     if (mode === 'playing') {
       this.playerRig.group.position.set(this.px, this.py, this.pz);
       this.playerRig.group.rotation.set(0, this.pHeading, 0);
+      if (prevMode !== 'playing' && prevMode !== 'prologue') {
+        this.freeLookLocked = false;
+        this.freeLookHoldTimer = 0;
+        this.freeLookBlend = 0;
+        this.snapCameraBehindPlayer();
+      }
     }
     if (mode === 'garage' || mode === 'title') {
       const sx = this.studioStageX;
@@ -2145,10 +2161,12 @@ export class MostWantedEngine {
       this.director.startAct1Walkup(this.playerRig, this.px, this.py, this.pz, this.pHeading);
     }
     if (mode === 'playing' && prevMode === 'prologue') {
-      // Seamless hand-off: inherit exact prologue camera pose & spring-damp into live chase view!
+      // Seamless hand-off: inherit exact prologue camera pose & exponentially damp into live chase view!
       this.camPos.copy(this.camera.position);
       this.camVel.set(0, 0, 0);
       this.camTrailHeading = this.pHeading;
+      this.camTrailQuat.setFromAxisAngle(_upAxis, this.pHeading + Math.PI);
+      this.camTrailQuatInit = true;
       this.pSpeed = 0;
       this.pGear = 1;
       this.playerRig.group.rotation.set(0, this.pHeading, 0);
@@ -2872,31 +2890,61 @@ export class MostWantedEngine {
   }
 
   private snapCameraBehindPlayer() {
-    const fwdX = Math.sin(this.pHeading);
-    const fwdZ = Math.cos(this.pHeading);
+    // Canonical Three.js -Z forward quaternion aligned strictly with the vehicle's driving heading
+    _camHeadingQuat.setFromAxisAngle(_upAxis, this.pHeading + Math.PI);
+    this.camTrailQuat.copy(_camHeadingQuat);
+    this.camTrailQuatInit = true;
+    _camForward.set(0, 0, -1).applyQuaternion(_camHeadingQuat);
+
+    const isHood = this.cameraMode === 'hood';
+    const isBumper = this.cameraMode === 'bumper';
+    const isWheel = this.cameraMode === 'wheel';
     const back =
       this.cameraMode === 'far'
-        ? 8.2
+        ? 7.8
         : this.cameraMode === 'close'
-          ? 4.45
-          : this.cameraMode === 'hood'
-            ? -0.45
-            : this.cameraMode === 'bumper'
-              ? -2.15
-              : 5.5;
+          ? 5.0
+          : isHood
+            ? -0.78
+            : isBumper
+              ? -2.05
+              : isWheel
+                ? 2.35
+                : 6.2;
     const h =
       this.cameraMode === 'far'
-        ? 2.95
+        ? 2.85
         : this.cameraMode === 'close'
-          ? 1.62
-          : this.cameraMode === 'hood'
-            ? 1.34
-            : this.cameraMode === 'bumper'
-              ? 0.54
-              : 2.1;
-    this.camPos.set(this.px - fwdX * back, this.py + h, this.pz - fwdZ * back);
-    this.camLook.set(this.px + fwdX * 48, this.py + 1.55, this.pz + fwdZ * 48);
+          ? 1.95
+          : isHood
+            ? 1.24
+            : isBumper
+              ? 0.58
+              : isWheel
+                ? 0.62
+                : 2.35;
+    const lookDist = isHood ? 24.0 : isBumper ? 28.0 : isWheel ? 14.0 : 8.0;
+    const lookY = isHood ? 1.05 : isBumper ? 0.62 : isWheel ? 0.65 : 1.1;
+
+    _camOffset.set(isWheel ? -1.72 : 0, h, back).applyQuaternion(_camHeadingQuat);
+    const camX = this.px + _camOffset.x;
+    const camZ = this.pz + _camOffset.z;
+    const camGroundY = this.customTrack ? 0 : getRockportGroundHeight(camX, camZ);
+    const carGroundY = this.customTrack ? 0 : getRockportGroundHeight(this.px, this.pz);
+    const minGroundClear = isHood ? 0.95 : isBumper ? 0.45 : isWheel ? 0.48 : 1.4;
+    const camY = Math.max(this.py + _camOffset.y, Math.max(camGroundY, carGroundY) + minGroundClear);
+
+    this.camPos.set(camX, camY, camZ);
+    this.camLook.set(
+      this.px + _camForward.x * lookDist,
+      this.py + lookY,
+      this.pz + _camForward.z * lookDist,
+    );
+    this.currentFov = isBumper ? 64 : isHood ? 62 : 60;
+    this.camera.fov = this.currentFov;
+    this.camera.updateProjectionMatrix();
     this.camera.position.copy(this.camPos);
+    this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.camLook);
     this.camVel.set(0, 0, 0);
     this.camTrailHeading = this.pHeading;
@@ -2910,15 +2958,15 @@ export class MostWantedEngine {
     const dy = this.camera.position.y - (this.py + 1.05);
     const dz = this.camera.position.z - this.pz;
     const dist = Math.hypot(dx, dy, dz);
-    if (dist > 1.2) {
+    if (dist > 1.8) {
       this.freeLookYaw = Math.atan2(dx, dz);
       const horiz = Math.hypot(dx, dz) || 0.001;
-      this.freeLookPitch = THREE.MathUtils.clamp(Math.atan2(dy, horiz), 0.08, 1.25);
-      this.freeLookDist = THREE.MathUtils.clamp(dist, 4.5, 13.5);
+      this.freeLookPitch = THREE.MathUtils.clamp(Math.atan2(dy, horiz), 0.14, 1.25);
+      this.freeLookDist = THREE.MathUtils.clamp(dist, 5.2, 13.5);
     } else {
-      this.freeLookYaw = this.pHeading + Math.PI;
+      this.freeLookYaw = this.pHeading + Math.PI + 0.42;
       this.freeLookPitch = 0.28;
-      this.freeLookDist = 6.8;
+      this.freeLookDist = 6.6;
     }
   }
 
@@ -2928,11 +2976,12 @@ export class MostWantedEngine {
       if (this.freeLookBlend < 0.08) {
         this.syncFreeLookFromCamera();
       }
-      this.freeLookDist = THREE.MathUtils.clamp(this.freeLookDist, 5.4, 10.5);
-      this.showBanner('360° ORBIT CAM LOCKED · DRAG / Q·E / SCROLL', 'cyan', 1.8);
+      this.freeLookDist = THREE.MathUtils.clamp(this.freeLookDist, 5.6, 10.5);
+      this.showBanner('CAMERA · 360° ORBIT VIEW · DRAG / Q·E / SCROLL', 'cyan', 1.8);
     } else {
       this.freeLookHoldTimer = 0;
-      this.showBanner('CHASE CAMERA RESUMED', 'cyan', 1.3);
+      this.freeLookBlend = 0;
+      this.showBanner('CAMERA · DYNAMIC CHASE', 'cyan', 1.3);
     }
     this.emitHudSnapshot();
     return this.freeLookLocked;
@@ -2944,14 +2993,14 @@ export class MostWantedEngine {
     this.freeLookBlend = 0;
     this.cameraMode = mode;
     const labels: Record<CameraMode, string> = {
-      chase: 'CAMERA · CHASE',
-      close: 'CAMERA · CLOSE ACTION',
-      hood: 'CAMERA · HOOD',
-      bumper: 'CAMERA · BUMPER',
+      chase: 'CAMERA · DYNAMIC CHASE',
+      close: 'CAMERA · CLOSE CHASE',
+      hood: 'CAMERA · HOOD / BUMPER CAM',
+      bumper: 'CAMERA · LOW BUMPER CAM',
       wheel: 'CAMERA · WHEEL CAM',
       cinematic: 'CAMERA · CINEMATIC',
       far: 'CAMERA · FAR CHASE',
-      drift: 'CAMERA · DRIFT',
+      drift: 'CAMERA · DRIFT CHASE',
     };
     this.showBanner(labels[mode], 'cyan', 1.35);
     this.emitHudSnapshot();
@@ -2959,26 +3008,24 @@ export class MostWantedEngine {
   }
 
   public cycleCameraMode(): CameraMode {
+    // Clean [C] toggle cycle: Dynamic Chase -> Close Hood/Bumper Cam -> 360° Orbit View -> Dynamic Chase
     if (this.freeLookLocked || this.freeLookBlend > 0.15) {
       this.freeLookLocked = false;
       this.freeLookHoldTimer = 0;
       this.freeLookBlend = 0;
-      this.showBanner('CAMERA · CHASE RESTORED', 'cyan', 1.4);
+      return this.setCameraMode('chase');
+    }
+    if (this.cameraMode === 'hood' || this.cameraMode === 'bumper') {
+      this.freeLookLocked = true;
+      this.freeLookYaw = this.pHeading + Math.PI + 0.42;
+      this.freeLookPitch = 0.28;
+      this.freeLookDist = 6.6;
+      this.freeLookHoldTimer = 0;
+      this.showBanner('CAMERA · 360° ORBIT VIEW · DRAG / Q·E / SCROLL', 'cyan', 1.8);
       this.emitHudSnapshot();
       return this.cameraMode;
     }
-    const order: CameraMode[] = [
-      'chase',
-      'close',
-      'hood',
-      'bumper',
-      'wheel',
-      'cinematic',
-      'far',
-      'drift',
-    ];
-    const idx = order.indexOf(this.cameraMode);
-    return this.setCameraMode(order[(idx + 1) % order.length]);
+    return this.setCameraMode('hood');
   }
 
   public showBanner(text: string, tone: HudSnapshot['bannerTone'] = 'amber', duration = 2.6) {
@@ -5329,10 +5376,10 @@ export class MostWantedEngine {
       return;
     }
 
-    // Update 3D player rig visual transforms (suspension squat, brake dive, true 3D NYC slope pitch & ramp climb)
+    // Update 3D player rig visual transforms (suspension squat, brake dive, true 3D slope pitch & forward alignment)
     this.playerRig.group.position.set(this.px, this.py, this.pz);
     this.playerRig.group.rotation.order = 'YXZ';
-    this.playerRig.group.rotation.y = this.pHeading + this.pDriftSlip * 0.25;
+    this.playerRig.group.rotation.y = this.pHeading + this.pDriftSlip * 0.18;
     const roadSlopePitch = this.getRoadSlopePitch(this.px, this.pz, this.pHeading);
     const chassisWeightPitch =
       this.keys.forward && this.pShiftTimer <= 0
@@ -9189,24 +9236,29 @@ export class MostWantedEngine {
         const ease = s * s * (3 - 2 * s);
         const startX = midX - rightX * 4.8 + fwdX * 5.0;
         const startZ = midZ - rightZ * 4.8 + fwdZ * 5.0;
-        const chaseX = this.px - fwdX * 5.5;
-        const chaseZ = this.pz - fwdZ * 5.5;
+        const chaseX = this.px - fwdX * 6.2;
+        const chaseZ = this.pz - fwdZ * 6.2;
+        const chaseGroundY = this.customTrack ? 0 : getRockportGroundHeight(chaseX, chaseZ);
+        const targetChaseY = Math.max(this.py + 2.35, chaseGroundY + 1.4);
         this.camera.position.set(
           THREE.MathUtils.lerp(startX, chaseX, ease),
-          this.py + THREE.MathUtils.lerp(1.72, 2.1, ease),
+          THREE.MathUtils.lerp(this.py + 1.72, targetChaseY, ease),
           THREE.MathUtils.lerp(startZ, chaseZ, ease),
         );
-        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, THREE.MathUtils.lerp(46, 65, ease), 10, safeDtSt);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, THREE.MathUtils.lerp(46, 60, ease), 10, safeDtSt);
         this.camera.updateProjectionMatrix();
         this.camera.up.set(0, 1, 0);
         this.camera.lookAt(
-          THREE.MathUtils.lerp(midX, this.px + fwdX * 22, ease),
-          this.py + 1.25,
-          THREE.MathUtils.lerp(midZ, this.pz + fwdZ * 22, ease),
+          THREE.MathUtils.lerp(midX, this.px + fwdX * 8.0, ease),
+          this.py + 1.1,
+          THREE.MathUtils.lerp(midZ, this.pz + fwdZ * 8.0, ease),
         );
       }
       this.camPos.copy(this.camera.position);
+      this.camLook.set(this.px + fwdX * 8.0, this.py + 1.1, this.pz + fwdZ * 8.0);
       this.camTrailHeading = this.pHeading;
+      this.camTrailQuat.setFromAxisAngle(_upAxis, this.pHeading + Math.PI);
+      this.camTrailQuatInit = true;
       this.sunLight.position.set(
         this.px + this.sunArcDir.x * 135,
         this.py + Math.max(30, this.sunArcDir.y * 145),
@@ -9289,9 +9341,10 @@ export class MostWantedEngine {
 
       // Smoothly blend back to normal chase camera during the final 22% of the cut so transitions are seamless
       const blendBack = p > 0.78 ? (p - 0.78) / 0.22 : 0;
-      const chaseX = this.px - fwdX * 5.6;
-      const chaseY = this.py + 2.1;
-      const chaseZ = this.pz - fwdZ * 5.6;
+      const chaseX = this.px - fwdX * 6.2;
+      const chaseZ = this.pz - fwdZ * 6.2;
+      const chaseGroundY = this.customTrack ? 0 : getRockportGroundHeight(chaseX, chaseZ);
+      const chaseY = Math.max(this.py + 2.35, chaseGroundY + 1.4);
       const fx = THREE.MathUtils.lerp(targetCamX, chaseX, blendBack * blendBack);
       const fy = THREE.MathUtils.lerp(targetCamY, chaseY, blendBack * blendBack);
       const fz = THREE.MathUtils.lerp(targetCamZ, chaseZ, blendBack * blendBack);
@@ -9300,11 +9353,13 @@ export class MostWantedEngine {
       this.camPos.x = THREE.MathUtils.damp(this.camPos.x, fx, dampRate, safeDtCut);
       this.camPos.y = THREE.MathUtils.damp(this.camPos.y, fy, dampRate, safeDtCut);
       this.camPos.z = THREE.MathUtils.damp(this.camPos.z, fz, dampRate, safeDtCut);
+      const cutGroundY = this.customTrack ? 0 : getRockportGroundHeight(this.camPos.x, this.camPos.z);
+      this.camPos.y = Math.max(this.camPos.y, cutGroundY + 0.9);
       this.camLook.x = THREE.MathUtils.damp(this.camLook.x, lookX, 14, safeDtCut);
       this.camLook.y = THREE.MathUtils.damp(this.camLook.y, lookY, 14, safeDtCut);
       this.camLook.z = THREE.MathUtils.damp(this.camLook.z, lookZ, 14, safeDtCut);
 
-      this.currentFov = THREE.MathUtils.damp(this.currentFov, THREE.MathUtils.lerp(cutFov, 64, blendBack), 8, safeDtCut);
+      this.currentFov = THREE.MathUtils.damp(this.currentFov, THREE.MathUtils.lerp(cutFov, 60, blendBack), 8, safeDtCut);
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
       this.camera.position.copy(this.camPos);
@@ -9314,6 +9369,8 @@ export class MostWantedEngine {
         this.camera.rotateZ(cutRoll * (1 - blendBack));
       }
       this.camTrailHeading = this.pHeading;
+      this.camTrailQuat.setFromAxisAngle(_upAxis, this.pHeading + Math.PI);
+      this.camTrailQuatInit = true;
       this.sunLight.position.set(
         this.px + this.sunArcDir.x * 135,
         this.py + Math.max(30, this.sunArcDir.y * 145),
@@ -9338,72 +9395,70 @@ export class MostWantedEngine {
       this.cinematicAngle += safeDt * 0.36;
     }
 
-    // 1. Dynamic Speed, Nitrous & Tunnel FOV (62° at rest -> wider in tunnels & under N2O!)
-    const speedRatio = Math.min(1, Math.abs(this.pSpeed) / Math.max(58, this.pMaxSpeedMs));
+    // 1. Dynamic Speed & Nitrous FOV (60° at rest smoothly widening up to 78° at top speed / N2O)
+    const speedRatio = Math.min(1, Math.abs(this.pSpeed) / Math.max(56, this.pMaxSpeedMs));
     const nitrousActive =
       this.keys.nitrous && this.pNitrous > 0.04 && this.keys.forward && !this.sabotageTriggered;
-    const nitrousFovBoost = nitrousActive ? 7.5 : 0;
-    const tunnelFovBoost = this.tunnelFactor * 5.5;
-    const shiftFovKick = this.pShiftCamKick * 2.2;
+    const nitrousFovBoost = nitrousActive ? 6.0 : 0;
+    const tunnelFovBoost = this.tunnelFactor * 2.0;
+    const shiftFovKick = this.pShiftCamKick * 1.1;
     const baseFov = isBumper
-      ? 72
+      ? 64
       : isHood
-        ? 68
+        ? 62
         : isClose
-          ? 65
+          ? 61
           : isWheel
             ? 56
             : isCinematic
               ? 54
               : isFar
-                ? 64
+                ? 60
                 : isDrift
-                  ? 64
-                  : 62;
-    const maxFov = isBumper
-      ? 92
-      : isHood
-        ? 88
-        : isClose
-          ? 86
-          : isWheel
-            ? 74
-            : isCinematic
-              ? 72
-              : isDrift
-                ? 85
-                : 84;
+                  ? 61
+                  : 60;
+    const maxFov = isWheel ? 72 : isCinematic ? 70 : 78;
     const speedbreakerActiveCam =
       this.keys.speedbreaker && this.pSpeedbreaker > 0.04 && Math.abs(this.pSpeed) > 6;
-    const speedbreakerFovPull = speedbreakerActiveCam ? -6.5 : 0;
-    const targetFov = Math.min(
+    const speedbreakerFovPull = speedbreakerActiveCam ? -5.0 : 0;
+    const targetFov = THREE.MathUtils.clamp(
+      baseFov + speedRatio * 12.0 + nitrousFovBoost + tunnelFovBoost + shiftFovKick + speedbreakerFovPull,
+      52,
       maxFov,
-      baseFov + speedRatio * 14 + nitrousFovBoost + tunnelFovBoost + shiftFovKick + speedbreakerFovPull,
     );
-    this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 6.8, safeDt);
-    if (Math.abs(this.camera.fov - this.currentFov) > 0.04) {
+    const fovAlpha = 1 - Math.exp(-7.0 * safeDt);
+    this.currentFov += (targetFov - this.currentFov) * fovAlpha;
+    if (Math.abs(this.camera.fov - this.currentFov) > 0.03) {
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
     }
 
-    // 2. Smooth Drift Heading Lag (camera trails heading gently in turns/drifts to swing to the outside!)
+    // 2. Canonical Three.js -Z Forward Heading Quaternion + Frame-Rate-Independent Slerp Follow
+    // Aligns local -Z strictly with car forward (+sin(pHeading), 0, +cos(pHeading)) so rear bumper/taillights always face the camera
+    _camHeadingQuat.setFromAxisAngle(_upAxis, this.pHeading + Math.PI);
+    if (!this.camTrailQuatInit) {
+      this.camTrailQuat.copy(_camHeadingQuat);
+      this.camTrailQuatInit = true;
+    }
+
     let headingDiff = this.pHeading - this.camTrailHeading;
     while (headingDiff > Math.PI) headingDiff -= Math.PI * 2;
     while (headingDiff < -Math.PI) headingDiff += Math.PI * 2;
-    const trailRate = isLockedToCar
-      ? 30
+    const rotStiffness = isLockedToCar
+      ? 32.0
       : isCinematic
-        ? 3.8
+        ? 5.0
         : isDrift
-          ? 4.4
+          ? 6.8
           : isClose
-            ? 7.2
+            ? 11.5
             : isFar
-              ? 7.8
-              : 6.6;
-    this.camTrailHeading += headingDiff * (1 - Math.exp(-trailRate * safeDt));
+              ? 9.8
+              : 10.5;
+    const rotAlpha = 1 - Math.exp(-rotStiffness * safeDt);
+    this.camTrailHeading += headingDiff * rotAlpha;
 
-    // 3. Cornering Anticipation: blend steering, live drift slip, and upcoming 40–85m road curve
+    // 3. Subtle Cornering Anticipation (tightly bounded so the car stays dead-center in lower-center third!)
     let routeTurnBias = 0;
     if (this.cachedRoutePoints.length >= 3 && Math.abs(this.pSpeed) > 5) {
       const pts = this.cachedRoutePoints;
@@ -9419,7 +9474,7 @@ export class MostWantedEngine {
         }
       }
       if (nearestDSq < 72 * 72) {
-        const lookAheadM = 45 + speedRatio * 42;
+        const lookAheadM = 40 + speedRatio * 34;
         let accum = 0;
         let lookIdx = nearestIdx;
         while (lookIdx + 1 < pts.length && accum < lookAheadM) {
@@ -9434,148 +9489,150 @@ export class MostWantedEngine {
         let rel = toTargetAngle - this.pHeading;
         while (rel > Math.PI) rel -= Math.PI * 2;
         while (rel < -Math.PI) rel += Math.PI * 2;
-        if (Math.abs(rel) < 1.45) {
-          routeTurnBias = Math.max(-1, Math.min(1, rel * 1.25));
+        if (Math.abs(rel) < 1.35) {
+          routeTurnBias = Math.max(-1, Math.min(1, rel * 1.1));
         }
       }
     }
 
-    const steerBias = Math.max(-1, Math.min(1, this.pSteerVisual * 1.75));
-    const driftBias = Math.max(-1, Math.min(1, this.pDriftSlip * 2.1));
+    const steerBias = Math.max(-1, Math.min(1, this.pSteerVisual * 1.5));
+    const driftBias = Math.max(-1, Math.min(1, this.pDriftSlip * 1.8));
     const combinedTurnBias = Math.max(
       -1,
-      Math.min(1, steerBias * 0.5 + driftBias * 0.45 + routeTurnBias * 0.55),
+      Math.min(1, steerBias * 0.5 + driftBias * 0.35 + routeTurnBias * 0.35),
     );
 
     const swingScale = isLockedToCar
       ? 0
       : isCinematic
-        ? 1.35
+        ? 1.25
         : isDrift
-          ? 1.72
+          ? 1.35
           : isClose
-            ? 1.28
+            ? 0.9
             : isFar
-              ? 0.92
-              : 1.15;
-    const targetCornerYaw = combinedTurnBias * 0.165 * swingScale;
-    const targetLateralLead = combinedTurnBias * 5.8 * swingScale;
-    this.camCornerYaw = THREE.MathUtils.damp(this.camCornerYaw, targetCornerYaw, 5.2, safeDt);
-    this.camLateralLead = THREE.MathUtils.damp(this.camLateralLead, targetLateralLead, 5.4, safeDt);
+              ? 0.8
+              : 0.85;
+    const targetCornerYaw = combinedTurnBias * 0.048 * swingScale;
+    const targetLateralLead = combinedTurnBias * 0.85 * swingScale;
+    const turnAlpha = 1 - Math.exp(-6.5 * safeDt);
+    this.camCornerYaw += (targetCornerYaw - this.camCornerYaw) * turnAlpha;
+    this.camLateralLead += (targetLateralLead - this.camLateralLead) * turnAlpha;
 
-    // 4. Subtle Horizon Roll / Bank (2°–4°) scaling with cornering force & speed
+    // Slerp trail quaternion toward car heading + subtle corner swing (+ gentle hero sweep in Cinematic)
+    const cinematicSweep = isCinematic ? Math.sin(this.cinematicAngle) * 0.52 : 0;
+    _camHeadingQuat.setFromAxisAngle(
+      _upAxis,
+      this.pHeading + Math.PI + this.camCornerYaw + cinematicSweep,
+    );
+    this.camTrailQuat.slerp(_camHeadingQuat, rotAlpha);
+
+    // Re-lock _camHeadingQuat strictly to true vehicle forward for look-ahead & hood/bumper mounts
+    _camHeadingQuat.setFromAxisAngle(_upAxis, this.pHeading + Math.PI);
+    _camForward.set(0, 0, -1).applyQuaternion(_camHeadingQuat);
+    _camRight.set(1, 0, 0).applyQuaternion(_camHeadingQuat);
+
+    // 4. Subtle Horizon Roll / Bank scaling with cornering force & speed
     const maxRollDeg = isDrift
-      ? 4.0
+      ? 3.2
       : isCinematic
-        ? 3.5
+        ? 2.8
         : isClose
-          ? 3.6
+          ? 2.6
           : isWheel
-            ? 1.4
+            ? 1.2
             : isBumper
-              ? 2.4
+              ? 1.8
               : isHood
-                ? 2.1
+                ? 1.6
                 : isFar
-                  ? 2.6
-                  : 3.2;
-    const speedRollGate = 0.25 + speedRatio * 0.75;
+                  ? 2.0
+                  : 2.4;
+    const speedRollGate = 0.22 + speedRatio * 0.78;
     const nearMissTiltRad =
       this.directorCut?.kind === 'nearmiss'
         ? this.directorCut.tiltRad * (this.directorCut.timer / Math.max(0.01, this.directorCut.duration))
         : 0;
     const targetRollRad =
       -combinedTurnBias * THREE.MathUtils.degToRad(maxRollDeg) * speedRollGate + nearMissTiltRad;
-    this.camRollRad = THREE.MathUtils.damp(this.camRollRad, targetRollRad, 6.8, safeDt);
+    this.camRollRad += (targetRollRad - this.camRollRad) * (1 - Math.exp(-7.5 * safeDt));
 
-    // 5. Mode-specific Need for Speed Anchor Offsets
+    // 5. Local-to-World Chase & Hood/Bumper Offset (Chase default: offset (0, 2.35, 6.2) -> lookTarget +forward*8.0 +up*1.1)
     const baseBackDist = isBumper
-      ? -2.15
+      ? -2.05
       : isHood
-        ? -0.45
+        ? -0.78
         : isClose
-          ? 4.45
+          ? 5.0
           : isWheel
             ? 2.35
             : isCinematic
-              ? 6.1
+              ? 6.4
               : isFar
-                ? 8.2
+                ? 7.8
                 : isDrift
-                  ? 5.8
-                  : 5.5;
+                  ? 6.3
+                  : 6.2;
     const speedStretch = isLockedToCar
       ? 0
-      : speedRatio * (isClose ? 0.65 : 0.55) +
-        (nitrousActive ? 0.95 : 0) +
-        (speedbreakerActiveCam ? -0.95 : 0) +
-        this.pShiftCamKick * 0.35;
+      : speedRatio * 0.65 +
+        (nitrousActive ? 0.55 : 0) +
+        (speedbreakerActiveCam ? -0.65 : 0) +
+        this.pShiftCamKick * 0.25;
     const backDist = baseBackDist + speedStretch;
     const height = isBumper
-      ? 0.54
-      : isHood
-        ? 1.34
-        : isClose
-          ? 1.62
-          : isWheel
-            ? 0.58
-            : isCinematic
-              ? 1.38 + Math.sin(this.cinematicAngle * 0.7) * 0.24
-              : isFar
-                ? 2.95
-                : isDrift
-                  ? 1.88
-                  : 2.1;
-    const lookDist = isBumper
-      ? 68
-      : isHood
-        ? 62
-        : isClose
-          ? 44
-          : isWheel
-            ? 24
-            : isCinematic
-              ? 18
-              : isFar
-                ? 56
-                : isDrift
-                  ? 46
-                  : 48;
-    const lookHeight = isBumper
       ? 0.58
       : isHood
-        ? 1.18
+        ? 1.24
         : isClose
-          ? 1.38
+          ? 1.95
           : isWheel
             ? 0.62
             : isCinematic
+              ? 1.65 + Math.sin(this.cinematicAngle * 0.7) * 0.22
+              : isFar
+                ? 2.85
+                : isDrift
+                  ? 2.2
+                  : 2.35;
+    const lookDist = isBumper
+      ? 28.0
+      : isHood
+        ? 24.0
+        : isClose
+          ? 8.5
+          : isWheel
+            ? 14.0
+            : isCinematic
+              ? 8.0
+              : isFar
+                ? 9.5
+                : isDrift
+                  ? 8.5
+                  : 8.0;
+    const lookHeight = isBumper
+      ? 0.62
+      : isHood
+        ? 1.05
+        : isClose
+          ? 1.08
+          : isWheel
+            ? 0.65
+            : isCinematic
               ? 1.05
               : isFar
-                ? 1.75
+                ? 1.2
                 : isDrift
-                  ? 1.48
-                  : 1.56;
+                  ? 1.12
+                  : 1.1;
 
-    const fwdX = Math.sin(this.pHeading);
-    const fwdZ = Math.cos(this.pHeading);
-    const leftX = Math.cos(this.pHeading);
-    const leftZ = -Math.sin(this.pHeading);
+    // Rotate local offset by heading quaternion (exact local-to-world chase transform)
+    _camOffset.set(isWheel ? -1.72 : 0, height, backDist);
+    _camOffset.applyQuaternion(isLockedToCar ? _camHeadingQuat : this.camTrailQuat);
 
-    // Blend car heading with spring-lagged trail heading + outside-corner swing yaw (+ gentle hero sweep in Cinematic)
-    const cinematicSweep = isCinematic ? Math.sin(this.cinematicAngle) * 0.58 : 0;
-    const orbitHeading = this.camTrailHeading + this.camCornerYaw + cinematicSweep;
-    const camBackX = Math.sin(orbitHeading);
-    const camBackZ = Math.cos(orbitHeading);
-
-    // Commercial low wheel-arch tracking offset in 'wheel' camera mode
-    let desiredCamX = isWheel
-      ? this.px - fwdX * backDist + leftX * 1.78
-      : this.px - camBackX * backDist;
-    let desiredCamZ = isWheel
-      ? this.pz - fwdZ * backDist + leftZ * 1.78
-      : this.pz - camBackZ * backDist;
-    const groundY = this.customTrack ? 0 : getRockportGroundHeight(desiredCamX, desiredCamZ);
+    let desiredCamX = this.px + _camOffset.x;
+    let desiredCamZ = this.pz + _camOffset.z;
+    const carGroundY = this.customTrack ? 0 : getRockportGroundHeight(this.px, this.pz);
     const maxInteriorCamY = this.inBasement
       ? this.py + 8.6
       : this.inTunnel
@@ -9600,58 +9657,67 @@ export class MostWantedEngine {
     };
 
     [desiredCamX, desiredCamZ] = clampCameraInsideCorridor(desiredCamX, desiredCamZ);
+    const desiredGroundY = this.customTrack ? 0 : getRockportGroundHeight(desiredCamX, desiredCamZ);
+    const minGroundClearance = isBumper ? 0.45 : isWheel ? 0.48 : isHood ? 0.95 : 1.4;
+    const desiredMinY = Math.max(desiredGroundY, carGroundY) + minGroundClearance;
     const desiredCamY = isLockedToCar
-      ? this.py + height
-      : Math.min(maxInteriorCamY, Math.max(this.py + height, groundY + 1.05));
+      ? Math.max(this.py + _camOffset.y, desiredMinY)
+      : Math.min(Math.max(desiredMinY, maxInteriorCamY), Math.max(this.py + _camOffset.y, desiredMinY));
 
-    // Align vertical look target with uphill/downhill NYC road slopes!
-    const lookWorldX = this.px + fwdX * lookDist + leftX * (isWheel ? 0.65 : this.camLateralLead);
-    const lookWorldZ = this.pz + fwdZ * lookDist + leftZ * (isWheel ? 0.65 : this.camLateralLead);
+    // Look smoothly ahead of the hood (car.position + forward * 8.0 + up * 1.1) with road-slope awareness
+    const lookWorldX = this.px + _camForward.x * lookDist + _camRight.x * (isWheel ? -0.45 : -this.camLateralLead);
+    const lookWorldZ = this.pz + _camForward.z * lookDist + _camRight.z * (isWheel ? -0.45 : -this.camLateralLead);
+    const roadAheadY = this.customTrack ? this.py : getRockportGroundHeight(lookWorldX, lookWorldZ);
     const lookSlopeY = this.customTrack
       ? this.py
-      : THREE.MathUtils.lerp(this.py, getRockportGroundHeight(lookWorldX, lookWorldZ), 0.35);
+      : THREE.MathUtils.lerp(this.py, roadAheadY, isLockedToCar ? 0.48 : 0.35);
 
     _v3A.set(desiredCamX, desiredCamY, desiredCamZ);
     _v3B.set(lookWorldX, lookSlopeY + lookHeight, lookWorldZ);
 
-    // 6. Real-Time Spring-Damper Camera Integration (responsive, zero stiff snapping)
+    // 6. Frame-Rate-Independent Exponential Spring Follow (1 - Math.exp(-stiffness * dt))
     if (isLockedToCar) {
       this.camPos.copy(_v3A);
       this.camVel.set(0, 0, 0);
       this.camLook.copy(_v3B);
     } else {
-      const stiffness = isDrift ? 46 : isClose ? 74 : isFar ? 58 : 66;
-      const damping = 2 * Math.sqrt(stiffness) * 0.94;
-      const ax = (_v3A.x - this.camPos.x) * stiffness - this.camVel.x * damping;
-      const ay = (_v3A.y - this.camPos.y) * stiffness - this.camVel.y * damping;
-      const az = (_v3A.z - this.camPos.z) * stiffness - this.camVel.z * damping;
-      this.camVel.x += ax * safeDt;
-      this.camVel.y += ay * safeDt;
-      this.camVel.z += az * safeDt;
-      this.camPos.x += this.camVel.x * safeDt;
-      this.camPos.y = Math.min(maxInteriorCamY, this.camPos.y + this.camVel.y * safeDt);
-      this.camPos.z += this.camVel.z * safeDt;
+      const posStiffness = isDrift ? 9.0 : isClose ? 14.0 : isFar ? 10.5 : 12.5;
+      const posAlpha = 1 - Math.exp(-posStiffness * safeDt);
+      this.camPos.lerp(_v3A, posAlpha);
+      this.camVel.set(0, 0, 0);
+
+      // Keep car framed inside the lower-center third even during explosive high-speed N2O acceleration
+      const lagDx = this.camPos.x - _v3A.x;
+      const lagDz = this.camPos.z - _v3A.z;
+      const lagHoriz = Math.hypot(lagDx, lagDz);
+      const maxAllowedLag = isDrift ? 2.4 : 1.75;
+      if (lagHoriz > 28) {
+        this.camPos.copy(_v3A);
+      } else if (lagHoriz > maxAllowedLag) {
+        const s = maxAllowedLag / lagHoriz;
+        this.camPos.x = _v3A.x + lagDx * s;
+        this.camPos.z = _v3A.z + lagDz * s;
+      }
+
       const [clx, clz] = clampCameraInsideCorridor(this.camPos.x, this.camPos.z);
       this.camPos.x = clx;
       this.camPos.z = clz;
 
-      // Guard against extreme teleport gaps
-      if (this.camPos.distanceToSquared(_v3A) > 45 * 45) {
-        this.camPos.copy(_v3A);
-        this.camVel.set(0, 0, 0);
-      }
+      // Strict Elevation Ground Clearance Clamp AFTER damping so hills, bridges, & tunnels never clip asphalt
+      const actualGroundY = this.customTrack ? 0 : getRockportGroundHeight(this.camPos.x, this.camPos.z);
+      const safeMinY = Math.max(actualGroundY, carGroundY) + 1.4;
+      this.camPos.y = Math.min(Math.max(safeMinY, maxInteriorCamY), Math.max(this.camPos.y, safeMinY));
 
-      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _v3B.x, 12.5, safeDt);
-      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _v3B.y, 12.5, safeDt);
-      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _v3B.z, 12.5, safeDt);
+      const lookAlpha = 1 - Math.exp(-15.5 * safeDt);
+      this.camLook.lerp(_v3B, lookAlpha);
     }
 
-    // 7. Tactile High-Speed + High-RPM Road Micro-Vibration + Impact Shake
-    const rpmVib = this.pRpm > 6200 ? ((this.pRpm - 6200) / 2200) * 0.011 : 0;
-    const camVibMult = isBumper ? 1.35 : isClose ? 1.15 : 1.0;
+    // 7. Tactile High-Speed + High-RPM Road Micro-Vibration + Impact Shake (re-clamped above groundY)
+    const rpmVib = this.pRpm > 6200 ? ((this.pRpm - 6200) / 2200) * 0.01 : 0;
+    const camVibMult = isBumper ? 1.25 : isClose ? 1.1 : 1.0;
     const roadVibAmp =
-      ((speedRatio > 0.25 ? (speedRatio - 0.25) * 0.028 : 0) +
-        (nitrousActive ? 0.032 : 0) +
+      ((speedRatio > 0.25 ? (speedRatio - 0.25) * 0.024 : 0) +
+        (nitrousActive ? 0.028 : 0) +
         rpmVib) *
       camVibMult;
     const roadVibX = Math.sin(this.camVibClock * 41.0) * roadVibAmp * 0.7;
@@ -9672,6 +9738,15 @@ export class MostWantedEngine {
       this.camera.position.copy(this.camPos);
     }
 
+    // Final hard ground-clearance guard after shake/vibration
+    const finalCamGroundY = this.customTrack
+      ? 0
+      : getRockportGroundHeight(this.camera.position.x, this.camera.position.z);
+    const finalMinY = Math.max(finalCamGroundY, carGroundY) + minGroundClearance;
+    if (this.camera.position.y < finalMinY) {
+      this.camera.position.y = finalMinY;
+    }
+
     // 8. FULL 360° FREE-LOOK ORBIT CAMERA BLEND & SMOOTH SPRING-BACK TO CHASE CAM!
     if (this.orbitKeyLeft) {
       this.freeLookYaw += safeDt * 1.95;
@@ -9687,15 +9762,15 @@ export class MostWantedEngine {
     const isMovingFast = Math.abs(this.pSpeed) > 2.4;
 
     if (activelyOrbiting) {
-      this.freeLookBlend = THREE.MathUtils.damp(this.freeLookBlend, 1, 11.5, safeDt);
+      this.freeLookBlend += (1 - this.freeLookBlend) * (1 - Math.exp(-11.5 * safeDt));
     } else if (!isMovingFast && this.freeLookBlend > 0.05) {
       // Stay cleanly inspecting the parked car from 360° until player drives or presses C / 360°
-      this.freeLookBlend = THREE.MathUtils.damp(this.freeLookBlend, 1, 8.5, safeDt);
+      this.freeLookBlend += (1 - this.freeLookBlend) * (1 - Math.exp(-8.5 * safeDt));
     } else {
       if (this.freeLookHoldTimer > 0) {
         this.freeLookHoldTimer = Math.max(0, this.freeLookHoldTimer - safeDt);
       } else {
-        this.freeLookBlend = THREE.MathUtils.damp(this.freeLookBlend, 0, 5.2, safeDt);
+        this.freeLookBlend += (0 - this.freeLookBlend) * (1 - Math.exp(-5.8 * safeDt));
         if (this.freeLookBlend < 0.002) this.freeLookBlend = 0;
       }
     }
@@ -9709,17 +9784,21 @@ export class MostWantedEngine {
         this.pz + Math.cos(this.freeLookYaw) * horizR,
       );
       const orbitGroundY = this.customTrack ? 0 : getRockportGroundHeight(orbitX, orbitZ);
+      const orbitMinY = Math.max(orbitGroundY, carGroundY) + 1.4;
       const orbitY = Math.min(
-        maxInteriorCamY,
-        Math.max(
-          this.py + 1.05 + Math.sin(this.freeLookPitch) * this.freeLookDist,
-          orbitGroundY + 0.85,
-        ),
+        Math.max(orbitMinY, maxInteriorCamY),
+        Math.max(this.py + 1.05 + Math.sin(this.freeLookPitch) * this.freeLookDist, orbitMinY),
       );
 
       this.camera.position.set(
         THREE.MathUtils.lerp(this.camera.position.x, orbitX, smoothB),
-        Math.min(maxInteriorCamY, THREE.MathUtils.lerp(this.camera.position.y, orbitY, smoothB)),
+        Math.max(
+          orbitMinY,
+          Math.min(
+            Math.max(orbitMinY, maxInteriorCamY),
+            THREE.MathUtils.lerp(this.camera.position.y, orbitY, smoothB),
+          ),
+        ),
         THREE.MathUtils.lerp(this.camera.position.z, orbitZ, smoothB),
       );
 
