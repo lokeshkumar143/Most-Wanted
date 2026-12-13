@@ -844,6 +844,19 @@ export function WorldMapModal({
       };
     }
 
+    if (hud?.race && hud.activeRoutePoints.length >= 2) {
+      const isLoop =
+        hud.race.type === 'circuit' ||
+        hud.race.type === 'knockout' ||
+        hud.race.type === 'endurance';
+      return {
+        key: `active_race_${hud.race.eventId}`,
+        mode: 'event',
+        points: hud.activeRoutePoints,
+        analysis: analyzeRouteGeometry(hud.activeRoutePoints, { isLoop }),
+      };
+    }
+
     if (previewPlaceRoute && previewPlaceRoute.points.length >= 2) {
       return {
         key: `place_${selectedPlace?.id ?? 'p'}`,
@@ -863,7 +876,16 @@ export function WorldMapModal({
     }
 
     return null;
-  }, [customTrack, selectedEvent, previewPlaceRoute, selectedPlace, activeGpsInfo, hud?.gpsTarget]);
+  }, [
+    customTrack,
+    selectedEvent,
+    hud?.race,
+    hud?.activeRoutePoints,
+    previewPlaceRoute,
+    selectedPlace,
+    activeGpsInfo,
+    hud?.gpsTarget,
+  ]);
 
   const primaryAnalysis = primaryRouteData?.analysis ?? null;
   const primaryRoutePoints = primaryRouteData?.points ?? null;
@@ -2343,13 +2365,27 @@ export function WorldMapModal({
       }
 
       // ────────────────────────────────────────────────────────────────────────
-      // LAYER 4: ACTIVE GPS NAVIGATION ROUTE (ELECTRIC BLUE / APEX CRIMSON RIBBON + TURN CHEVRONS + BRAKING ZONES)
+      // LAYER 4: ACTIVE GPS NAVIGATION ROUTE (ELECTRIC SKY #38BDF8 / APEX CRIMSON #E62E2D RIBBON + FLOWING ARROWS)
       // ────────────────────────────────────────────────────────────────────────
       if (primaryAnalysis && primaryRoutePoints && primaryRoutePoints.length >= 2) {
         const pts = primaryRoutePoints;
-        const isBossRoute = primaryRouteData?.mode === 'event' && !!selectedEvent?.isBossEvent;
-        const routeAccent = isBossRoute ? '#E62E2D' : mapPalette.routeColor;
-        const routeGlow = isBossRoute ? 'rgba(230, 46, 45, 0.30)' : mapPalette.routeGlow;
+        const isLiveActiveRace = !!hud?.race && (!selectedEvent || selectedEvent.id === hud.race.eventId);
+        const isBossRoute =
+          (primaryRouteData?.mode === 'event' && !!selectedEvent?.isBossEvent) ||
+          (isLiveActiveRace &&
+            (!!hud?.race?.bossRivalRank ||
+              !!hud?.race?.isFinalEscape ||
+              hud?.race?.type === 'duel'));
+        const routeAccent = isBossRoute
+          ? '#E62E2D'
+          : isLiveActiveRace
+            ? '#38BDF8'
+            : mapPalette.routeColor;
+        const routeGlow = isBossRoute
+          ? 'rgba(230, 46, 45, 0.36)'
+          : isLiveActiveRace
+            ? 'rgba(56, 189, 248, 0.36)'
+            : mapPalette.routeGlow;
 
         ctx.save();
         ctx.lineCap = 'round';
@@ -2357,22 +2393,22 @@ export function WorldMapModal({
         if (tracePolyline(pts, false)) {
           // Outer soft GPS glow halo
           ctx.strokeStyle = routeGlow;
-          ctx.lineWidth = Math.max(11.5, 96 * pxPerMeter);
+          ctx.lineWidth = Math.max(isLiveActiveRace ? 13.5 : 11.5, (isLiveActiveRace ? 112 : 96) * pxPerMeter);
           ctx.stroke();
 
-          // High-contrast dark navy casing (makes electric blue pop in bright daylight & dark night)
+          // High-contrast dark navy casing (makes electric blue/crimson pop in bright daylight & dark night)
           ctx.strokeStyle = mapPalette.routeCasing;
-          ctx.lineWidth = Math.max(7.2, 62 * pxPerMeter);
+          ctx.lineWidth = Math.max(isLiveActiveRace ? 8.2 : 7.2, 62 * pxPerMeter);
           ctx.stroke();
 
-          // Bold primary electric-blue / crimson GPS ribbon
+          // Bold primary electric-sky / crimson GPS ribbon
           ctx.strokeStyle = routeAccent;
-          ctx.lineWidth = Math.max(4.8, 42 * pxPerMeter);
+          ctx.lineWidth = Math.max(isLiveActiveRace ? 5.6 : 4.8, 44 * pxPerMeter);
           ctx.stroke();
 
           // Inner luminous core highlight
-          ctx.strokeStyle = mapPalette.routeCore;
-          ctx.lineWidth = Math.max(1.4, 12 * pxPerMeter);
+          ctx.strokeStyle = isBossRoute ? '#FCA5A5' : mapPalette.routeCore;
+          ctx.lineWidth = Math.max(1.5, 13 * pxPerMeter);
           ctx.stroke();
         }
         ctx.restore();
@@ -2397,34 +2433,57 @@ export function WorldMapModal({
           ctx.restore();
         }
 
-        // Crisp directional turn-by-turn flow chevrons along active GPS path
+        // Animated forward-flowing directional arrows marching along the exact race polyline
         ctx.save();
-        const chevronPhase = (now * 0.0018) % 1;
-        for (let i = 0; i < primaryAnalysis.arrows.length; i++) {
-          const arrow = primaryAnalysis.arrows[i];
-          const p0 = screenOf(arrow.x, arrow.z);
-          if (!p0.visible || p0.sx < -20 || p0.sx > w + 20 || p0.sy < -20 || p0.sy > h + 20) continue;
-          const p1 = screenOf(
-            arrow.x + Math.cos(arrow.angleRad) * 60,
-            arrow.z + Math.sin(arrow.angleRad) * 60,
-          );
-          if (!p1.visible) continue;
-          const sAng = Math.atan2(p1.sy - p0.sy, p1.sx - p0.sx);
-          const sz = Math.max(4.2, Math.min(7.5, 5.6 * p0.scale));
-          const pulseAlpha = 0.72 + 0.28 * Math.sin(i * 0.85 - chevronPhase * Math.PI * 2);
-          ctx.save();
-          ctx.translate(p0.sx, p0.sy);
-          ctx.rotate(sAng);
-          ctx.beginPath();
-          ctx.moveTo(-sz * 0.65, -sz * 0.72);
-          ctx.lineTo(sz * 0.72, 0);
-          ctx.lineTo(-sz * 0.65, sz * 0.72);
-          ctx.strokeStyle = `rgba(255, 255, 255, ${pulseAlpha.toFixed(2)})`;
-          ctx.lineWidth = 2.0;
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.stroke();
-          ctx.restore();
+        const routeZoom =
+          cameraView === 'nav3d'
+            ? Math.max(2.5, camZoom * 2.25)
+            : cameraView === 'street'
+              ? Math.max(2.1, camZoom)
+              : camZoom;
+        const stepWorldM = Math.max(110, Math.min(280, 175 / Math.max(0.55, routeZoom * 0.72)));
+        const flowShiftM = (now * 0.085) % stepWorldM;
+        let accM = 0;
+        let nextArrowM = flowShiftM;
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1];
+          const b = pts[i];
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const segLen = Math.hypot(dx, dz);
+          if (segLen < 1) continue;
+          const ux = dx / segLen;
+          const uz = dz / segLen;
+          while (nextArrowM <= accM + segLen) {
+            const frac = (nextArrowM - accM) / segLen;
+            const wx = a.x + dx * frac;
+            const wz = a.z + dz * frac;
+            const p0 = screenOf(wx, wz);
+            if (p0.visible && p0.sx >= -20 && p0.sx <= w + 20 && p0.sy >= -20 && p0.sy <= h + 20) {
+              const p1 = screenOf(wx + ux * 55, wz + uz * 55);
+              if (p1.visible) {
+                const sAng = Math.atan2(p1.sy - p0.sy, p1.sx - p0.sx);
+                const sz = Math.max(4.8, Math.min(8.2, 6.2 * p0.scale));
+                ctx.save();
+                ctx.translate(p0.sx, p0.sy);
+                ctx.rotate(sAng);
+                ctx.beginPath();
+                ctx.moveTo(sz * 0.85, 0);
+                ctx.lineTo(-sz * 0.58, -sz * 0.68);
+                ctx.lineTo(-sz * 0.12, 0);
+                ctx.lineTo(-sz * 0.58, sz * 0.68);
+                ctx.closePath();
+                ctx.fillStyle = '#FFFFFF';
+                ctx.fill();
+                ctx.strokeStyle = routeAccent;
+                ctx.lineWidth = 1.25;
+                ctx.stroke();
+                ctx.restore();
+              }
+            }
+            nextArrowM += stepWorldM;
+          }
+          accM += segLen;
         }
         ctx.restore();
       }
@@ -3519,6 +3578,138 @@ export function WorldMapModal({
           ctx.lineWidth = 1.5;
           ctx.fill();
           ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Live Active Race AI Opponent Directional Arrows + Crimson Boss Crown/Target Icons + Split Tags
+      {
+        const liveRacers = (hud?.minimap ?? []).filter((e) => e.kind === 'racer');
+        const navRot = cameraView === 'nav3d' ? -st.camHeadingRad - Math.PI * 0.5 : 0;
+        for (const r of liveRacers) {
+          const rs = screenOf(r.x, r.z);
+          if (!rs.visible || rs.sx < -24 || rs.sx > w + 24 || rs.sy < -24 || rs.sy > h + 24) continue;
+          const headingDraw = cameraView === 'nav3d' ? r.heading - navRot : r.heading;
+
+          ctx.save();
+          ctx.translate(rs.sx, rs.sy);
+          if (isTilted25D) ctx.scale(1, 0.88);
+
+          if (r.isBoss) {
+            // Distinct Crimson Boss Target Reticle + Directional Arrow + Gold Crown
+            ctx.beginPath();
+            ctx.arc(0, 0, 14.5, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(230, 46, 45, 0.24)';
+            ctx.fill();
+            ctx.strokeStyle = '#E62E2D';
+            ctx.lineWidth = 2.0;
+            ctx.stroke();
+
+            // Target crosshairs
+            ctx.beginPath();
+            ctx.moveTo(-18, 0);
+            ctx.lineTo(-11.5, 0);
+            ctx.moveTo(11.5, 0);
+            ctx.lineTo(18, 0);
+            ctx.moveTo(0, -18);
+            ctx.lineTo(0, -11.5);
+            ctx.moveTo(0, 11.5);
+            ctx.lineTo(0, 18);
+            ctx.strokeStyle = '#FCA5A5';
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+
+            // Directional Boss Arrow
+            ctx.save();
+            ctx.rotate(Math.PI - headingDraw);
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+            ctx.shadowBlur = 5;
+            ctx.beginPath();
+            ctx.moveTo(0, -11.2);
+            ctx.lineTo(8.2, 8.2);
+            ctx.lineTo(0, 4.0);
+            ctx.lineTo(-8.2, 8.2);
+            ctx.closePath();
+            ctx.fillStyle = '#E62E2D';
+            ctx.fill();
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+            ctx.restore();
+
+            // Golden Crown Emblem above Target Reticle
+            ctx.beginPath();
+            ctx.moveTo(-6.5, -16.5);
+            ctx.lineTo(-5.2, -22.2);
+            ctx.lineTo(-1.8, -19.2);
+            ctx.lineTo(0, -23.5);
+            ctx.lineTo(1.8, -19.2);
+            ctx.lineTo(5.2, -22.2);
+            ctx.lineTo(6.5, -16.5);
+            ctx.closePath();
+            ctx.fillStyle = '#F59E0B';
+            ctx.fill();
+            ctx.strokeStyle = '#090D16';
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+          } else {
+            // Color-coded street rival directional arrow
+            ctx.beginPath();
+            ctx.arc(0, 0, 10.5, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(11, 15, 24, 0.55)';
+            ctx.fill();
+            ctx.strokeStyle = r.color || '#F59E0B';
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+
+            ctx.save();
+            ctx.rotate(Math.PI - headingDraw);
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+            ctx.shadowBlur = 4;
+            ctx.beginPath();
+            ctx.moveTo(0, -9.8);
+            ctx.lineTo(7.2, 7.2);
+            ctx.lineTo(0, 3.4);
+            ctx.lineTo(-7.2, 7.2);
+            ctx.closePath();
+            ctx.fillStyle = r.color || '#F59E0B';
+            ctx.fill();
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+            ctx.restore();
+          }
+          ctx.restore();
+
+          // Compact live rival callout tag with signed split (+120M / -45M)
+          const gapVal = r.gapM;
+          const gapText =
+            gapVal !== undefined
+              ? gapVal >= 0
+                ? `+${gapVal}M`
+                : `-${Math.abs(gapVal)}M`
+              : '';
+          const tagLabel = r.isBoss
+            ? `${r.rank ? `#${String(r.rank).padStart(2, '0')} ` : ''}${(r.label ?? 'BOSS').toUpperCase()}${gapText ? ` · ${gapText}` : ''}`
+            : `${(r.label ?? 'RIVAL').replace('Street Racer ', 'R').toUpperCase()}${gapText ? ` · ${gapText}` : ''}`;
+
+          ctx.save();
+          ctx.font = '800 8.5px ui-monospace, SFMono-Regular, monospace';
+          const tw = ctx.measureText(tagLabel).width;
+          const bw = tw + 10;
+          const bh = 15;
+          const ty = rs.sy + (r.isBoss ? 22 : 17);
+          ctx.fillStyle = r.isBoss ? 'rgba(30, 8, 12, 0.94)' : 'rgba(9, 13, 22, 0.90)';
+          ctx.strokeStyle = r.isBoss ? '#E62E2D' : r.color || '#F59E0B';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.roundRect(rs.sx - bw * 0.5, ty - bh * 0.5, bw, bh, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = r.isBoss ? '#FEF2F2' : '#F4F5F7';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tagLabel, rs.sx, ty + 0.5);
           ctx.restore();
         }
       }

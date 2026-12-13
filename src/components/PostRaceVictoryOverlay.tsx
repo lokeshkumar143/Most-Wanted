@@ -63,7 +63,7 @@ export const PostRaceVictoryOverlay: React.FC<PostRaceVictoryOverlayProps> = ({
   playerCarLabel,
   primaryCtaLabel,
   secondaryNote,
-  autoAdvanceSec = 4.7,
+  autoAdvanceSec = 5.5,
   onContinue,
   onRetry,
   onFreeRoam,
@@ -102,6 +102,7 @@ export const PostRaceVictoryOverlay: React.FC<PostRaceVictoryOverlayProps> = ({
   }, [elapsed]);
 
   const inSlowMo = elapsed < 1.2;
+  const inPowerSlide = elapsed >= 1.2 && elapsed < 2.35;
   const telemetryVisible = elapsed >= 0.35;
   const progressPct = Math.min(100, (elapsed / autoAdvanceSec) * 100);
   const remainingSec = Math.max(0, autoAdvanceSec - elapsed);
@@ -145,9 +146,19 @@ export const PostRaceVictoryOverlay: React.FC<PostRaceVictoryOverlayProps> = ({
         <div className="flex items-center gap-4 shrink-0 font-mono-num text-[10px] uppercase tracking-[0.18em]">
           <span
             data-testid="victory-camera-phase"
-            className={inSlowMo ? 'text-[#F59E0B] font-bold' : 'text-[#38F2FF] font-bold'}
+            className={
+              inSlowMo
+                ? 'text-[#F59E0B] font-bold'
+                : inPowerSlide
+                  ? 'text-[#E62E2D] font-bold'
+                  : 'text-[#38F2FF] font-bold'
+            }
           >
-            {inSlowMo ? '0.3X FINISH SLOW-MO' : 'ROLLING VICTORY ORBIT'}
+            {inSlowMo
+              ? '0.3X FINISH SLOW-MO'
+              : inPowerSlide
+                ? '45° POWER-SLIDE POSE'
+                : 'HERO SHOWCASE ORBIT'}
           </span>
           <span className="text-white/25 hidden sm:inline" aria-hidden="true">
             ·

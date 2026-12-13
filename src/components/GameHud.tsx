@@ -531,23 +531,74 @@ export function GameHud({
         }
       }
 
-      // 4. Active Route Path: Dimmed Trail Behind + Blazing Neon Cyan Upcoming Path + Magenta Corners
-      const isEscape = !!curHud.race?.isFinalEscape;
+      // 4. Active Route Path: Bold Glowing Directional Ribbon (#E62E2D / #38BDF8) + Animated Forward-Flowing Arrows
+      const isActiveRace = !!curHud.race;
+      const isCrimsonRibbon =
+        !!curHud.race?.isFinalEscape ||
+        !!curHud.race?.bossRivalRank ||
+        curHud.race?.type === 'duel';
+      const ribbonHex = isCrimsonRibbon ? '#E62E2D' : '#38BDF8';
+      const ribbonGlow = isCrimsonRibbon ? 'rgba(230, 46, 45, 0.42)' : 'rgba(56, 189, 248, 0.42)';
+      const ribbonBehind = isCrimsonRibbon ? 'rgba(230, 46, 45, 0.48)' : 'rgba(56, 189, 248, 0.46)';
+
       if (curSliced.behind.length >= 2) {
-        strokeWorldPolyline(
-          curSliced.behind,
-          isEscape ? 'rgba(255, 0, 127, 0.3)' : 'rgba(0, 240, 255, 0.28)',
-          2.6,
-        );
+        if (isActiveRace) {
+          strokeWorldPolyline(curSliced.behind, ribbonGlow, 6.4);
+          strokeWorldPolyline(curSliced.behind, ribbonBehind, 3.2);
+        } else {
+          strokeWorldPolyline(curSliced.behind, 'rgba(56, 189, 248, 0.28)', 2.6);
+        }
       }
       if (curSliced.ahead.length >= 2) {
-        strokeWorldPolyline(
-          curSliced.ahead,
-          isEscape ? 'rgba(255, 0, 127, 0.35)' : 'rgba(0, 240, 255, 0.34)',
-          8.6,
-        );
-        strokeWorldPolyline(curSliced.ahead, isEscape ? '#ff007f' : '#00f0ff', 3.8);
-        strokeWorldPolyline(curSliced.ahead, '#ffffff', 1.3);
+        strokeWorldPolyline(curSliced.ahead, ribbonGlow, isActiveRace ? 9.8 : 8.6);
+        strokeWorldPolyline(curSliced.ahead, ribbonHex, isActiveRace ? 4.4 : 3.8);
+        strokeWorldPolyline(curSliced.ahead, '#ffffff', 1.4);
+      }
+
+      // Animated forward-flowing directional arrows gliding along the official active race path
+      if (isActiveRace && curHud.activeRoutePoints.length >= 2) {
+        const rPts = curHud.activeRoutePoints;
+        const stepDist = 52;
+        const flowOffset = ((performance.now() * 0.036) % stepDist);
+        let acc = 0;
+        let nextTarget = flowOffset;
+        for (let ri = 1; ri < rPts.length; ri++) {
+          const a = rPts[ri - 1];
+          const b = rPts[ri];
+          const segDx = b.x - a.x;
+          const segDz = b.z - a.z;
+          const segLen = Math.hypot(segDx, segDz);
+          if (segLen < 0.5) continue;
+          while (nextTarget <= acc + segLen) {
+            const frac = (nextTarget - acc) / segLen;
+            const wx = a.x + segDx * frac;
+            const wz = a.z + segDz * frac;
+            const [ax, ay] = toMini(wx, wz);
+            if (ax >= -10 && ax <= canvasW + 10 && ay >= -10 && ay <= canvasH + 10) {
+              const ux = segDx / segLen;
+              const uz = segDz / segLen;
+              const [bx, by] = toMini(wx + ux * 16, wz + uz * 16);
+              const ang = Math.atan2(by - ay, bx - ax);
+              ctx.save();
+              ctx.translate(ax, ay);
+              ctx.rotate(ang);
+              ctx.beginPath();
+              ctx.moveTo(4.6, 0);
+              ctx.lineTo(-2.4, -3.1);
+              ctx.lineTo(-0.5, 0);
+              ctx.lineTo(-2.4, 3.1);
+              ctx.closePath();
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fill();
+              ctx.strokeStyle = ribbonHex;
+              ctx.lineWidth = 1.05;
+              ctx.stroke();
+              ctx.restore();
+            }
+            nextTarget += stepDist;
+          }
+          acc += segLen;
+        }
       }
 
       if (curAnalysis) {
@@ -593,29 +644,31 @@ export function GameHud({
           }
         }
 
-        for (const arr of curAnalysis.arrows) {
-          const [px, py] = toMini(arr.x, arr.z);
-          if (px < -14 || px > canvasW + 14 || py < -14 || py > canvasH + 14) continue;
-          const [p2x, p2y] = toMini(
-            arr.x + Math.cos(arr.angleRad) * 20,
-            arr.z + Math.sin(arr.angleRad) * 20,
-          );
-          const ang = Math.atan2(p2y - py, p2x - px);
-          ctx.save();
-          ctx.translate(px, py);
-          ctx.rotate(ang);
-          ctx.beginPath();
-          ctx.moveTo(4.8, 0);
-          ctx.lineTo(-2.6, -3.2);
-          ctx.lineTo(-0.7, 0);
-          ctx.lineTo(-2.6, 3.2);
-          ctx.closePath();
-          ctx.fillStyle = '#ffffff';
-          ctx.fill();
-          ctx.strokeStyle = arr.isCornerExit ? '#ff007f' : '#00f0ff';
-          ctx.lineWidth = 1;
-          ctx.stroke();
-          ctx.restore();
+        if (!isActiveRace) {
+          for (const arr of curAnalysis.arrows) {
+            const [px, py] = toMini(arr.x, arr.z);
+            if (px < -14 || px > canvasW + 14 || py < -14 || py > canvasH + 14) continue;
+            const [p2x, p2y] = toMini(
+              arr.x + Math.cos(arr.angleRad) * 20,
+              arr.z + Math.sin(arr.angleRad) * 20,
+            );
+            const ang = Math.atan2(p2y - py, p2x - px);
+            ctx.save();
+            ctx.translate(px, py);
+            ctx.rotate(ang);
+            ctx.beginPath();
+            ctx.moveTo(4.8, 0);
+            ctx.lineTo(-2.6, -3.2);
+            ctx.lineTo(-0.7, 0);
+            ctx.lineTo(-2.6, 3.2);
+            ctx.closePath();
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+            ctx.strokeStyle = arr.isCornerExit ? '#ff007f' : '#38BDF8';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.restore();
+          }
         }
 
         if (curAnalysis.startGate) {
@@ -691,18 +744,75 @@ export function GameHud({
         } else if (m.kind === 'racer') {
           ctx.save();
           ctx.translate(mx, my);
-          ctx.rotate(relRad);
-          ctx.beginPath();
-          ctx.moveTo(0, -6.0);
-          ctx.lineTo(-4.4, 4.6);
-          ctx.lineTo(0, 2.2);
-          ctx.lineTo(4.4, 4.6);
-          ctx.closePath();
-          ctx.fillStyle = '#c8ff00';
-          ctx.fill();
-          ctx.strokeStyle = '#06090f';
-          ctx.lineWidth = 1.1;
-          ctx.stroke();
+          if (m.isBoss) {
+            // Distinct Crimson Target Reticle + Directional Arrow + Gold Crown for Blacklist Bosses
+            ctx.beginPath();
+            ctx.arc(0, 0, 9.2, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(230, 46, 45, 0.24)';
+            ctx.fill();
+            ctx.strokeStyle = '#E62E2D';
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+            // Crosshair ticks
+            ctx.beginPath();
+            ctx.moveTo(-11.2, 0);
+            ctx.lineTo(-7.2, 0);
+            ctx.moveTo(7.2, 0);
+            ctx.lineTo(11.2, 0);
+            ctx.moveTo(0, -11.2);
+            ctx.lineTo(0, -7.2);
+            ctx.moveTo(0, 7.2);
+            ctx.lineTo(0, 11.2);
+            ctx.strokeStyle = '#FCA5A5';
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+
+            // Directional Boss Arrow
+            ctx.save();
+            ctx.rotate(relRad);
+            ctx.beginPath();
+            ctx.moveTo(0, -7.2);
+            ctx.lineTo(-5.0, 5.2);
+            ctx.lineTo(0, 2.5);
+            ctx.lineTo(5.0, 5.2);
+            ctx.closePath();
+            ctx.fillStyle = '#E62E2D';
+            ctx.fill();
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 1.25;
+            ctx.stroke();
+            ctx.restore();
+
+            // Crisp miniature crown glyph above reticle
+            ctx.beginPath();
+            ctx.moveTo(-4.4, -10.5);
+            ctx.lineTo(-3.4, -14.0);
+            ctx.lineTo(-1.2, -12.0);
+            ctx.lineTo(0, -14.8);
+            ctx.lineTo(1.2, -12.0);
+            ctx.lineTo(3.4, -14.0);
+            ctx.lineTo(4.4, -10.5);
+            ctx.closePath();
+            ctx.fillStyle = '#F59E0B';
+            ctx.fill();
+            ctx.strokeStyle = '#090D16';
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+          } else {
+            // Color-coded directional arrow for each street rival
+            ctx.rotate(relRad);
+            ctx.beginPath();
+            ctx.moveTo(0, -6.6);
+            ctx.lineTo(-4.7, 5.0);
+            ctx.lineTo(0, 2.3);
+            ctx.lineTo(4.7, 5.0);
+            ctx.closePath();
+            ctx.fillStyle = m.color || '#F59E0B';
+            ctx.fill();
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+          }
           ctx.restore();
         } else if (m.kind === 'checkpoint' || m.kind === 'bridge') {
           ctx.save();
@@ -1913,6 +2023,62 @@ export function GameHud({
                   )}
                 </div>
               )}
+
+              {/* Live Rival Split / Gap Callout (+120M AHEAD / -45M BEHIND) */}
+              {hud.race.nearestGapM !== undefined &&
+                hud.race.nearestRivalName &&
+                hud.race.type !== 'bountyRun' &&
+                hud.race.type !== 'takedown' && (
+                  <div
+                    data-testid="live-rival-split"
+                    className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between gap-3 text-[10px] font-mono-num uppercase tracking-[0.12em]"
+                  >
+                    <span className="flex items-center gap-1.5 truncate text-[#CBD5E1]">
+                      <span
+                        className={
+                          hud.race.nearestRivalIsBoss
+                            ? 'text-[#E62E2D] font-bold shrink-0'
+                            : 'text-[#38BDF8] font-bold shrink-0'
+                        }
+                      >
+                        {hud.race.nearestRivalIsBoss ? 'BOSS SPLIT' : 'RIVAL SPLIT'}
+                      </span>
+                      <span className="text-white/25">·</span>
+                      <span className="truncate">{hud.race.nearestRivalName}</span>
+                    </span>
+                    <span
+                      className={`font-bold tabular-nums shrink-0 ${
+                        hud.race.nearestGapM >= 0 ? 'text-[#10B981]' : 'text-[#E62E2D]'
+                      }`}
+                    >
+                      {hud.race.nearestGapM >= 0
+                        ? `+${hud.race.nearestGapM}M AHEAD`
+                        : `-${Math.abs(hud.race.nearestGapM)}M BEHIND`}
+                    </span>
+                  </div>
+                )}
+
+              {(hud.race.barrierDeflectFlash ?? 0) > 0.12 && (
+                <div className="mt-1.5 pt-1 border-t border-[#F59E0B]/35 flex items-center justify-between text-[10px] font-mono-num uppercase tracking-[0.14em] text-[#F59E0B] font-bold">
+                  <span>GUIDE RAIL ASSIST · SIDE STREET SEALED</span>
+                  <span>STAY ON ROUTE</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Off-Course Wrong-Way Warning Banner */}
+          {hud.race?.wrongWay && (
+            <div
+              data-testid="wrong-way-banner"
+              className="w-full max-w-[340px] mx-auto bg-[#160709]/95 border-2 border-[#E62E2D] chamfer-4 px-5 py-2.5 text-center shadow-[0_8px_28px_rgba(230,46,45,0.45)]"
+            >
+              <div className="font-display font-extrabold text-xl sm:text-2xl tracking-[0.14em] text-[#E62E2D] leading-none">
+                [!] WRONG WAY
+              </div>
+              <div className="mt-1 font-mono-num text-[10px] uppercase tracking-[0.18em] text-[#F4F5F7]">
+                REVERSE COURSE · FOLLOW GLOWING ROUTE ARROWS
+              </div>
             </div>
           )}
 

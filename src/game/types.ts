@@ -425,6 +425,11 @@ export interface ActiveRaceHud {
   takedownsTarget?: number;
   pursuitEventPhase?: 'objective' | 'evade';
   dispatchPrecinctName?: string;
+  wrongWay?: boolean;
+  nearestGapM?: number;
+  nearestRivalName?: string;
+  nearestRivalIsBoss?: boolean;
+  barrierDeflectFlash?: number;
 }
 
 export interface MinimapEntity {
@@ -456,6 +461,9 @@ export interface MinimapEntity {
     | 'police_station';
   label?: string;
   rank?: number;
+  color?: string;
+  isBoss?: boolean;
+  gapM?: number;
 }
 
 export type RivalActivityKind =

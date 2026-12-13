@@ -174,6 +174,22 @@ interface AiRacer {
   speedtrapTotal: number;
   driftScore: number;
   laneOffset: number;
+  paintColor: string;
+  isBoss: boolean;
+  bossRank?: number;
+  gapM?: number;
+}
+
+interface ActiveRaceBarrierCollider {
+  x: number;
+  z: number;
+  nx: number; // unit normal pointing back into the active race road
+  nz: number;
+  tx: number; // unit tangent along the barrier wall
+  tz: number;
+  halfWidth: number;
+  routeDirX: number; // active race outgoing forward unit direction (auto-turn guide)
+  routeDirZ: number;
 }
 
 interface PoliceUnit {
@@ -496,6 +512,15 @@ export class MostWantedEngine {
   private nextChevronWallMesh: THREE.Group;
   private secondChevronWallMesh: THREE.Group;
   private raceSideBarriers: THREE.Group[] = [];
+  private activeRaceBarriers: ActiveRaceBarrierCollider[] = [];
+  private raceBarrierDissolve = 0; // 1 -> 0 smooth fade-out after race finishes/exits
+  private raceBarrierDeflectCooldown = 0;
+  private raceBarrierDeflectFlash = 0;
+  private raceWrongWay = false;
+  private raceWrongWayTimer = 0;
+  private raceNearestGapM: number | undefined = undefined;
+  private raceNearestRivalName: string | undefined = undefined;
+  private raceNearestRivalIsBoss = false;
   private sideBarrierTexture: THREE.CanvasTexture;
   private nodeEdgesMap: Map<string, RoadEdgePolyline[]> = new Map();
   private routeGuideMesh: THREE.InstancedMesh;
@@ -538,13 +563,15 @@ export class MostWantedEngine {
     );
   }
 
-  // Post-Race 0.3x Finish-Line Slow-Mo + Rolling Victory Orbit Showcase
+  // Post-Race 0.3x Finish-Line Slow-Mo -> 45° Power-Slide Hero Pose -> Commercial Showcase Orbit
   private victoryClock = 0;
   private victoryWon = true;
   private victoryOrbitAngle = 0;
   private victorySimScale = 0.3;
   private victoryCruiseSpeed = 30;
   private victoryBackfireCooldown = 0;
+  private victoryPoseBaseHeading = 0;
+  private victoryIdleSmokeCooldown = 0;
 
   // Pink-Slip Boss Win Garage Handover Spotlight Cutscene
   private handoverClock = 0;
@@ -850,8 +877,8 @@ export class MostWantedEngine {
     this.secondChevronWallMesh.visible = false;
     this.scene.add(this.secondChevronWallMesh);
 
-    // Reusable pool of 8 diegetic NFS glowing side-street race barriers (zero GC during races)
-    for (let i = 0; i < 8; i++) {
+    // Reusable pool of 28 diegetic NFS physical + holographic side-street race barriers (zero GC during races)
+    for (let i = 0; i < 28; i++) {
       const barrier = this.createRaceSideBarrier();
       barrier.visible = false;
       this.scene.add(barrier);
@@ -1438,52 +1465,103 @@ export class MostWantedEngine {
 
   private createRaceSideBarrier(): THREE.Group {
     const g = new THREE.Group();
-    const width = ROAD_HALF_WIDTH * 2 + 1.8;
+    // Span full road width plus both shoulders so zero side gaps exist at intersections
+    const width = ROAD_HALF_WIDTH * 2 + 6.4;
     const mat = new THREE.MeshBasicMaterial({
       map: this.sideBarrierTexture,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.92,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    const wall = new THREE.Mesh(new THREE.PlaneGeometry(width, 3.6), mat);
-    wall.position.set(0, 1.9, 0);
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(width, 3.85), mat);
+    wall.position.set(0, 2.25, 0);
     g.add(wall);
+
+    // Physical dark-steel / jersey guide-rail curb base locking off the side road
+    const baseMat = new THREE.MeshStandardMaterial({
+      color: 0x151820,
+      emissive: 0x6b1414,
+      emissiveIntensity: 0.45,
+      roughness: 0.42,
+      metalness: 0.65,
+      transparent: true,
+      opacity: 0.96,
+    });
+    const baseRail = new THREE.Mesh(new THREE.BoxGeometry(width, 0.96, 0.72), baseMat);
+    baseRail.position.set(0, 0.48, 0);
+    g.add(baseRail);
+
+    const railTrimMat = new THREE.MeshBasicMaterial({
+      color: 0xff4500,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const railTrim = new THREE.Mesh(new THREE.BoxGeometry(width + 0.1, 0.16, 0.8), railTrimMat);
+    railTrim.position.set(0, 0.92, 0);
+    g.add(railTrim);
 
     const pylonMat = new THREE.MeshStandardMaterial({
       color: 0x161920,
-      emissive: 0xff5a00,
-      emissiveIntensity: 1.5,
+      emissive: 0xff4500,
+      emissiveIntensity: 1.65,
       roughness: 0.3,
       metalness: 0.7,
+      transparent: true,
+      opacity: 1,
     });
-    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffae00 });
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: 0xffae00,
+      transparent: true,
+      opacity: 1,
+    });
     for (const side of [-1, 1]) {
-      const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.55, 3.85, 0.55), pylonMat);
-      pylon.position.set(side * (width * 0.5 + 0.25), 1.92, 0);
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.62, 4.15, 0.62), pylonMat);
+      pylon.position.set(side * (width * 0.5 + 0.18), 2.08, 0);
       g.add(pylon);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.24, 0.66), beaconMat);
-      cap.position.set(side * (width * 0.5 + 0.25), 3.92, 0);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.26, 0.74), beaconMat);
+      cap.position.set(side * (width * 0.5 + 0.18), 4.24, 0);
       g.add(cap);
     }
 
-    const groundLaser = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, 0.75),
-      new THREE.MeshBasicMaterial({
-        color: 0xff6a00,
-        transparent: true,
-        opacity: 0.65,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
-      }),
-    );
+    const laserMat = new THREE.MeshBasicMaterial({
+      color: 0xff5a00,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const groundLaser = new THREE.Mesh(new THREE.PlaneGeometry(width, 1.05), laserMat);
     groundLaser.rotation.x = -Math.PI / 2;
     groundLaser.position.y = 0.12;
     g.add(groundLaser);
+
+    g.userData.barrierMats = { mat, baseMat, railTrimMat, pylonMat, beaconMat, laserMat };
     return g;
+  }
+
+  private setRaceBarrierAlpha(barrier: THREE.Group, alpha: number) {
+    const clamped = THREE.MathUtils.clamp(alpha, 0, 1);
+    const mats = barrier.userData.barrierMats as
+      | {
+          mat: THREE.MeshBasicMaterial;
+          baseMat: THREE.MeshStandardMaterial;
+          railTrimMat: THREE.MeshBasicMaterial;
+          pylonMat: THREE.MeshStandardMaterial;
+          beaconMat: THREE.MeshBasicMaterial;
+          laserMat: THREE.MeshBasicMaterial;
+        }
+      | undefined;
+    if (!mats) return;
+    mats.mat.opacity = 0.92 * clamped;
+    mats.baseMat.opacity = 0.96 * clamped;
+    mats.railTrimMat.opacity = 0.95 * clamped;
+    mats.pylonMat.opacity = clamped;
+    mats.beaconMat.opacity = clamped;
+    mats.laserMat.opacity = 0.72 * clamped;
   }
 
   private getRoadSlopePitch(x: number, z: number, heading: number): number {
@@ -2084,6 +2162,8 @@ export class MostWantedEngine {
     this.victoryCruiseSpeed = Math.max(24, Math.min(44, Math.abs(this.pSpeed) || 34));
     this.victoryOrbitAngle = 0.62; // Start at dramatic low front 3/4 hero angle
     this.victoryBackfireCooldown = 0.08;
+    this.victoryPoseBaseHeading = this.pHeading;
+    this.victoryIdleSmokeCooldown = 0.35;
     this.directorCut = null;
     this.timeScale = 0.3;
     this.viewMode = 'victoryShowcase';
@@ -3435,9 +3515,10 @@ export class MostWantedEngine {
       const diffScale = event.isPrologueRazor
         ? 0.87
         : (0.78 + event.aiDifficulty * 0.25) * diffCfg.aiPaceMult;
+      const isBossAi = i === 0 && !!bossRival;
       this.aiRacers.push({
         id: `ai_${i}`,
-        name: i === 0 && bossRival ? bossRival.name : `Street Racer ${i + 1}`,
+        name: isBossAi && bossRival ? bossRival.name : `Street Racer ${i + 1}`,
         rig,
         x: ax,
         z: az,
@@ -3452,6 +3533,10 @@ export class MostWantedEngine {
         speedtrapTotal: 0,
         driftScore: 0,
         laneOffset: laneOff * 0.7,
+        paintColor: isBossAi ? '#E62E2D' : finalVis.paintColor,
+        isBoss: isBossAi,
+        bossRank: isBossAi && bossRival ? bossRival.rank : undefined,
+        gapM: 0,
       });
     }
 
@@ -4032,6 +4117,13 @@ export class MostWantedEngine {
     this.sabotageTimer = 0;
     this.sabotageStalledSec = 0;
     this.sabotageWarning = null;
+    this.raceWrongWay = false;
+    this.raceWrongWayTimer = 0;
+    this.raceNearestGapM = undefined;
+    this.raceNearestRivalName = undefined;
+    this.raceNearestRivalIsBoss = false;
+    this.raceBarrierDeflectFlash = 0;
+    this.activeRaceBarriers = [];
     for (const ai of this.aiRacers) {
       this.scene.remove(ai.rig.group);
     }
@@ -4039,7 +4131,14 @@ export class MostWantedEngine {
     this.checkpointGateMesh.visible = false;
     this.nextChevronWallMesh.visible = false;
     this.secondChevronWallMesh.visible = false;
-    for (const b of this.raceSideBarriers) b.visible = false;
+    const anyBarrierVisible = this.raceSideBarriers.some((b) => b.visible);
+    if (anyBarrierVisible) {
+      // Smoothly dissolve active chevron barriers so Fairhaven returns cleanly to open-world free roam
+      this.raceBarrierDissolve = 1.0;
+    } else {
+      this.raceBarrierDissolve = 0;
+      for (const b of this.raceSideBarriers) b.visible = false;
+    }
     this.cachedRoutePoints = [];
   }
 
@@ -4891,6 +4990,90 @@ export class MostWantedEngine {
     const col = this.constrainToRoadCorridor(nextX, nextZ, this.world.isBridgeOpen(), true);
     this.px = col.x;
     this.pz = col.z;
+
+    if (this.raceBarrierDeflectCooldown > 0) {
+      this.raceBarrierDeflectCooldown = Math.max(0, this.raceBarrierDeflectCooldown - simDt);
+    }
+    if (this.raceBarrierDeflectFlash > 0) {
+      this.raceBarrierDeflectFlash = Math.max(0, this.raceBarrierDeflectFlash - simDt * 2.2);
+    }
+
+    // Strict Race Route Containment: solid guide-rail deflection & auto-turn redirect on sealed off-route barriers
+    const enforceRouteContainment =
+      this.currentRace !== null &&
+      !this.customTrack &&
+      this.currentRace.type !== 'bountyRun' &&
+      this.currentRace.type !== 'takedown';
+
+    if (enforceRouteContainment) {
+      let barrierDeflected = false;
+      for (let bi = 0; bi < this.activeRaceBarriers.length; bi++) {
+        const b = this.activeRaceBarriers[bi];
+        const dx = this.px - b.x;
+        const dz = this.pz - b.z;
+        const signedN = dx * b.nx + dz * b.nz;
+        const lat = dx * b.tx + dz * b.tz;
+        const contactDepth = 2.35;
+        if (signedN < contactDepth && signedN > -11.5 && Math.abs(lat) < b.halfWidth + 1.8) {
+          const push = contactDepth - signedN;
+          this.px += b.nx * push;
+          this.pz += b.nz * push;
+
+          // Smooth auto-redirect turn assist: align heading cleanly along the active race exit tangent!
+          const targetHeading = Math.atan2(b.routeDirX, b.routeDirZ);
+          let hDiff = targetHeading - this.pHeading;
+          while (hDiff > Math.PI) hDiff -= Math.PI * 2;
+          while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+          const steerBlend = Math.min(1, 0.34 + simDt * 12.5);
+          this.pHeading += hDiff * steerBlend;
+
+          // Preserve smooth racing flow instead of sticking to the wall
+          if (Math.abs(this.pSpeed) > 10) {
+            this.pSpeed *= 0.89;
+          } else if (this.pSpeed < -2) {
+            this.pSpeed *= 0.5;
+          }
+          barrierDeflected = true;
+          break;
+        }
+      }
+
+      // Secondary active-route corridor safety net: prevent any escape off the official race road
+      if (!barrierDeflected && this.cachedRoutePoints.length >= 2) {
+        const routeProj = this.projectAlongActiveRoute(this.px, this.pz);
+        const maxCorridorDist = ROAD_HALF_WIDTH + 5.6;
+        if (routeProj.valid && routeProj.dist > maxCorridorDist) {
+          const pullDx = routeProj.closestX - this.px;
+          const pullDz = routeProj.closestZ - this.pz;
+          const pullLen = Math.hypot(pullDx, pullDz) || 1;
+          const excess = routeProj.dist - (ROAD_HALF_WIDTH + 5.1);
+          this.px += (pullDx / pullLen) * excess;
+          this.pz += (pullDz / pullLen) * excess;
+
+          const targetHeading = Math.atan2(routeProj.tx, routeProj.tz);
+          let hDiff = targetHeading - this.pHeading;
+          while (hDiff > Math.PI) hDiff -= Math.PI * 2;
+          while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+          this.pHeading += hDiff * Math.min(1, 0.28 + simDt * 9.5);
+          if (Math.abs(this.pSpeed) > 12) {
+            this.pSpeed *= 0.91;
+          }
+          barrierDeflected = true;
+        }
+      }
+
+      if (barrierDeflected) {
+        this.raceBarrierDeflectFlash = 1.0;
+        const spdRatio = THREE.MathUtils.clamp(Math.abs(this.pSpeed) / 36, 0.2, 1);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.28 * spdRatio);
+        this.emitParticles(this.px, this.py + 0.62, this.pz, 6, 0xff6b00, 9.2, 0.30);
+        this.emitParticles(this.px, this.py + 0.55, this.pz, 4, 0xfbbf24, 7.4, 0.24);
+        if (this.raceBarrierDeflectCooldown <= 0) {
+          this.raceBarrierDeflectCooldown = 0.24;
+          this.sound.playImpact(0.26 + spdRatio * 0.22);
+        }
+      }
+    }
 
     if (col.hit && Math.abs(this.pSpeed) > 10) {
       // Smooth guardrail wall-slide: project speed onto road tangent so car never gets stuck!
@@ -6144,17 +6327,110 @@ export class MostWantedEngine {
   }
 
   /**
-   * Projects live 3D neon cyan/magenta road-hugging directional chevrons along the upcoming
-   * active route (both Races and Free-Roam GPS) and anchors the animated corner chevron wall
-   * cleanly onto the outside shoulder of the next sharp turn ahead!
+   * Projects any world (x, z) point onto the active race polyline to retrieve route distance,
+   * total polyline length, lateral offset distance, closest road point, and forward tangent.
    */
-  private updateRouteGuideVisuals() {
+  private projectAlongActiveRoute(x: number, z: number): {
+    valid: boolean;
+    alongM: number;
+    totalLen: number;
+    dist: number;
+    closestX: number;
+    closestZ: number;
+    tx: number;
+    tz: number;
+  } {
+    const pts = this.cachedRoutePoints;
+    if (pts.length < 2) {
+      return { valid: false, alongM: 0, totalLen: 0, dist: Infinity, closestX: x, closestZ: z, tx: 0, tz: 1 };
+    }
+    let bestDistSq = Infinity;
+    let bestAlong = 0;
+    let bestCx = pts[0].x;
+    let bestCz = pts[0].z;
+    let bestTx = 0;
+    let bestTz = 1;
+    let totalLen = 0;
+
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const vx = b.x - a.x;
+      const vz = b.z - a.z;
+      const lenSq = vx * vx + vz * vz;
+      const len = Math.sqrt(lenSq);
+      let t = 0;
+      if (lenSq > 1e-4) {
+        t = Math.max(0, Math.min(1, ((x - a.x) * vx + (z - a.z) * vz) / lenSq));
+      }
+      const cx = a.x + vx * t;
+      const cz = a.z + vz * t;
+      const dSq = (x - cx) * (x - cx) + (z - cz) * (z - cz);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestAlong = totalLen + len * t;
+        bestCx = cx;
+        bestCz = cz;
+        if (len > 1e-4) {
+          bestTx = vx / len;
+          bestTz = vz / len;
+        }
+      }
+      totalLen += len;
+    }
+
+    return {
+      valid: totalLen >= 12,
+      alongM: bestAlong,
+      totalLen,
+      dist: Math.sqrt(bestDistSq),
+      closestX: bestCx,
+      closestZ: bestCz,
+      tx: bestTx,
+      tz: bestTz,
+    };
+  }
+
+  private tickBarrierDissolve(rawDt: number) {
+    if (this.raceBarrierDissolve <= 0) return;
+    this.raceBarrierDissolve = Math.max(0, this.raceBarrierDissolve - rawDt * 1.35);
+    const alpha = this.raceBarrierDissolve;
+    const scaleY = 0.08 + 0.92 * alpha;
+    for (const b of this.raceSideBarriers) {
+      if (!b.visible) continue;
+      if (alpha <= 0.01) {
+        b.visible = false;
+        b.scale.set(1, 1, 1);
+        this.setRaceBarrierAlpha(b, 1);
+      } else {
+        b.scale.y = scaleY;
+        this.setRaceBarrierAlpha(b, alpha);
+      }
+    }
+  }
+
+  /**
+   * Projects live 3D neon cyan/magenta road-hugging directional chevrons along the upcoming
+   * active route (both Races and Free-Roam GPS), anchors corner chevron walls, and seals
+   * all non-route cross-streets with physical + holographic NFS turn chevron barriers.
+   */
+  private updateRouteGuideVisuals(rawDt = 0.016) {
     const pts = this.cachedRoutePoints;
     if (this.viewMode !== 'playing' || pts.length < 2) {
       this.routeGuideMesh.visible = false;
       this.nextChevronWallMesh.visible = false;
       this.secondChevronWallMesh.visible = false;
-      for (const b of this.raceSideBarriers) b.visible = false;
+      this.activeRaceBarriers = [];
+      if (this.raceBarrierDissolve > 0 && !this.isStudioShowcaseMode()) {
+        this.tickBarrierDissolve(rawDt);
+      } else {
+        this.raceBarrierDissolve = 0;
+        for (const b of this.raceSideBarriers) {
+          b.visible = false;
+          b.scale.set(1, 1, 1);
+          this.setRaceBarrierAlpha(b, 1);
+        }
+      }
       return;
     }
 
@@ -6195,6 +6471,7 @@ export class MostWantedEngine {
       this.routeGuideMesh.visible = false;
       this.nextChevronWallMesh.visible = false;
       this.secondChevronWallMesh.visible = false;
+      this.activeRaceBarriers = [];
       for (const b of this.raceSideBarriers) b.visible = false;
       return;
     }
@@ -6398,26 +6675,35 @@ export class MostWantedEngine {
       wall.visible = true;
     }
 
-    // Diegetic NFS Glowing Side-Street Race Barriers across non-race cross-streets ahead!
+    // Physical + Holographic NFS Turn Chevron Barriers sealing EVERY non-race cross-street, alley & ramp!
     let usedSideBarriers = 0;
-    if (this.currentRace && !this.customTrack) {
+    this.activeRaceBarriers = [];
+    const sealOffRouteRoads =
+      this.currentRace !== null &&
+      !this.customTrack &&
+      this.currentRace.type !== 'bountyRun' &&
+      this.currentRace.type !== 'takedown';
+
+    if (sealOffRouteRoads) {
+      this.raceBarrierDissolve = 0;
       const seenNodes = new Set<string>();
-      for (let step = 18; step <= 320 && usedSideBarriers < this.raceSideBarriers.length; step += 22) {
+      const seenArms = new Set<string>();
+      for (let step = -48; step <= 360 && usedSideBarriers < this.raceSideBarriers.length; step += 18) {
         sampleAtOffset(step, sampleCurr);
-        if (!sampleCurr.valid) break;
-        // Find nearby intersection node along upcoming route
+        if (!sampleCurr.valid) continue;
+        // Find nearby intersection node along the active race corridor
         for (const node of ROCKPORT_NODES) {
           if (node.isEscapeBridge || seenNodes.has(node.id)) continue;
           const ndSq = (node.x - sampleCurr.x) ** 2 + (node.z - sampleCurr.z) ** 2;
-          if (ndSq > 19 * 19) continue;
+          if (ndSq > 24 * 24) continue;
           seenNodes.add(node.id);
 
           const connectedEdges = this.nodeEdgesMap.get(node.id);
           if (!connectedEdges || connectedEdges.length <= 2) continue;
 
-          // Compute incoming and outgoing route unit directions at this intersection
-          sampleAtOffset(Math.max(0, step - 24), samplePrev);
-          sampleAtOffset(step + 24, sampleNext);
+          // Compute incoming and outgoing official race unit directions at this intersection
+          sampleAtOffset(step - 26, samplePrev);
+          sampleAtOffset(step + 26, sampleNext);
           const inDx = samplePrev.valid ? samplePrev.x - node.x : -sampleCurr.tx;
           const inDz = samplePrev.valid ? samplePrev.z - node.z : -sampleCurr.tz;
           const inLen = Math.hypot(inDx, inDz) || 1;
@@ -6433,6 +6719,9 @@ export class MostWantedEngine {
           for (const edge of connectedEdges) {
             if (usedSideBarriers >= this.raceSideBarriers.length) break;
             if (edge.points.length < 2) continue;
+            const armKey = `${node.id}:${edge.id}`;
+            if (seenArms.has(armKey)) continue;
+
             const startsAtNode = edge.from === node.id;
             const p0 = startsAtNode ? edge.points[0] : edge.points[edge.points.length - 1];
             const p1 = startsAtNode
@@ -6444,12 +6733,13 @@ export class MostWantedEngine {
             const eUx = ex / eLen;
             const eUz = ez / eLen;
 
-            // Skip the incoming and outgoing arms of the active race route
+            // Skip ONLY the incoming and outgoing arms of the active official race route
             const dotIn = eUx * inUx + eUz * inUz;
             const dotOut = eUx * outUx + eUz * outUz;
             if (dotIn > 0.72 || dotOut > 0.72) continue;
 
-            const offsetDist = ROAD_HALF_WIDTH + 3.4;
+            seenArms.add(armKey);
+            const offsetDist = ROAD_HALF_WIDTH + 2.2;
             const bx = node.x + eUx * offsetDist;
             const bz = node.z + eUz * offsetDist;
             const by = getRockportGroundHeight(bx, bz);
@@ -6457,13 +6747,36 @@ export class MostWantedEngine {
             const barrier = this.raceSideBarriers[usedSideBarriers++];
             barrier.position.set(bx, by, bz);
             barrier.rotation.y = Math.atan2(-eUx, -eUz);
+            // Flip chevron flow so arrows point directly into the active turn exit!
+            const turnCross = -eUx * outUz - -eUz * outUx;
+            barrier.scale.set(turnCross >= 0 ? 1 : -1, 1, 1);
+            this.setRaceBarrierAlpha(barrier, 1);
             barrier.visible = true;
+
+            // Register solid angled guide-rail collider for auto-redirect containment physics
+            this.activeRaceBarriers.push({
+              x: bx,
+              z: bz,
+              nx: -eUx,
+              nz: -eUz,
+              tx: -eUz,
+              tz: eUx,
+              halfWidth: ROAD_HALF_WIDTH + 4.4,
+              routeDirX: outUx,
+              routeDirZ: outUz,
+            });
           }
         }
       }
-    }
-    for (let bi = usedSideBarriers; bi < this.raceSideBarriers.length; bi++) {
-      this.raceSideBarriers[bi].visible = false;
+      for (let bi = usedSideBarriers; bi < this.raceSideBarriers.length; bi++) {
+        this.raceSideBarriers[bi].visible = false;
+      }
+    } else if (this.raceBarrierDissolve > 0) {
+      this.tickBarrierDissolve(rawDt);
+    } else {
+      for (let bi = 0; bi < this.raceSideBarriers.length; bi++) {
+        this.raceSideBarriers[bi].visible = false;
+      }
     }
   }
 
@@ -6774,12 +7087,78 @@ export class MostWantedEngine {
       }
     }
 
-    // Compute live 1v1 Duel gap in meters against lead rival
-    if (ev.type === 'duel' && this.aiRacers.length > 0) {
-      const rival = this.aiRacers[0];
-      const distPlayerToRival = Math.hypot(this.px - rival.x, this.pz - rival.z);
-      const aheadSign = this.getPlayerProgressScore() >= this.getAiProgressScore(rival) ? 1 : -1;
-      this.raceDuelGapM = Math.round(distPlayerToRival * aheadSign);
+    // Wrong-way detection along official active race path (routed race modes)
+    const playerProj = this.projectAlongActiveRoute(this.px, this.pz);
+    if (playerProj.valid) {
+      const fwdDot = Math.sin(this.pHeading) * playerProj.tx + Math.cos(this.pHeading) * playerProj.tz;
+      if (fwdDot < -0.35 && (Math.abs(this.pSpeed) > 2.2 || this.raceWrongWayTimer > 0.2)) {
+        this.raceWrongWayTimer = Math.min(3.0, this.raceWrongWayTimer + dt);
+        if (this.raceWrongWayTimer >= 0.25) {
+          this.raceWrongWay = true;
+        }
+      } else if (fwdDot > 0.12) {
+        this.raceWrongWayTimer = 0;
+        this.raceWrongWay = false;
+      } else {
+        this.raceWrongWayTimer = Math.max(0, this.raceWrongWayTimer - dt * 1.5);
+        if (this.raceWrongWayTimer <= 0.04) this.raceWrongWay = false;
+      }
+    } else {
+      this.raceWrongWay = false;
+      this.raceWrongWayTimer = 0;
+    }
+
+    // Compute live route split/gap callouts for every active AI opponent (+120M AHEAD / -45M BEHIND)
+    const activeRivals = this.aiRacers.filter((a) => !a.eliminated);
+    if (activeRivals.length > 0) {
+      const pScore = this.getPlayerProgressScore();
+      let bestAheadRival: { gap: number; ai: AiRacer } | null = null;
+      let bestBehindRival: { gap: number; ai: AiRacer } | null = null;
+      const bossRivalAi = activeRivals.find((a) => a.isBoss) ?? null;
+
+      for (const ai of activeRivals) {
+        let signedGapM: number;
+        if (playerProj && playerProj.valid) {
+          const aiProj = this.projectAlongActiveRoute(ai.x, ai.z);
+          const lapDeltaM = isLoop ? (this.raceLap - ai.lap) * playerProj.totalLen : 0;
+          if (aiProj.valid) {
+            signedGapM = Math.round(playerProj.alongM - aiProj.alongM + lapDeltaM);
+          } else {
+            const dRaw = Math.hypot(this.px - ai.x, this.pz - ai.z);
+            signedGapM = Math.round(dRaw * (pScore >= this.getAiProgressScore(ai) ? 1 : -1));
+          }
+        } else {
+          const dRaw = Math.hypot(this.px - ai.x, this.pz - ai.z);
+          signedGapM = Math.round(dRaw * (pScore >= this.getAiProgressScore(ai) ? 1 : -1));
+        }
+        ai.gapM = signedGapM;
+
+        if (signedGapM < 0) {
+          if (!bestAheadRival || Math.abs(signedGapM) < Math.abs(bestAheadRival.gap)) {
+            bestAheadRival = { gap: signedGapM, ai };
+          }
+        } else {
+          if (!bestBehindRival || signedGapM < bestBehindRival.gap) {
+            bestBehindRival = { gap: signedGapM, ai };
+          }
+        }
+      }
+
+      const focus =
+        bossRivalAi && ev.opponentsCount === 1
+          ? { gap: bossRivalAi.gapM ?? 0, ai: bossRivalAi }
+          : bestAheadRival ?? bestBehindRival ?? { gap: activeRivals[0].gapM ?? 0, ai: activeRivals[0] };
+      this.raceNearestGapM = focus.gap;
+      this.raceNearestRivalName = focus.ai.name;
+      this.raceNearestRivalIsBoss = focus.ai.isBoss;
+
+      if (ev.type === 'duel') {
+        this.raceDuelGapM = activeRivals[0].gapM ?? 0;
+      }
+    } else {
+      this.raceNearestGapM = undefined;
+      this.raceNearestRivalName = undefined;
+      this.raceNearestRivalIsBoss = false;
     }
   }
 
@@ -8299,32 +8678,45 @@ export class MostWantedEngine {
       if (this.victoryClock < 1.2) {
         // Phase 1 (0.0s -> 1.2s): 0.3x Finish-Line Low-Angle 3/4 Front Hero Shot
         const p = Math.min(1, this.victoryClock / 1.2);
-        const sweepAngle = THREE.MathUtils.lerp(0.52, 0.78, p);
-        const dist = THREE.MathUtils.lerp(5.5, 4.75, p);
+        const sweepAngle = THREE.MathUtils.lerp(0.50, 0.72, p);
+        const dist = THREE.MathUtils.lerp(5.45, 4.9, p);
         const cosA = Math.cos(sweepAngle);
         const sinA = Math.sin(sweepAngle);
         targetX = this.px + (fwdX * cosA + rightX * sinA) * dist;
         targetZ = this.pz + (fwdZ * cosA + rightZ * sinA) * dist;
-        targetY = this.py + THREE.MathUtils.lerp(0.86, 1.02, p);
+        targetY = this.py + THREE.MathUtils.lerp(0.84, 0.98, p);
         lookX = this.px + fwdX * 0.35;
         lookY = this.py + 0.62;
         lookZ = this.pz + fwdZ * 0.35;
-        targetFov = THREE.MathUtils.lerp(52, 46, p);
+        targetFov = THREE.MathUtils.lerp(51, 45, p);
         dampSpeed = 6.2;
         this.victoryOrbitAngle = Math.atan2(targetZ - this.pz, targetX - this.px);
-      } else {
-        // Phase 2 (1.2s -> 4.7s+): Smooth Commercial Rolling Victory Orbit circling car in motion
-        this.victoryOrbitAngle += clampedDt * 0.62;
-        const orbitT = this.victoryClock - 1.2;
-        const dist = 5.15 + Math.sin(orbitT * 0.9) * 0.25;
+      } else if (this.victoryClock < 2.35) {
+        // Phase 2 (1.2s -> 2.35s): Dynamic Power-Slide Sweep capturing the 45° hero stop & tire smoke
+        const slideP = Math.min(1, (this.victoryClock - 1.2) / 1.15);
+        this.victoryOrbitAngle += clampedDt * 0.52;
+        const dist = THREE.MathUtils.lerp(4.95, 4.68, slideP);
         targetX = this.px + Math.cos(this.victoryOrbitAngle) * dist;
         targetZ = this.pz + Math.sin(this.victoryOrbitAngle) * dist;
-        targetY = this.py + 1.22 + Math.sin(orbitT * 1.15) * 0.22;
-        lookX = this.px + fwdX * 0.2;
-        lookY = this.py + 0.68;
-        lookZ = this.pz + fwdZ * 0.2;
-        targetFov = this.victoryWon ? 43 : 46;
-        dampSpeed = 5.4;
+        targetY = this.py + THREE.MathUtils.lerp(0.96, 1.04, slideP);
+        lookX = this.px + fwdX * 0.25;
+        lookY = this.py + 0.64;
+        lookZ = this.pz + fwdZ * 0.25;
+        targetFov = THREE.MathUtils.lerp(45, 41.5, slideP);
+        dampSpeed = 5.8;
+      } else {
+        // Phase 3 (2.35s+): Slow, Low-Angle 2.39:1 Commercial Showcase Orbit around the posed 45° hero car
+        this.victoryOrbitAngle += clampedDt * 0.44;
+        const orbitT = this.victoryClock - 2.35;
+        const dist = 4.72 + Math.sin(orbitT * 0.72) * 0.22;
+        targetX = this.px + Math.cos(this.victoryOrbitAngle) * dist;
+        targetZ = this.pz + Math.sin(this.victoryOrbitAngle) * dist;
+        targetY = this.py + 1.04 + Math.sin(orbitT * 0.85) * 0.14;
+        lookX = this.px + fwdX * 0.22;
+        lookY = this.py + 0.64;
+        lookZ = this.pz + fwdZ * 0.22;
+        targetFov = this.victoryWon ? 41 : 43.5;
+        dampSpeed = 4.8;
       }
 
       // Clamp victory camera cleanly above local terrain / bridge elevation so hills never occlude the hero car
@@ -9395,7 +9787,17 @@ export class MostWantedEngine {
     }
     for (const ai of this.aiRacers) {
       if (!ai.eliminated) {
-        minimap.push({ x: ai.x, z: ai.z, heading: ai.heading, kind: 'racer' });
+        minimap.push({
+          x: ai.x,
+          z: ai.z,
+          heading: ai.heading,
+          kind: 'racer',
+          label: ai.name,
+          color: ai.paintColor,
+          isBoss: ai.isBoss,
+          rank: ai.bossRank,
+          gapM: ai.gapM,
+        });
       }
     }
     for (const cop of this.policeUnits) {
@@ -9616,6 +10018,11 @@ export class MostWantedEngine {
             ? this.activeDispatchPrecinctName ||
               (ev.stationId ? getPoliceStationById(ev.stationId)?.name : undefined)
             : undefined,
+        wrongWay: this.raceWrongWay,
+        nearestGapM: this.raceNearestGapM,
+        nearestRivalName: this.raceNearestRivalName,
+        nearestRivalIsBoss: this.raceNearestRivalIsBoss,
+        barrierDeflectFlash: this.raceBarrierDeflectFlash,
       };
     }
 
@@ -10013,80 +10420,132 @@ export class MostWantedEngine {
         dt: rawDt,
       });
     } else if (this.viewMode === 'victoryShowcase') {
-      // Post-Race 0.3x Finish-Line Slow-Mo (0..1.2s) -> 3.5s Rolling Victory Orbit along Fairhaven streets
+      // Phase 1 (0..1.2s): 0.3x Finish-Line Slow-Mo -> Phase 2 (1.2..2.35s): 45° Power-Slide Stop -> Phase 3 (2.35s+): Locked Hero Pose Commercial Orbit
       this.victoryClock += rawDt;
-      const targetScale = this.victoryClock < 1.2 ? 0.30 : 0.68;
-      this.victorySimScale = THREE.MathUtils.damp(this.victorySimScale, targetScale, 4.2, rawDt);
+      const inSlowMoHero = this.victoryClock < 1.2;
+      const inPowerSlide = this.victoryClock >= 1.2 && this.victoryClock < 2.35;
+      const inHeroPose = this.victoryClock >= 2.35;
+
+      const targetScale = inSlowMoHero ? 0.30 : inPowerSlide ? 0.86 : 1.0;
+      this.victorySimScale = THREE.MathUtils.damp(this.victorySimScale, targetScale, 5.2, rawDt);
       const simDt = rawDt * this.victorySimScale;
 
-      const targetCruise = this.victoryClock < 1.2 ? this.victoryCruiseSpeed : 23.5;
-      this.pSpeed = THREE.MathUtils.damp(this.pSpeed, targetCruise, 2.4, rawDt);
+      let pitchRad = 0;
+      let rollRad = 0;
+      let frontWheelSteer = 0;
 
-      // Keep car tracking cleanly down Fairhaven road centerline
-      const proj = projectOntoRoadNetwork(this.px, this.pz, false);
-      const dirDot = Math.sin(this.pHeading) * proj.dirX + Math.cos(this.pHeading) * proj.dirZ;
-      const tx = dirDot >= 0 ? proj.dirX : -proj.dirX;
-      const tz = dirDot >= 0 ? proj.dirZ : -proj.dirZ;
-      const targetHeading = Math.atan2(tx, tz);
-      const hDiff = Math.atan2(
-        Math.sin(targetHeading - this.pHeading),
-        Math.cos(targetHeading - this.pHeading),
-      );
-      this.pHeading += hDiff * Math.min(1, simDt * 4.5);
-      // Gentle lateral centering back onto road spine so car never drifts off into buildings
-      this.px += (proj.closestX - this.px) * Math.min(1, simDt * 1.4) + Math.sin(this.pHeading) * this.pSpeed * simDt;
-      this.pz += (proj.closestZ - this.pz) * Math.min(1, simDt * 1.4) + Math.cos(this.pHeading) * this.pSpeed * simDt;
+      if (inSlowMoHero) {
+        // Phase 1: Blasting cleanly past the finish banner in 0.3x time-dilation
+        this.pSpeed = THREE.MathUtils.damp(this.pSpeed, this.victoryCruiseSpeed, 3.0, rawDt);
+        const proj = projectOntoRoadNetwork(this.px, this.pz, false);
+        const dirDot = Math.sin(this.pHeading) * proj.dirX + Math.cos(this.pHeading) * proj.dirZ;
+        const tx = dirDot >= 0 ? proj.dirX : -proj.dirX;
+        const tz = dirDot >= 0 ? proj.dirZ : -proj.dirZ;
+        const targetHeading = Math.atan2(tx, tz);
+        const hDiff = Math.atan2(
+          Math.sin(targetHeading - this.pHeading),
+          Math.cos(targetHeading - this.pHeading),
+        );
+        this.pHeading += hDiff * Math.min(1, simDt * 4.5);
+        this.victoryPoseBaseHeading = this.pHeading;
+        this.px += (proj.closestX - this.px) * Math.min(1, simDt * 1.6) + Math.sin(this.pHeading) * this.pSpeed * simDt;
+        this.pz += (proj.closestZ - this.pz) * Math.min(1, simDt * 1.6) + Math.cos(this.pHeading) * this.pSpeed * simDt;
+        frontWheelSteer = THREE.MathUtils.clamp(hDiff * 0.65, -0.32, 0.32);
+        rollRad = THREE.MathUtils.clamp(-hDiff * 0.08, -0.04, 0.04);
+      } else if (inPowerSlide) {
+        // Phase 2: Dramatic angled 45° power-slide stop right past the finish arch!
+        const slideP = THREE.MathUtils.clamp((this.victoryClock - 1.2) / 1.15, 0, 1);
+        const easeOut = 1 - Math.pow(1 - slideP, 3);
+        const travelSpeed = (1 - easeOut) * (this.victoryCruiseSpeed * 0.68);
+        this.pSpeed = travelSpeed;
+
+        const baseFwdX = Math.sin(this.victoryPoseBaseHeading);
+        const baseFwdZ = Math.cos(this.victoryPoseBaseHeading);
+        const proj = projectOntoRoadNetwork(this.px, this.pz, false);
+        this.px += (proj.closestX - this.px) * Math.min(1, simDt * 2.2) + baseFwdX * travelSpeed * simDt;
+        this.pz += (proj.closestZ - this.pz) * Math.min(1, simDt * 2.2) + baseFwdZ * travelSpeed * simDt;
+
+        // Whip chassis smoothly into iconic 45° (0.7854 rad) three-quarter hero stance
+        this.pHeading = this.victoryPoseBaseHeading + easeOut * 0.7854;
+        // Counter-steer front wheels sharply toward the camera so alloy rims & calipers gleam
+        frontWheelSteer = THREE.MathUtils.lerp(0.12, 0.44, easeOut);
+        // Tactile brake nose-dive & lateral power-slide body roll
+        pitchRad = Math.sin(slideP * Math.PI) * 0.038;
+        rollRad = Math.sin(slideP * Math.PI) * -0.068;
+      } else {
+        // Phase 3: Stationary locked 45° Hero Stance with turned front wheels, idle rev pulse & blazing headlights
+        this.pSpeed = 0;
+        this.pHeading = this.victoryPoseBaseHeading + 0.7854;
+        frontWheelSteer = 0.44;
+        const idleT = this.victoryClock - 2.35;
+        const revWave = Math.max(0, Math.sin(idleT * 2.35));
+        const revPulse = revWave * revWave * revWave;
+        pitchRad = -revPulse * 0.009;
+        rollRad = Math.sin(this.victoryClock * 26) * 0.0028 + revPulse * 0.011;
+      }
+
       this.py = getRockportGroundHeight(this.px, this.pz);
 
       for (const wObj of this.playerRig.wheels) {
         wObj.rotation.x += (this.pSpeed / Math.max(0.3, this.playerRig.wheelRadius)) * simDt;
       }
-      this.playerRig.frontLeftWheel.rotation.y = THREE.MathUtils.clamp(hDiff * 0.7, -0.35, 0.35);
-      this.playerRig.frontRightWheel.rotation.y = THREE.MathUtils.clamp(hDiff * 0.7, -0.35, 0.35);
+      this.playerRig.frontLeftWheel.rotation.y = frontWheelSteer;
+      this.playerRig.frontRightWheel.rotation.y = frontWheelSteer;
       this.playerRig.group.position.set(this.px, this.py, this.pz);
-      this.playerRig.group.rotation.set(0, this.pHeading, THREE.MathUtils.clamp(-hDiff * 0.08, -0.05, 0.05));
+      this.playerRig.group.rotation.order = 'YXZ';
+      this.playerRig.group.rotation.set(pitchRad, this.pHeading, rollRad);
+
+      // Headlights cutting vividly through Fairhaven street haze & wet-asphalt reflections
       this.playerRig.headlightBeams.visible = true;
-      this.playerRig.headlightBeams.scale.set(1.12, 1.12, 1.05);
+      this.playerRig.headlightBeams.scale.set(1.22, 1.18, 1.24);
 
-      // Glowing hot brake rotors + brake lights during finish-line slow-mo, cooling during rolling orbit
-      const rotorHeat = Math.max(0, 1 - this.victoryClock / 2.2);
-      if (rotorHeat > 0.02) {
-        this.playerRig.caliperMat.emissive.setHex(0xff5500);
-        this.playerRig.caliperMat.emissiveIntensity = rotorHeat * 3.2;
-      } else {
-        this.playerRig.caliperMat.emissive.setHex(0x000000);
-        this.playerRig.caliperMat.emissiveIntensity = 0;
-      }
-      this.playerRig.brakeLights.emissiveIntensity = this.victoryClock < 1.35 ? 3.8 : 1.45;
+      // Glowing hot brake calipers & vivid brake lights during slow-mo, power-slide stop, and hero stance
+      const rotorHeat = inHeroPose
+        ? Math.max(0.45, 1.0 - (this.victoryClock - 2.35) * 0.14)
+        : 1.0;
+      this.playerRig.caliperMat.emissive.setHex(0xff5500);
+      this.playerRig.caliperMat.emissiveIntensity = rotorHeat * (inPowerSlide ? 3.8 : 2.6);
+      this.playerRig.brakeLights.emissiveIntensity = inPowerSlide ? 4.2 : inSlowMoHero ? 3.4 : 2.8;
 
-      // Exhaust backfire flames & rear tire smoke plumes during finish-line hero sequence
+      // Exhaust backfire flames during slow-mo & heavy rear tire smoke plumes during 45° power-slide
       this.victoryBackfireCooldown -= rawDt;
-      const inSlowMoHero = this.victoryClock < 1.35;
-      const backfirePop = inSlowMoHero && this.victoryBackfireCooldown <= 0;
+      this.victoryIdleSmokeCooldown -= rawDt;
+      const fwdX = Math.sin(this.pHeading);
+      const fwdZ = Math.cos(this.pHeading);
+      const rightX = Math.cos(this.pHeading);
+      const rightZ = -Math.sin(this.pHeading);
+      const backX = this.px - fwdX * 2.25;
+      const backZ = this.pz - fwdZ * 2.25;
+
+      const idleRevBurst = inHeroPose && Math.sin((this.victoryClock - 2.35) * 2.35) > 0.86;
       for (const flame of this.playerRig.nitroFlames) {
-        flame.visible = inSlowMoHero && Math.sin(this.victoryClock * 26) > 0.1;
+        flame.visible = (inSlowMoHero && Math.sin(this.victoryClock * 26) > 0.1) || idleRevBurst;
         if (flame.visible) {
-          flame.scale.set(1.15, 1.15, 1.35 + Math.random() * 0.45);
+          flame.scale.set(inSlowMoHero ? 1.15 : 0.72, inSlowMoHero ? 1.15 : 0.72, inSlowMoHero ? 1.35 + Math.random() * 0.45 : 0.65 + Math.random() * 0.25);
         }
       }
-      if (backfirePop) {
+      if (inSlowMoHero && this.victoryBackfireCooldown <= 0) {
         this.victoryBackfireCooldown = 0.24;
-        const fwdX = Math.sin(this.pHeading);
-        const fwdZ = Math.cos(this.pHeading);
-        const backX = this.px - fwdX * 2.25;
-        const backZ = this.pz - fwdZ * 2.25;
         this.emitParticles(backX, this.py + 0.42, backZ, 8, 0xf97316, 7.6, 0.46);
         this.emitParticles(backX, this.py + 0.36, backZ, 5, 0x38bdf8, 8.2, 0.35);
       }
-      if (this.victoryClock < 2.1 && Math.random() < (inSlowMoHero ? 0.65 : 0.25)) {
-        const fwdX = Math.sin(this.pHeading);
-        const fwdZ = Math.cos(this.pHeading);
-        const rightX = Math.cos(this.pHeading);
-        const rightZ = -Math.sin(this.pHeading);
+
+      if (inPowerSlide && Math.random() < 0.88) {
+        // Thick dramatic twin rear-wheel smoke clouds billowing around the 45° power-slide stop!
+        for (const side of [-0.9, 0.9]) {
+          const sx = this.px - fwdX * 1.48 + rightX * side;
+          const sz = this.pz - fwdZ * 1.48 + rightZ * side;
+          this.emitParticles(sx, this.py + 0.2, sz, 2, 0xe2e8f0, 2.8, 1.25);
+        }
+      } else if (inSlowMoHero && Math.random() < 0.55) {
         const side = Math.random() > 0.5 ? 0.85 : -0.85;
         const sx = this.px - fwdX * 1.45 + rightX * side;
         const sz = this.pz - fwdZ * 1.45 + rightZ * side;
-        this.emitParticles(sx, this.py + 0.18, sz, 2, 0xdce4ee, 2.4, 0.95);
+        this.emitParticles(sx, this.py + 0.18, sz, 2, 0xdce4ee, 2.2, 0.95);
+      } else if (inHeroPose && this.victoryIdleSmokeCooldown <= 0) {
+        // Subtle atmospheric exhaust idle vapor pulse while posed
+        this.victoryIdleSmokeCooldown = 0.28;
+        this.emitParticles(backX, this.py + 0.28, backZ, 1, 0xcbd5e1, 1.2, 0.85);
       }
 
       if (!this.customTrack) {
@@ -10094,18 +10553,23 @@ export class MostWantedEngine {
         this.updateTraffic(simDt);
       }
       this.updateParticles(simDt);
-      this.updateAirflowStreaks(simDt, true);
-      this.director.syncSeatedDriver(this.playerRig, true, 0, rawDt, now * 0.001);
+      this.updateAirflowStreaks(simDt, inSlowMoHero);
+      this.director.syncSeatedDriver(this.playerRig, !inHeroPose, frontWheelSteer, rawDt, now * 0.001);
+      const idleRevRpm = inHeroPose
+        ? 1250 + Math.pow(Math.max(0, Math.sin((this.victoryClock - 2.35) * 2.35)), 3) * 2100
+        : inPowerSlide
+          ? 4200
+          : 6400;
       this.sound.updateContinuous({
         active: true,
-        rpm: this.victoryClock < 1.2 ? 6400 : 3800,
-        gear: this.victoryClock < 1.2 ? 5 : 4,
+        rpm: idleRevRpm,
+        gear: inSlowMoHero ? 5 : inPowerSlide ? 2 : 1,
         airflow: Math.min(1, this.pSpeed / 40),
         shifting: false,
         inTunnel: false,
-        throttle: true,
+        throttle: inSlowMoHero || idleRevBurst,
         nitrous: inSlowMoHero,
-        drifting: false,
+        drifting: inPowerSlide,
         sirenActive: false,
         isGtr: this.activeCar.specId === 'bmw_m3_gtr',
         speedbreaker: inSlowMoHero,
@@ -10258,7 +10722,7 @@ export class MostWantedEngine {
     // Dynamic Day / Night / Rain Weather Cycle, Sky Uniforms, Lighting, Wet Roads & 3D Rain Streaks
     this.updateWeatherAndAtmosphere(rawDt);
 
-    this.updateRouteGuideVisuals();
+    this.updateRouteGuideVisuals(rawDt);
     this.updateCamera(rawDt);
 
     // Cull outer 10km city world while inside the enclosed obsidian studio bay for instant, crisp showcase rendering
