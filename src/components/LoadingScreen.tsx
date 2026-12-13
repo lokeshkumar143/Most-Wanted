@@ -3,6 +3,7 @@ import { GameEmblem } from './GameLogo';
 
 export interface LoadingScreenProps {
   onComplete: () => void;
+  onUnlockAudio?: () => void;
 }
 
 const LOAD_STAGES = [
@@ -27,8 +28,8 @@ const PRO_TIPS: Array<{ tag: string; text: string }> = [
     text: 'Near-misses, slipstreaming, and clean drifts refill your N2O cylinder between straights.',
   },
   {
-    tag: 'HEAT CONTROL',
-    text: 'Respraying your body paint or fitting a fresh aero kit at the Safehouse drops your active vehicle heat.',
+    tag: 'SOUNDTRACK & CUSTOM SONGS',
+    text: 'Press [N] to skip tracks, [M] to mute, or use Add Song in the Lobby & Pause menu to play your own MP3 / WAV track.',
   },
   {
     tag: 'BLACKLIST STAKES',
@@ -38,17 +39,19 @@ const PRO_TIPS: Array<{ tag: string; text: string }> = [
 
 const RPM_SEGMENTS = 36;
 
-export function LoadingScreen({ onComplete }: LoadingScreenProps) {
+export function LoadingScreen({ onComplete, onUnlockAudio }: LoadingScreenProps) {
   const [progress, setProgress] = useState(0);
   const [tipIndex, setTipIndex] = useState(0);
   const [fading, setFading] = useState(false);
 
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
+  const onUnlockAudioRef = useRef(onUnlockAudio);
+  onUnlockAudioRef.current = onUnlockAudio;
 
   useEffect(() => {
     const start = performance.now();
-    const durationMs = 1350;
+    const durationMs = 2400;
     let raf = 0;
 
     const tick = (now: number) => {
@@ -60,15 +63,21 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
       }
     };
 
+    const handleGesture = () => onUnlockAudioRef.current?.();
+    window.addEventListener('pointerdown', handleGesture, { once: true });
+    window.addEventListener('keydown', handleGesture, { once: true });
+
     raf = requestAnimationFrame(tick);
-    const tFade = window.setTimeout(() => setFading(true), durationMs + 160);
-    const tDone = window.setTimeout(() => onCompleteRef.current(), durationMs + 560);
+    const tFade = window.setTimeout(() => setFading(true), durationMs + 180);
+    const tDone = window.setTimeout(() => onCompleteRef.current(), durationMs + 580);
     const tTip = window.setInterval(() => {
       setTipIndex((i) => (i + 1) % PRO_TIPS.length);
     }, 3200);
 
     return () => {
       cancelAnimationFrame(raf);
+      window.removeEventListener('pointerdown', handleGesture);
+      window.removeEventListener('keydown', handleGesture);
       window.clearTimeout(tFade);
       window.clearTimeout(tDone);
       window.clearInterval(tTip);
@@ -82,6 +91,7 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
 
   return (
     <div
+      onClick={() => onUnlockAudio?.()}
       className={`fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-[#0B0C0E] text-[#F4F5F7] transition-opacity duration-400 ${
         fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
@@ -107,14 +117,14 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
 
       {/* Top Hairline Bar */}
       <header className="relative z-10 h-12 px-6 sm:px-10 border-b border-white/10 flex items-center justify-between text-[10px] font-mono-num uppercase tracking-[0.22em] text-[#8A909E]">
-        <span>FAIRHAVEN CITY CIRCUIT</span>
+        <span>REDLINE FAIRHAVEN · BLACKLIST 15 EDITION</span>
         <span className="text-[#F4F5F7]">{pct < 100 ? 'LOADING' : 'READY'}</span>
       </header>
 
-      {/* Center Typographic Identity */}
+      {/* Center Typographic Identity + Street-Racing Safety Warning */}
       <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center animate-slide-up">
-        <div className="mb-6">
-          <GameEmblem size={64} />
+        <div className="mb-5">
+          <GameEmblem size={68} />
         </div>
         <div className="text-[11px] font-mono-num uppercase tracking-[0.32em] text-[#E62E2D] mb-2">
           BLACKLIST 15 · STREET RACING
@@ -127,6 +137,19 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
           Open-world street racing, Speed Traps, Drift Zones, and high-stakes Heat 6 pursuits across
           Fairhaven City.
         </p>
+
+        {/* Official Street-Racing Safety Disclaimer & Advisory Warning */}
+        <div className="mt-8 max-w-xl w-full border border-white/12 bg-[#111318]/90 px-5 py-3.5 text-left">
+          <div className="flex items-center justify-between gap-3 mb-1.5 font-mono-num text-[10px] uppercase tracking-[0.2em]">
+            <span className="font-bold text-[#F59E0B]">SAFETY WARNING · FICTIONAL RACING</span>
+            <span className="text-[#8A909E]">DRIVE RESPONSIBLY</span>
+          </div>
+          <p className="text-[11px] sm:text-xs text-[#CBD5E1] leading-relaxed">
+            All high-speed street racing, drifts, and police pursuit maneuvers depicted in Redline:
+            Fairhaven are fictional and take place strictly inside a virtual game world. Always wear
+            your seatbelt, obey traffic laws, and drive safely on real roads.
+          </p>
+        </div>
       </main>
 
       {/* Bottom Telemetry Progress & Tip Strip */}

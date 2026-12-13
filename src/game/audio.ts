@@ -41,6 +41,11 @@ export class SoundEngine {
     return this.soundtrack.skipTrack();
   }
 
+  public addCustomSong(file: File): NowPlayingTrack {
+    this.unlock();
+    return this.soundtrack.addCustomSong(file);
+  }
+
   public onTrackChange(cb: (track: NowPlayingTrack) => void): () => void {
     return this.soundtrack.onTrackChange(cb);
   }

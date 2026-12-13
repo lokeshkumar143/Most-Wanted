@@ -2018,6 +2018,14 @@ export class MostWantedEngine {
     return next;
   }
 
+  public addCustomSong(file: File): NowPlayingTrack {
+    this.sound.unlock();
+    const track = this.sound.addCustomSong(file);
+    this.showBanner(`NOW PLAYING · ${track.title.toUpperCase()}`, 'amber', 2.8);
+    this.emitHudSnapshot();
+    return track;
+  }
+
   public setMusicMood(mood: MusicMood, forceFreshTrack = false) {
     this.sound.setMusicMood(mood, forceFreshTrack);
     this.emitHudSnapshot();

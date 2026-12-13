@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   BookOpen,
   ChevronRight,
@@ -8,14 +8,25 @@ import {
   Keyboard,
   Map as MapIcon,
   Moon,
+  Music,
   RotateCcw,
+  SkipForward,
   Sparkles,
   Sun,
+  Upload,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { BLACKLIST_RIVALS, getComputedCarStats } from '../game/data';
 import { DIFFICULTY_CONFIGS, getActiveCar } from '../game/career';
-import type { CarSpec, CareerState, DifficultyMode, WeatherMode } from '../game/types';
+import type {
+  CarSpec,
+  CareerState,
+  DifficultyMode,
+  NowPlayingTrack,
+  WeatherMode,
+} from '../game/types';
 import { GameLogo } from './GameLogo';
 import { TopStatusStrip } from './TopStatusStrip';
 
@@ -36,6 +47,11 @@ interface TitleScreenProps {
   onWatchPromo?: () => void;
   onOpenChallenges: () => void;
   onOpenMap: () => void;
+  nowPlaying?: NowPlayingTrack | null;
+  muted?: boolean;
+  onToggleMute?: () => void;
+  onSkipTrack?: () => void;
+  onUploadSong?: (file: File) => void;
   onUiHover?: () => void;
   onUiConfirm?: () => void;
 }
@@ -59,11 +75,17 @@ export function TitleScreen({
   onWatchPromo,
   onOpenChallenges,
   onOpenMap,
+  nowPlaying = null,
+  muted = false,
+  onToggleMute,
+  onSkipTrack,
+  onUploadSong,
   onUiHover,
   onUiConfirm,
 }: TitleScreenProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [showControls, setShowControls] = useState(false);
+  const songInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeCar = getActiveCar(career);
   const stats = getComputedCarStats(activeSpec, activeCar.upgrades);
@@ -388,9 +410,9 @@ export function TitleScreen({
         </div>
       </div>
 
-      {/* Bottom Subtle Telemetry Anchor Bar */}
-      <footer className="relative z-10 px-6 sm:px-10 lg:px-14 pb-5 flex items-end justify-between gap-4 pointer-events-none">
-        <div className="hidden sm:flex items-center gap-5 text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E]">
+      {/* Bottom Telemetry & Soundtrack Control Anchor Bar */}
+      <footer className="relative z-10 px-6 sm:px-10 lg:px-14 pb-5 flex flex-wrap items-end justify-between gap-3 pointer-events-none">
+        <div className="hidden xl:flex items-center gap-5 text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E]">
           <span>
             BOUNTY <strong className="text-[#F4F5F7]">{career.bounty.toLocaleString()}</strong>
           </span>
@@ -407,14 +429,88 @@ export function TitleScreen({
           </span>
         </div>
 
-        <div className="ml-auto glass-panel chamfer-4 px-3.5 py-2 flex items-center gap-4 text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#8A909E]">
-          <span>
-            {activeSpec.brand} {activeSpec.name}
-          </span>
-          <span className="text-white/15">|</span>
-          <span className="text-[#F4F5F7] font-semibold">{stats.topSpeed} MPH</span>
-          <span className="text-white/15">|</span>
-          <span>HANDLING {stats.handling}</span>
+        <div className="ml-auto flex flex-wrap items-center gap-2.5 pointer-events-auto">
+          {/* Lobby Soundtrack + Custom Song Uploader */}
+          {(nowPlaying || onUploadSong) && (
+            <div className="glass-panel chamfer-4 px-3 py-1.5 flex items-center gap-2.5 text-[10px] font-mono-num">
+              <Music className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
+              <div className="min-w-0 max-w-[190px] sm:max-w-[230px]">
+                <div className="text-[11px] font-semibold text-[#F4F5F7] truncate leading-tight">
+                  {nowPlaying ? nowPlaying.title : 'Fairhaven Soundtrack'}
+                </div>
+                <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A909E] truncate">
+                  {nowPlaying ? nowPlaying.artist : 'Ready'}
+                </div>
+              </div>
+              {onSkipTrack && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUiConfirm?.();
+                    onSkipTrack();
+                  }}
+                  title="Skip Track (N)"
+                  className="px-2 py-1 border border-white/12 hover:border-[#F59E0B] text-[#F4F5F7] hover:text-[#F59E0B] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1"
+                >
+                  <SkipForward className="w-3 h-3" />
+                  <span>NEXT</span>
+                </button>
+              )}
+              {onToggleMute && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleMute();
+                  }}
+                  title={muted ? 'Unmute Audio (M)' : 'Mute Audio (M)'}
+                  className="p-1.5 border border-white/12 hover:border-white/30 text-[#F4F5F7] transition-colors cursor-pointer"
+                  aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+                >
+                  {muted ? (
+                    <VolumeX className="w-3.5 h-3.5 text-[#E62E2D]" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5 text-[#F4F5F7]" />
+                  )}
+                </button>
+              )}
+              {onUploadSong && (
+                <>
+                  <input
+                    ref={songInputRef}
+                    type="file"
+                    accept="audio/*,.mp3,.wav,.ogg,.m4a"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        onUploadSong(file);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => songInputRef.current?.click()}
+                    title="Upload your own MP3, WAV, OGG, or M4A song"
+                    className="px-2.5 py-1 bg-[#E62E2D]/90 hover:bg-[#E62E2D] text-[#F4F5F7] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>ADD SONG</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="glass-panel chamfer-4 px-3.5 py-2 flex items-center gap-4 text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#8A909E] pointer-events-none">
+            <span>
+              {activeSpec.brand} {activeSpec.name}
+            </span>
+            <span className="text-white/15">|</span>
+            <span className="text-[#F4F5F7] font-semibold">{stats.topSpeed} MPH</span>
+            <span className="text-white/15">|</span>
+            <span>HANDLING {stats.handling}</span>
+          </div>
         </div>
       </footer>
 
@@ -450,12 +546,12 @@ export function TitleScreen({
                   ['W / S / A / D', 'Throttle · Brake · Steer'],
                   ['SPACE', 'Handbrake Drift'],
                   ['SHIFT', 'Nitrous (N2O) Injection'],
-                  ['X', 'Speedbreaker Focus'],
-                  ['E', 'Drag Manual Upshift'],
+                  ['X / CTRL', 'Speedbreaker Slow-Mo'],
+                  ['Q / E', '360° Orbit · Drag Shift Down / Up'],
                   ['R', 'Reset Vehicle to Road'],
                 ].map(([key, desc]) => (
                   <div key={key} className="flex items-center justify-between gap-3">
-                    <span className="font-mono-num text-[11px] font-bold text-[#F4F5F7] px-2 py-0.5 bg-white/[0.06] border border-white/10">
+                    <span className="font-mono-num text-[11px] font-bold text-[#F4F5F7] px-2 py-0.5 bg-white/[0.06] border border-white/10 whitespace-nowrap">
                       {key}
                     </span>
                     <span className="text-[#8A909E] text-right">{desc}</span>
@@ -465,18 +561,18 @@ export function TitleScreen({
 
               <div className="space-y-2.5">
                 <div className="text-[10px] font-mono-num uppercase tracking-[0.2em] text-[#8A909E] pb-1.5 border-b border-white/10">
-                  NAVIGATION &amp; SYSTEMS
+                  NAVIGATION &amp; AUDIO
                 </div>
                 {[
-                  ['C', 'Cycle Camera Angle'],
-                  ['TAB / M', 'Open Fairhaven City Map'],
-                  ['G', 'Enter Safehouse Garage'],
+                  ['C', 'Cycle Camera (Chase · Hood · 360°)'],
+                  ['TAB', 'Open Fairhaven City Map'],
                   ['B', 'Open Blacklist 15 Dossier'],
-                  ['E', 'Enter Nearby Event / Rival'],
+                  ['N / M', 'Skip Song · Mute / Unmute Audio'],
+                  ['T / P', 'Cycle Weather · Trigger Pursuit'],
                   ['ESC', 'Pause / Menu'],
                 ].map(([key, desc]) => (
                   <div key={key} className="flex items-center justify-between gap-3">
-                    <span className="font-mono-num text-[11px] font-bold text-[#F4F5F7] px-2 py-0.5 bg-white/[0.06] border border-white/10">
+                    <span className="font-mono-num text-[11px] font-bold text-[#F4F5F7] px-2 py-0.5 bg-white/[0.06] border border-white/10 whitespace-nowrap">
                       {key}
                     </span>
                     <span className="text-[#8A909E] text-right">{desc}</span>

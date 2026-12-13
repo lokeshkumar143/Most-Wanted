@@ -184,6 +184,19 @@ export class DynamicSoundtrack {
   private enabled = true;
   private listeners = new Set<(track: NowPlayingTrack) => void>();
 
+  // Custom user-uploaded audio tracks (MP3 / WAV / OGG / M4A) routed through Web Audio filter & mute bus
+  private customTracks: Array<{
+    id: string;
+    title: string;
+    artist: string;
+    url: string;
+    durSec: number;
+  }> = [];
+  private activeCustomId: string | null = null;
+  private customAudio: HTMLAudioElement | null = null;
+  private customSource: MediaElementAudioSourceNode | null = null;
+  private customGain: GainNode | null = null;
+
   constructor() {
     this.playedByMood[this.currentTrack.mood].add(this.currentTrack.id);
   }
@@ -217,6 +230,32 @@ export class DynamicSoundtrack {
     this.deckGainB = gainB;
     this.activeDeck = 'A';
 
+    // Wire custom song <audio> element into the same Speedbreaker filter + master gain bus
+    if (!this.customAudio) {
+      const audioEl = new Audio();
+      audioEl.loop = true;
+      audioEl.preload = 'auto';
+      audioEl.crossOrigin = 'anonymous';
+      this.customAudio = audioEl;
+    }
+    if (!this.customSource) {
+      try {
+        const src = ctx.createMediaElementSource(this.customAudio);
+        const cGain = ctx.createGain();
+        cGain.gain.value = this.activeCustomId ? 1.85 : 0.0;
+        src.connect(cGain);
+        cGain.connect(filter);
+        this.customSource = src;
+        this.customGain = cGain;
+      } catch {
+        // Fallback: native audio element volume if MediaElementSource cannot attach
+        this.customAudio.volume = this.muted ? 0 : 0.55;
+      }
+    }
+    if (this.activeCustomId) {
+      this.playActiveCustomAudio();
+    }
+
     this.nextStepTime = ctx.currentTime + 0.08;
     if (this.schedulerId === null) {
       this.schedulerId = window.setInterval(() => this.scheduleSteps(), 55);
@@ -240,11 +279,29 @@ export class DynamicSoundtrack {
   }
 
   public getNowPlaying(): NowPlayingTrack {
+    const customIdx = this.activeCustomId
+      ? this.customTracks.findIndex((c) => c.id === this.activeCustomId)
+      : -1;
+    if (customIdx >= 0) {
+      const c = this.customTracks[customIdx];
+      return {
+        id: c.id,
+        index: FAIRHAVEN_SOUNDTRACK.length + customIdx + 1,
+        total: FAIRHAVEN_SOUNDTRACK.length + this.customTracks.length,
+        title: c.title,
+        artist: c.artist,
+        mood: this.currentMood,
+        bpm: 132,
+        startSec: 0,
+        endSec: c.durSec,
+        durationLabel: fmtDur(c.durSec),
+      };
+    }
     const t = this.currentTrack;
     return {
       id: t.id,
       index: t.index,
-      total: t.total,
+      total: FAIRHAVEN_SOUNDTRACK.length + this.customTracks.length,
       title: t.title,
       artist: t.artist,
       mood: t.mood,
@@ -255,10 +312,83 @@ export class DynamicSoundtrack {
     };
   }
 
+  public addCustomSong(file: File): NowPlayingTrack {
+    const cleanTitle = file.name
+      .replace(/\.[^/.]+$/, '')
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || 'Custom Track';
+    const url = URL.createObjectURL(file);
+    const id = `custom_${Date.now()}_${this.customTracks.length + 1}`;
+    const entry = {
+      id,
+      title: cleanTitle,
+      artist: 'Your Custom Song',
+      url,
+      durSec: 210,
+    };
+    this.customTracks.push(entry);
+    this.activeCustomId = id;
+
+    if (!this.customAudio) {
+      const audioEl = new Audio();
+      audioEl.loop = true;
+      audioEl.preload = 'auto';
+      audioEl.crossOrigin = 'anonymous';
+      this.customAudio = audioEl;
+    }
+
+    this.customAudio.onloadedmetadata = () => {
+      if (this.customAudio && Number.isFinite(this.customAudio.duration) && this.customAudio.duration > 1) {
+        entry.durSec = Math.round(this.customAudio.duration);
+        this.emitTrackChange();
+      }
+    };
+
+    this.playActiveCustomAudio();
+    this.emitTrackChange();
+    return this.getNowPlaying();
+  }
+
+  private playActiveCustomAudio() {
+    const active = this.customTracks.find((c) => c.id === this.activeCustomId);
+    if (!active || !this.customAudio) return;
+    if (this.customAudio.src !== active.url) {
+      this.customAudio.src = active.url;
+      this.customAudio.currentTime = 0;
+    }
+    if (this.customGain && this.ctx) {
+      this.customGain.gain.setTargetAtTime(1.85, this.ctx.currentTime, 0.08);
+    } else {
+      this.customAudio.volume = this.muted || !this.enabled ? 0 : 0.55;
+    }
+    if (!this.muted && this.enabled) {
+      this.customAudio.play().catch(() => {});
+    }
+  }
+
+  private stopActiveCustomAudio() {
+    this.activeCustomId = null;
+    if (this.customGain && this.ctx) {
+      this.customGain.gain.setTargetAtTime(0.0, this.ctx.currentTime, 0.08);
+    }
+    if (this.customAudio && !this.customAudio.paused) {
+      this.customAudio.pause();
+    }
+  }
+
   public setMuted(m: boolean) {
     this.muted = m;
     if (this.musicMaster && this.ctx) {
       this.musicMaster.gain.setTargetAtTime(m || !this.enabled ? 0 : 0.24, this.ctx.currentTime, 0.06);
+    }
+    if (this.customAudio) {
+      if (!this.customGain) {
+        this.customAudio.volume = m || !this.enabled ? 0 : 0.55;
+      }
+      if (!m && this.enabled && this.activeCustomId && this.customAudio.paused) {
+        this.customAudio.play().catch(() => {});
+      }
     }
   }
 
@@ -289,11 +419,35 @@ export class DynamicSoundtrack {
   public setMood(mood: MusicMood, forceFreshTrack = false) {
     if (mood === this.currentMood && !forceFreshTrack) return;
     this.currentMood = mood;
+    // Keep the user's uploaded custom song playing continuously across mood changes!
+    if (this.activeCustomId) {
+      this.emitTrackChange();
+      return;
+    }
     const next = this.pickNextTrackForMood(mood);
     this.crossfadeTo(next);
   }
 
   public skipTrack(): NowPlayingTrack {
+    if (this.customTracks.length > 0) {
+      if (this.activeCustomId) {
+        const idx = this.customTracks.findIndex((c) => c.id === this.activeCustomId);
+        if (idx >= 0 && idx + 1 < this.customTracks.length) {
+          this.activeCustomId = this.customTracks[idx + 1].id;
+          this.playActiveCustomAudio();
+          this.emitTrackChange();
+          return this.getNowPlaying();
+        }
+        // After the last custom track, return cleanly to built-in soundtrack
+        this.stopActiveCustomAudio();
+      } else {
+        // From built-in track, cycle cleanly back to the user's first custom song
+        this.activeCustomId = this.customTracks[0].id;
+        this.playActiveCustomAudio();
+        this.emitTrackChange();
+        return this.getNowPlaying();
+      }
+    }
     const next = this.pickNextTrackForMood(this.currentMood);
     this.crossfadeTo(next);
     return this.getNowPlaying();
@@ -328,7 +482,9 @@ export class DynamicSoundtrack {
   }
 
   private scheduleSteps() {
-    if (!this.ctx || this.ctx.state !== 'running' || this.muted || !this.enabled) return;
+    if (!this.ctx || this.ctx.state !== 'running' || this.muted || !this.enabled || this.activeCustomId) {
+      return;
+    }
     const out = this.getActiveDeckOutput();
     if (!out) return;
 
@@ -458,5 +614,14 @@ export class DynamicSoundtrack {
       clearInterval(this.schedulerId);
       this.schedulerId = null;
     }
+    if (this.customAudio) {
+      this.customAudio.pause();
+      this.customAudio.src = '';
+    }
+    for (const c of this.customTracks) {
+      URL.revokeObjectURL(c.url);
+    }
+    this.customTracks = [];
+    this.activeCustomId = null;
   }
 }

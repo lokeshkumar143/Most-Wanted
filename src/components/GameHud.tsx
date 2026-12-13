@@ -65,6 +65,7 @@ interface GameHudProps {
   customTrack?: CustomMapTrack | null;
   onToggleMute: () => void;
   onSkipTrack?: () => void;
+  onUploadSong?: (file: File) => void;
   onCycleCamera?: () => void;
   onSetCameraMode?: (mode: CameraMode) => void;
   onToggleFreeLook?: () => void;
@@ -123,6 +124,7 @@ export function GameHud({
   customTrack = null,
   onToggleMute,
   onSkipTrack,
+  onUploadSong,
   onCycleCamera,
   onSetCameraMode,
   onToggleFreeLook,
@@ -141,6 +143,7 @@ export function GameHud({
   saveToast = null,
 }: GameHudProps) {
   const hudUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const hudSongInputRef = useRef<HTMLInputElement | null>(null);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const customBgImgRef = useRef<HTMLImageElement | null>(null);
   const [speedUnit, setSpeedUnit] = useState<'kmh' | 'mph'>('kmh');
@@ -2824,7 +2827,7 @@ export function GameHud({
 
       {/* BOTTOM-CENTER: Sleek Obsidian-Glass Now Playing Dynamic Soundtrack Strip */}
       {hud.nowPlaying && (
-        <div className="pointer-events-auto fixed bottom-4 left-1/2 -translate-x-1/2 hidden md:flex items-center gap-3 px-3 py-1.5 glass-panel-dense chamfer-4 border border-white/12 max-w-[390px]">
+        <div className="pointer-events-auto fixed bottom-4 left-1/2 -translate-x-1/2 hidden sm:flex items-center gap-2.5 px-3 py-1.5 glass-panel-dense chamfer-4 border border-white/12 max-w-[460px]">
           <Music className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-[9px] font-mono-num uppercase tracking-[0.16em] text-[#8A909E]">
@@ -2851,6 +2854,30 @@ export function GameHud({
               <SkipForward className="w-3 h-3 text-[#F59E0B]" />
               <span>[N]</span>
             </button>
+          )}
+          {onUploadSong && (
+            <>
+              <input
+                ref={hudSongInputRef}
+                type="file"
+                accept="audio/*,.mp3,.wav,.ogg,.m4a"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) onUploadSong(file);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => hudSongInputRef.current?.click()}
+                title="Add & Play Your Own Song (MP3 / WAV / OGG / M4A)"
+                className="flex items-center gap-1 px-2 py-1 text-[10px] font-mono-num font-bold uppercase tracking-[0.12em] text-[#F4F5F7] bg-white/[0.06] hover:bg-[#E62E2D]/25 border border-white/12 hover:border-[#E62E2D]/60 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <Upload className="w-3 h-3 text-[#E62E2D]" />
+                <span>SONG</span>
+              </button>
+            </>
           )}
         </div>
       )}

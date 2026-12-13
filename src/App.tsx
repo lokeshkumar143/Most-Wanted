@@ -59,6 +59,7 @@ import type {
   GarageCameraAngle,
   GarageFeedbackCue,
   HudSnapshot,
+  NowPlayingTrack,
   OpeningMissionProgress,
   OwnedCar,
   PostRaceRevealContext,
@@ -138,6 +139,7 @@ export default function App() {
 
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [muted, setMuted] = useState(false);
+  const [nowPlaying, setNowPlaying] = useState<NowPlayingTrack | null>(null);
   const [openingMission, setOpeningMission] = useState<OpeningMissionProgress | null>(null);
   const [activeBossSeries, setActiveBossSeries] = useState<ActiveBossSeries | null>(null);
   const activeBossSeriesRef = useRef<ActiveBossSeries | null>(null);
@@ -878,7 +880,12 @@ export default function App() {
     });
 
     engineRef.current = engine;
+    setNowPlaying(engine.getNowPlaying());
+    const unsubTrack = engine.sound.onTrackChange((track) => {
+      setNowPlaying(track);
+    });
     return () => {
+      unsubTrack();
       engine.dispose();
       engineRef.current = null;
     };
@@ -1055,7 +1062,13 @@ export default function App() {
   }, []);
 
   const handleSkipTrack = useCallback(() => {
-    engineRef.current?.skipSoundtrackTrack();
+    const next = engineRef.current?.skipSoundtrackTrack();
+    if (next) setNowPlaying(next);
+  }, []);
+
+  const handleUploadSong = useCallback((file: File) => {
+    const track = engineRef.current?.addCustomSong(file);
+    if (track) setNowPlaying(track);
   }, []);
 
   const handleOpenPrologue = useCallback((nextAction: 'career' | 'title') => {
@@ -1702,7 +1715,10 @@ export default function App() {
       <div ref={canvasMountRef} className="fixed inset-0 w-full h-full" />
 
       {overlay.kind === 'loading' && (
-        <LoadingScreen onComplete={handleLoadingComplete} />
+        <LoadingScreen
+          onComplete={handleLoadingComplete}
+          onUnlockAudio={() => engineRef.current?.sound.unlock()}
+        />
       )}
 
       {overlay.kind === 'promo' && (
@@ -1766,6 +1782,11 @@ export default function App() {
             setOverlay({ kind: 'safehouse', tab: 'challenges' });
           }}
           onOpenMap={() => setMapModalOpen(true)}
+          nowPlaying={nowPlaying ?? hud?.nowPlaying ?? null}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onSkipTrack={handleSkipTrack}
+          onUploadSong={handleUploadSong}
           onUiHover={() => engineRef.current?.playUiTick()}
           onUiConfirm={() => engineRef.current?.playUiConfirm()}
         />
@@ -1905,6 +1926,7 @@ export default function App() {
           customTrack={customTrack}
           onToggleMute={handleToggleMute}
           onSkipTrack={handleSkipTrack}
+          onUploadSong={handleUploadSong}
           onCycleCamera={() => engineRef.current?.cycleCameraMode()}
           onSetCameraMode={(mode) => engineRef.current?.setCameraMode(mode)}
           onToggleFreeLook={() => engineRef.current?.toggleFreeLookLock()}
@@ -2209,9 +2231,12 @@ export default function App() {
         <PauseModal
           muted={muted}
           difficulty={career.difficulty ?? 'cruiser'}
+          nowPlaying={nowPlaying ?? hud?.nowPlaying ?? null}
           onSetDifficulty={handleSetDifficulty}
           onResume={() => setOverlay({ kind: 'playing' })}
           onToggleMute={handleToggleMute}
+          onSkipTrack={handleSkipTrack}
+          onUploadSong={handleUploadSong}
           onOpenSafehouse={() => setOverlay({ kind: 'safehouse', tab: 'blacklist' })}
           onReturnTitle={() => {
             engineRef.current?.cancelCurrentActivity();

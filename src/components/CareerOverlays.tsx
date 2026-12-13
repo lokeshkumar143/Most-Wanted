@@ -1,16 +1,19 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Check,
   ChevronRight,
   Flag,
   Gauge,
   KeyRound,
+  Music,
   Pause,
   Play,
   RotateCcw,
   ShieldAlert,
+  SkipForward,
   Sparkles,
   Trophy,
+  Upload,
   Volume2,
   VolumeX,
   Wrench,
@@ -19,6 +22,7 @@ import type {
   BlacklistRival,
   CarSpec,
   DifficultyMode,
+  NowPlayingTrack,
   PursuitEndResult,
   RaceFinishResult,
   RewardMarkerOption,
@@ -769,22 +773,29 @@ export function PursuitSummaryModal({
 export function PauseModal({
   muted,
   difficulty = 'cruiser',
+  nowPlaying = null,
   onSetDifficulty,
   onResume,
   onToggleMute,
+  onSkipTrack,
+  onUploadSong,
   onOpenSafehouse,
   onReturnTitle,
   onResetCareer,
 }: {
   muted: boolean;
   difficulty?: DifficultyMode;
+  nowPlaying?: NowPlayingTrack | null;
   onSetDifficulty?: (mode: DifficultyMode) => void;
   onResume: () => void;
   onToggleMute: () => void;
+  onSkipTrack?: () => void;
+  onUploadSong?: (file: File) => void;
   onOpenSafehouse: () => void;
   onReturnTitle: () => void;
   onResetCareer: () => void;
 }) {
+  const songInputRef = useRef<HTMLInputElement | null>(null);
   return (
     <div className="fixed inset-0 z-50 bg-[#0B0C0E]/75 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
       <div className="w-full max-w-sm glass-panel-dense corner-brackets chamfer-6 p-6 animate-slide-up">
@@ -861,6 +872,59 @@ export function PauseModal({
               <Volume2 className="w-4 h-4 text-[#8A909E]" />
             )}
           </button>
+
+          {(nowPlaying || onUploadSong) && (
+            <div className="py-2.5 px-3 bg-white/[0.03] border border-white/10 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Music className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-[#F4F5F7] truncate">
+                      {nowPlaying ? nowPlaying.title : 'Fairhaven Soundtrack'}
+                    </div>
+                    <div className="font-mono-num text-[9px] uppercase tracking-[0.14em] text-[#8A909E] truncate">
+                      {nowPlaying ? nowPlaying.artist : 'Ready'}
+                    </div>
+                  </div>
+                </div>
+                {onSkipTrack && (
+                  <button
+                    type="button"
+                    onClick={onSkipTrack}
+                    className="px-2 py-1 border border-white/12 hover:border-[#F59E0B] font-mono-num text-[9px] font-bold uppercase tracking-[0.14em] text-[#F4F5F7] flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <SkipForward className="w-3 h-3 text-[#F59E0B]" />
+                    <span>NEXT</span>
+                  </button>
+                )}
+              </div>
+              {onUploadSong && (
+                <>
+                  <input
+                    ref={songInputRef}
+                    type="file"
+                    accept="audio/*,.mp3,.wav,.ogg,.m4a"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        onUploadSong(file);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => songInputRef.current?.click()}
+                    className="w-full py-1.5 px-3 bg-white/[0.05] hover:bg-[#E62E2D]/25 border border-white/12 hover:border-[#E62E2D]/60 text-[#F4F5F7] font-mono-num text-[10px] font-bold uppercase tracking-[0.14em] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3 h-3 text-[#E62E2D]" />
+                    <span>ADD CUSTOM SONG (MP3 / WAV)</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
 
           <button
             type="button"
