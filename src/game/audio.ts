@@ -33,12 +33,25 @@ export class SoundEngine {
     return this.soundtrack.getNowPlaying();
   }
 
+  public getPlaylist(): NowPlayingTrack[] {
+    return this.soundtrack.getPlaylist();
+  }
+
   public setMusicMood(mood: MusicMood, forceFreshTrack = false) {
     this.soundtrack.setMood(mood, forceFreshTrack);
   }
 
   public skipTrack(): NowPlayingTrack {
     return this.soundtrack.skipTrack();
+  }
+
+  public selectTrack(id: string): NowPlayingTrack {
+    this.unlock();
+    return this.soundtrack.selectTrack(id);
+  }
+
+  public removeCustomSong(id: string): NowPlayingTrack {
+    return this.soundtrack.removeCustomSong(id);
   }
 
   public addCustomSong(file: File): NowPlayingTrack {
@@ -54,11 +67,15 @@ export class SoundEngine {
     return this.muted;
   }
 
+  public isRunning(): boolean {
+    return !!this.ctx && this.ctx.state === 'running';
+  }
+
   public setMuted(m: boolean) {
     this.muted = m;
     this.soundtrack.setMuted(m);
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(m ? 0 : 0.44, this.ctx.currentTime, 0.04);
+      this.masterGain.gain.setTargetAtTime(m ? 0 : 0.58, this.ctx.currentTime, 0.04);
     }
   }
 
@@ -69,8 +86,15 @@ export class SoundEngine {
 
   public unlock() {
     if (this.started) {
-      if (this.ctx && this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
+      if (this.ctx && this.ctx.state !== 'running') {
+        this.ctx
+          .resume()
+          .then(() => {
+            this.soundtrack.resumeActiveCustomIfNeeded();
+          })
+          .catch(() => {});
+      } else {
+        this.soundtrack.resumeActiveCustomIfNeeded();
       }
       return;
     }
@@ -82,9 +106,27 @@ export class SoundEngine {
       const ctx = new AudioCtx();
       this.ctx = ctx;
 
+      // Always resume immediately (Chrome & iframes often spawn AudioContext in suspended state!)
+      if (ctx.state !== 'running') {
+        ctx
+          .resume()
+          .then(() => {
+            this.soundtrack.resumeActiveCustomIfNeeded();
+          })
+          .catch(() => {});
+      }
+
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -6;
+      limiter.knee.value = 12;
+      limiter.ratio.value = 6;
+      limiter.attack.value = 0.004;
+      limiter.release.value = 0.12;
+      limiter.connect(ctx.destination);
+
       const master = ctx.createGain();
-      master.gain.value = this.muted ? 0 : 0.44;
-      master.connect(ctx.destination);
+      master.gain.value = this.muted ? 0 : 0.58;
+      master.connect(limiter);
       this.masterGain = master;
 
       // White noise buffer for tires, wind airflow, turbo blow-off, nitrous, crashes

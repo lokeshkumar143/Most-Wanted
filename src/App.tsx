@@ -140,6 +140,7 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [muted, setMuted] = useState(false);
   const [nowPlaying, setNowPlaying] = useState<NowPlayingTrack | null>(null);
+  const [playlist, setPlaylist] = useState<NowPlayingTrack[]>([]);
   const [openingMission, setOpeningMission] = useState<OpeningMissionProgress | null>(null);
   const [activeBossSeries, setActiveBossSeries] = useState<ActiveBossSeries | null>(null);
   const activeBossSeriesRef = useRef<ActiveBossSeries | null>(null);
@@ -881,10 +882,26 @@ export default function App() {
 
     engineRef.current = engine;
     setNowPlaying(engine.getNowPlaying());
+    setPlaylist(engine.getPlaylist());
     const unsubTrack = engine.sound.onTrackChange((track) => {
       setNowPlaying(track);
+      setPlaylist(engine.getPlaylist());
     });
+    const unlockAudio = () => {
+      engine.sound.unlock();
+      if (engine.sound.isRunning()) {
+        window.removeEventListener('pointerdown', unlockAudio);
+        window.removeEventListener('click', unlockAudio);
+        window.removeEventListener('keydown', unlockAudio);
+      }
+    };
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('click', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio, { passive: true });
     return () => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('click', unlockAudio);
+      window.removeEventListener('keydown', unlockAudio);
       unsubTrack();
       engine.dispose();
       engineRef.current = null;
@@ -1069,6 +1086,19 @@ export default function App() {
   const handleUploadSong = useCallback((file: File) => {
     const track = engineRef.current?.addCustomSong(file);
     if (track) setNowPlaying(track);
+    if (engineRef.current) setPlaylist(engineRef.current.getPlaylist());
+  }, []);
+
+  const handleSelectTrack = useCallback((id: string) => {
+    const track = engineRef.current?.selectSoundtrackTrack(id);
+    if (track) setNowPlaying(track);
+    if (engineRef.current) setPlaylist(engineRef.current.getPlaylist());
+  }, []);
+
+  const handleRemoveCustomSong = useCallback((id: string) => {
+    const track = engineRef.current?.removeCustomSong(id);
+    if (track) setNowPlaying(track);
+    if (engineRef.current) setPlaylist(engineRef.current.getPlaylist());
   }, []);
 
   const handleOpenPrologue = useCallback((nextAction: 'career' | 'title') => {
@@ -1783,9 +1813,12 @@ export default function App() {
           }}
           onOpenMap={() => setMapModalOpen(true)}
           nowPlaying={nowPlaying ?? hud?.nowPlaying ?? null}
+          playlist={playlist}
           muted={muted}
           onToggleMute={handleToggleMute}
           onSkipTrack={handleSkipTrack}
+          onSelectTrack={handleSelectTrack}
+          onRemoveCustomSong={handleRemoveCustomSong}
           onUploadSong={handleUploadSong}
           onUiHover={() => engineRef.current?.playUiTick()}
           onUiConfirm={() => engineRef.current?.playUiConfirm()}
@@ -2232,10 +2265,13 @@ export default function App() {
           muted={muted}
           difficulty={career.difficulty ?? 'cruiser'}
           nowPlaying={nowPlaying ?? hud?.nowPlaying ?? null}
+          playlist={playlist}
           onSetDifficulty={handleSetDifficulty}
           onResume={() => setOverlay({ kind: 'playing' })}
           onToggleMute={handleToggleMute}
           onSkipTrack={handleSkipTrack}
+          onSelectTrack={handleSelectTrack}
+          onRemoveCustomSong={handleRemoveCustomSong}
           onUploadSong={handleUploadSong}
           onOpenSafehouse={() => setOverlay({ kind: 'safehouse', tab: 'blacklist' })}
           onReturnTitle={() => {

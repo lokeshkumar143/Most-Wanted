@@ -5,6 +5,7 @@ import {
   Flag,
   Gauge,
   KeyRound,
+  ListMusic,
   Music,
   Pause,
   Play,
@@ -12,6 +13,7 @@ import {
   ShieldAlert,
   SkipForward,
   Sparkles,
+  Trash2,
   Trophy,
   Upload,
   Volume2,
@@ -774,10 +776,13 @@ export function PauseModal({
   muted,
   difficulty = 'cruiser',
   nowPlaying = null,
+  playlist = [],
   onSetDifficulty,
   onResume,
   onToggleMute,
   onSkipTrack,
+  onSelectTrack,
+  onRemoveCustomSong,
   onUploadSong,
   onOpenSafehouse,
   onReturnTitle,
@@ -786,16 +791,20 @@ export function PauseModal({
   muted: boolean;
   difficulty?: DifficultyMode;
   nowPlaying?: NowPlayingTrack | null;
+  playlist?: NowPlayingTrack[];
   onSetDifficulty?: (mode: DifficultyMode) => void;
   onResume: () => void;
   onToggleMute: () => void;
   onSkipTrack?: () => void;
+  onSelectTrack?: (id: string) => void;
+  onRemoveCustomSong?: (id: string) => void;
   onUploadSong?: (file: File) => void;
   onOpenSafehouse: () => void;
   onReturnTitle: () => void;
   onResetCareer: () => void;
 }) {
   const songInputRef = useRef<HTMLInputElement | null>(null);
+  const [showTracks, setShowTracks] = useState(false);
   return (
     <div className="fixed inset-0 z-50 bg-[#0B0C0E]/75 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
       <div className="w-full max-w-sm glass-panel-dense corner-brackets chamfer-6 p-6 animate-slide-up">
@@ -880,24 +889,81 @@ export function PauseModal({
                   <Music className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
                   <div className="min-w-0">
                     <div className="text-[11px] font-bold text-[#F4F5F7] truncate">
-                      {nowPlaying ? nowPlaying.title : 'Fairhaven Soundtrack'}
+                      {nowPlaying ? nowPlaying.title : 'Nine Thou (Fairhaven Mix)'}
                     </div>
                     <div className="font-mono-num text-[9px] uppercase tracking-[0.14em] text-[#8A909E] truncate">
-                      {nowPlaying ? nowPlaying.artist : 'Ready'}
+                      {nowPlaying ? nowPlaying.artist : 'Styles of Beyond'}
                     </div>
                   </div>
                 </div>
-                {onSkipTrack && (
-                  <button
-                    type="button"
-                    onClick={onSkipTrack}
-                    className="px-2 py-1 border border-white/12 hover:border-[#F59E0B] font-mono-num text-[9px] font-bold uppercase tracking-[0.14em] text-[#F4F5F7] flex items-center gap-1 cursor-pointer shrink-0"
-                  >
-                    <SkipForward className="w-3 h-3 text-[#F59E0B]" />
-                    <span>NEXT</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-1 shrink-0">
+                  {onSelectTrack && playlist.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowTracks((prev) => !prev)}
+                      className={`px-2 py-1 border font-mono-num text-[9px] font-bold uppercase tracking-[0.14em] flex items-center gap-1 cursor-pointer ${
+                        showTracks
+                          ? 'border-[#F59E0B] text-[#F59E0B] bg-[#F59E0B]/10'
+                          : 'border-white/12 hover:border-[#F59E0B] text-[#F4F5F7]'
+                      }`}
+                    >
+                      <ListMusic className="w-3 h-3" />
+                      <span>LIST</span>
+                    </button>
+                  )}
+                  {onSkipTrack && (
+                    <button
+                      type="button"
+                      onClick={onSkipTrack}
+                      className="px-2 py-1 border border-white/12 hover:border-[#F59E0B] font-mono-num text-[9px] font-bold uppercase tracking-[0.14em] text-[#F4F5F7] flex items-center gap-1 cursor-pointer"
+                    >
+                      <SkipForward className="w-3 h-3 text-[#F59E0B]" />
+                      <span>NEXT</span>
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {showTracks && playlist.length > 0 && (
+                <div className="max-h-36 overflow-y-auto border border-white/10 bg-[#0B0C0E]/80 divide-y divide-white/[0.06]">
+                  {playlist.map((track) => {
+                    const active = nowPlaying?.id === track.id;
+                    return (
+                      <div
+                        key={track.id}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 ${
+                          active ? 'bg-[#E62E2D]/18 text-[#F4F5F7]' : 'text-[#F4F5F7]/80 hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectTrack?.(track.id)}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div className="text-[10px] font-semibold truncate">
+                            {track.isCustom ? '★ ' : ''}
+                            {track.title}
+                          </div>
+                          <div className="font-mono-num text-[8px] uppercase tracking-[0.12em] text-[#8A909E] truncate">
+                            {track.artist}
+                          </div>
+                        </button>
+                        {track.isCustom && onRemoveCustomSong && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveCustomSong(track.id)}
+                            className="p-1 text-[#8A909E] hover:text-[#E62E2D] cursor-pointer shrink-0"
+                            aria-label={`Remove ${track.title}`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {onUploadSong && (
                 <>
                   <input

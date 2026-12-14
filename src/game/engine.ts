@@ -2026,6 +2026,24 @@ export class MostWantedEngine {
     return track;
   }
 
+  public selectSoundtrackTrack(id: string): NowPlayingTrack {
+    this.sound.unlock();
+    const track = this.sound.selectTrack(id);
+    this.showBanner(`NOW PLAYING · ${track.title.toUpperCase()}`, 'amber', 2.4);
+    this.emitHudSnapshot();
+    return track;
+  }
+
+  public removeCustomSong(id: string): NowPlayingTrack {
+    const track = this.sound.removeCustomSong(id);
+    this.emitHudSnapshot();
+    return track;
+  }
+
+  public getPlaylist(): NowPlayingTrack[] {
+    return this.sound.getPlaylist();
+  }
+
   public setMusicMood(mood: MusicMood, forceFreshTrack = false) {
     this.sound.setMusicMood(mood, forceFreshTrack);
     this.emitHudSnapshot();
@@ -2110,7 +2128,7 @@ export class MostWantedEngine {
       }
       this.timeScale = 1.0;
     }
-    if (mode === 'garage' || mode === 'showroom' || mode === 'title' || mode === 'pinkSlipHandover') {
+    if (mode === 'garage' || mode === 'showroom' || mode === 'pinkSlipHandover') {
       this.sound.setMusicMood('garage', prevMode !== mode && mode === 'garage');
     } else if (mode === 'playing' && !this.currentRace && this.pursuitStage === 'none') {
       this.sound.setMusicMood('cruising', false);

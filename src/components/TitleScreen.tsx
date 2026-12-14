@@ -6,6 +6,7 @@ import {
   Compass,
   Film,
   Keyboard,
+  ListMusic,
   Map as MapIcon,
   Moon,
   Music,
@@ -13,6 +14,7 @@ import {
   SkipForward,
   Sparkles,
   Sun,
+  Trash2,
   Upload,
   Volume2,
   VolumeX,
@@ -48,9 +50,12 @@ interface TitleScreenProps {
   onOpenChallenges: () => void;
   onOpenMap: () => void;
   nowPlaying?: NowPlayingTrack | null;
+  playlist?: NowPlayingTrack[];
   muted?: boolean;
   onToggleMute?: () => void;
   onSkipTrack?: () => void;
+  onSelectTrack?: (id: string) => void;
+  onRemoveCustomSong?: (id: string) => void;
   onUploadSong?: (file: File) => void;
   onUiHover?: () => void;
   onUiConfirm?: () => void;
@@ -76,16 +81,25 @@ export function TitleScreen({
   onOpenChallenges,
   onOpenMap,
   nowPlaying = null,
+  playlist = [],
   muted = false,
   onToggleMute,
   onSkipTrack,
+  onSelectTrack,
+  onRemoveCustomSong,
   onUploadSong,
   onUiHover,
   onUiConfirm,
 }: TitleScreenProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [showControls, setShowControls] = useState(false);
+  const [showPlaylist, setShowPlaylist] = useState(false);
+  const [moodFilter, setMoodFilter] = useState<'all' | 'race' | 'pursuit' | 'cruising' | 'garage'>('all');
   const songInputRef = useRef<HTMLInputElement | null>(null);
+  const customSongs = playlist.filter((t) => t.isCustom);
+  const builtInSongs = playlist.filter(
+    (t) => !t.isCustom && (moodFilter === 'all' || t.mood === moodFilter),
+  );
 
   const activeCar = getActiveCar(career);
   const stats = getComputedCarStats(activeSpec, activeCar.upgrades);
@@ -430,75 +444,250 @@ export function TitleScreen({
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-2.5 pointer-events-auto">
-          {/* Lobby Soundtrack + Custom Song Uploader */}
+          {/* Lobby Soundtrack + Track Picker + Custom Song Uploader */}
           {(nowPlaying || onUploadSong) && (
-            <div className="glass-panel chamfer-4 px-3 py-1.5 flex items-center gap-2.5 text-[10px] font-mono-num">
-              <Music className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
-              <div className="min-w-0 max-w-[190px] sm:max-w-[230px]">
-                <div className="text-[11px] font-semibold text-[#F4F5F7] truncate leading-tight">
-                  {nowPlaying ? nowPlaying.title : 'Fairhaven Soundtrack'}
+            <div className="relative">
+              {showPlaylist && (
+                <div className="absolute right-0 bottom-full mb-2.5 w-[330px] sm:w-[376px] glass-panel-dense corner-brackets chamfer-6 overflow-hidden shadow-2xl animate-slide-up">
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+                    <div>
+                      <div className="font-mono-num text-[9px] uppercase tracking-[0.22em] text-[#F59E0B]">
+                        FAIRHAVEN AUDIO DECK · {playlist.length} TRACKS
+                      </div>
+                      <div className="font-display font-bold text-lg uppercase tracking-[0.06em] text-[#F4F5F7] leading-tight">
+                        SOUNDTRACK &amp; CUSTOM SONGS
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowPlaylist(false)}
+                      className="p-1.5 border border-white/10 hover:border-white/30 text-[#8A909E] hover:text-[#F4F5F7] transition-colors cursor-pointer"
+                      aria-label="Close Soundtrack Picker"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Custom Uploaded Songs (Persisted Locally in Browser) */}
+                  <div className="px-4 py-2.5 border-b border-white/10 bg-white/[0.02]">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="font-mono-num text-[9px] uppercase tracking-[0.2em] text-[#F59E0B]">
+                        YOUR UPLOADED SONGS ({customSongs.length})
+                      </span>
+                      {onUploadSong && (
+                        <button
+                          type="button"
+                          onClick={() => songInputRef.current?.click()}
+                          className="font-mono-num text-[9px] font-bold uppercase tracking-[0.14em] text-[#E62E2D] hover:text-[#F4F5F7] flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <Upload className="w-3 h-3" />
+                          <span>UPLOAD MP3 / WAV</span>
+                        </button>
+                      )}
+                    </div>
+                    {customSongs.length === 0 ? (
+                      <p className="text-[11px] text-[#8A909E] leading-snug">
+                        Upload your own MP3, WAV, OGG, or M4A track. Uploaded songs stay saved automatically across reloads.
+                      </p>
+                    ) : (
+                      <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
+                        {customSongs.map((track) => {
+                          const active = nowPlaying?.id === track.id;
+                          return (
+                            <div
+                              key={track.id}
+                              className={`flex items-center justify-between gap-2 px-2.5 py-1.5 border transition-colors ${
+                                active
+                                  ? 'bg-[#E62E2D]/18 border-[#E62E2D]/60 text-[#F4F5F7]'
+                                  : 'bg-white/[0.03] border-white/10 text-[#F4F5F7]/85 hover:border-white/25'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onUiConfirm?.();
+                                  onSelectTrack?.(track.id);
+                                }}
+                                className="min-w-0 flex-1 text-left cursor-pointer"
+                              >
+                                <div className="text-[11px] font-bold truncate leading-tight">
+                                  {track.title}
+                                </div>
+                                <div className="font-mono-num text-[9px] uppercase tracking-[0.14em] text-[#F59E0B]">
+                                  SAVED CUSTOM · {track.durationLabel}
+                                </div>
+                              </button>
+                              {onRemoveCustomSong && (
+                                <button
+                                  type="button"
+                                  onClick={() => onRemoveCustomSong(track.id)}
+                                  title="Remove custom song"
+                                  className="p-1 text-[#8A909E] hover:text-[#E62E2D] transition-colors cursor-pointer shrink-0"
+                                  aria-label={`Remove ${track.title}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Built-In 28-Track Fairhaven Soundtrack Filter & List */}
+                  <div className="px-4 pt-2.5 pb-1.5 flex items-center gap-1 border-b border-white/10">
+                    {(['all', 'race', 'pursuit', 'cruising', 'garage'] as const).map((m) => {
+                      const active = moodFilter === m;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setMoodFilter(m)}
+                          className={`px-2 py-1 font-mono-num text-[9px] uppercase tracking-[0.14em] transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#E62E2D] text-[#F4F5F7] font-bold'
+                              : 'text-[#8A909E] hover:text-[#F4F5F7] hover:bg-white/[0.05]'
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="max-h-56 overflow-y-auto divide-y divide-white/[0.06]">
+                    {builtInSongs.map((track) => {
+                      const active = nowPlaying?.id === track.id;
+                      return (
+                        <button
+                          key={track.id}
+                          type="button"
+                          onClick={() => {
+                            onUiConfirm?.();
+                            onSelectTrack?.(track.id);
+                          }}
+                          className={`w-full px-4 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#E62E2D]/16 text-[#F4F5F7]'
+                              : 'hover:bg-white/[0.04] text-[#F4F5F7]/85'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-semibold truncate leading-tight flex items-center gap-1.5">
+                              {active && <span className="text-[#E62E2D] font-mono-num">▶</span>}
+                              <span className="truncate">{track.title}</span>
+                            </div>
+                            <div className="font-mono-num text-[9px] uppercase tracking-[0.12em] text-[#8A909E] truncate">
+                              {track.artist} · {track.mood} · {track.bpm} BPM
+                            </div>
+                          </div>
+                          <span className="font-mono-num text-[10px] text-[#8A909E] shrink-0">
+                            {track.durationLabel}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A909E] truncate">
-                  {nowPlaying ? nowPlaying.artist : 'Ready'}
-                </div>
-              </div>
-              {onSkipTrack && (
+              )}
+
+              <div className="glass-panel chamfer-4 px-3 py-1.5 flex items-center gap-2 text-[10px] font-mono-num">
                 <button
                   type="button"
                   onClick={() => {
                     onUiConfirm?.();
-                    onSkipTrack();
+                    setShowPlaylist((prev) => !prev);
                   }}
-                  title="Skip Track (N)"
-                  className="px-2 py-1 border border-white/12 hover:border-[#F59E0B] text-[#F4F5F7] hover:text-[#F59E0B] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1"
+                  title="Open Soundtrack & Custom Songs List"
+                  className="flex items-center gap-2.5 min-w-0 max-w-[180px] sm:max-w-[220px] text-left hover:opacity-90 transition-opacity cursor-pointer"
                 >
-                  <SkipForward className="w-3 h-3" />
-                  <span>NEXT</span>
+                  <Music className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-[#F4F5F7] truncate leading-tight">
+                      {nowPlaying ? nowPlaying.title : 'Nine Thou (Fairhaven Mix)'}
+                    </div>
+                    <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A909E] truncate">
+                      {nowPlaying ? nowPlaying.artist : 'Styles of Beyond'}
+                    </div>
+                  </div>
                 </button>
-              )}
-              {onToggleMute && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onToggleMute();
-                  }}
-                  title={muted ? 'Unmute Audio (M)' : 'Mute Audio (M)'}
-                  className="p-1.5 border border-white/12 hover:border-white/30 text-[#F4F5F7] transition-colors cursor-pointer"
-                  aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-                >
-                  {muted ? (
-                    <VolumeX className="w-3.5 h-3.5 text-[#E62E2D]" />
-                  ) : (
-                    <Volume2 className="w-3.5 h-3.5 text-[#F4F5F7]" />
-                  )}
-                </button>
-              )}
-              {onUploadSong && (
-                <>
-                  <input
-                    ref={songInputRef}
-                    type="file"
-                    accept="audio/*,.mp3,.wav,.ogg,.m4a"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        onUploadSong(file);
-                      }
-                      e.target.value = '';
-                    }}
-                  />
+                {onSelectTrack && (
                   <button
                     type="button"
-                    onClick={() => songInputRef.current?.click()}
-                    title="Upload your own MP3, WAV, OGG, or M4A song"
-                    className="px-2.5 py-1 bg-[#E62E2D]/90 hover:bg-[#E62E2D] text-[#F4F5F7] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1"
+                    onClick={() => {
+                      onUiConfirm?.();
+                      setShowPlaylist((prev) => !prev);
+                    }}
+                    title="Browse Soundtrack & Custom Songs"
+                    className={`px-2 py-1 border transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1 ${
+                      showPlaylist
+                        ? 'border-[#F59E0B] text-[#F59E0B] bg-[#F59E0B]/10'
+                        : 'border-white/12 hover:border-[#F59E0B] text-[#F4F5F7] hover:text-[#F59E0B]'
+                    }`}
                   >
-                    <Upload className="w-3 h-3" />
-                    <span>ADD SONG</span>
+                    <ListMusic className="w-3 h-3" />
+                    <span>TRACKS</span>
                   </button>
-                </>
-              )}
+                )}
+                {onSkipTrack && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUiConfirm?.();
+                      onSkipTrack();
+                    }}
+                    title="Skip Track (N)"
+                    className="px-2 py-1 border border-white/12 hover:border-[#F59E0B] text-[#F4F5F7] hover:text-[#F59E0B] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1"
+                  >
+                    <SkipForward className="w-3 h-3" />
+                    <span>NEXT</span>
+                  </button>
+                )}
+                {onToggleMute && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleMute();
+                    }}
+                    title={muted ? 'Unmute Audio (M)' : 'Mute Audio (M)'}
+                    className="p-1.5 border border-white/12 hover:border-white/30 text-[#F4F5F7] transition-colors cursor-pointer"
+                    aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+                  >
+                    {muted ? (
+                      <VolumeX className="w-3.5 h-3.5 text-[#E62E2D]" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 text-[#F4F5F7]" />
+                    )}
+                  </button>
+                )}
+                {onUploadSong && (
+                  <>
+                    <input
+                      ref={songInputRef}
+                      type="file"
+                      accept="audio/*,.mp3,.wav,.ogg,.m4a"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          onUploadSong(file);
+                        }
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => songInputRef.current?.click()}
+                      title="Upload your own MP3, WAV, OGG, or M4A song"
+                      className="px-2.5 py-1 bg-[#E62E2D]/90 hover:bg-[#E62E2D] text-[#F4F5F7] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>ADD SONG</span>
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           )}
 

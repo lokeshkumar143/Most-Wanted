@@ -22,7 +22,7 @@ export interface RivalRapSheet {
 
 export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
   1: {
-    caseNumber: 'RPD-BL-001',
+    caseNumber: 'FPD-BL-001',
     infractions: 142,
     heatRating: 'CONDITION 5 · EXTREME',
     arrests: 4,
@@ -31,7 +31,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     photoUrl: razorPortrait,
   },
   2: {
-    caseNumber: 'RPD-BL-002',
+    caseNumber: 'FPD-BL-002',
     infractions: 118,
     heatRating: 'CONDITION 5 · HIGH',
     arrests: 2,
@@ -39,7 +39,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Rarely makes driving errors. Evaded 14 spike-strip deployments along Highway 99.',
   },
   3: {
-    caseNumber: 'RPD-BL-003',
+    caseNumber: 'FPD-BL-003',
     infractions: 109,
     heatRating: 'CONDITION 4 · HIGH',
     arrests: 6,
@@ -47,7 +47,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Extremely hostile to unmarked units. Approaches roadblocks at full throttle.',
   },
   4: {
-    caseNumber: 'RPD-BL-004',
+    caseNumber: 'FPD-BL-004',
     infractions: 97,
     heatRating: 'CONDITION 4 · HIGH',
     arrests: 1,
@@ -55,7 +55,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Suspected coordinator of downtown underground wagers. Uses underground parking decks to drop choppers.',
   },
   5: {
-    caseNumber: 'RPD-BL-005',
+    caseNumber: 'FPD-BL-005',
     infractions: 88,
     heatRating: 'CONDITION 4 · ELEVATED',
     arrests: 0,
@@ -63,7 +63,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Zero prior convictions. Keeps a spotless tuning bay near Rosewood campus.',
   },
   6: {
-    caseNumber: 'RPD-BL-006',
+    caseNumber: 'FPD-BL-006',
     infractions: 84,
     heatRating: 'CONDITION 4 · ELEVATED',
     arrests: 3,
@@ -71,7 +71,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Uses heavy torque launches from dockyard meets to outrun cruisers before backup arrives.',
   },
   7: {
-    caseNumber: 'RPD-BL-007',
+    caseNumber: 'FPD-BL-007',
     infractions: 76,
     heatRating: 'CONDITION 3 · ELEVATED',
     arrests: 2,
@@ -79,7 +79,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Frequents the riverfront industrial corridor after midnight.',
   },
   8: {
-    caseNumber: 'RPD-BL-008',
+    caseNumber: 'FPD-BL-008',
     infractions: 71,
     heatRating: 'CONDITION 3 · ELEVATED',
     arrests: 1,
@@ -87,7 +87,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Known for spotless paintwork and high-dollar side bets around Gray Point.',
   },
   9: {
-    caseNumber: 'RPD-BL-009',
+    caseNumber: 'FPD-BL-009',
     infractions: 65,
     heatRating: 'CONDITION 3 · MODERATE',
     arrests: 2,
@@ -95,7 +95,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Most active during rainstorms when patrol traction is compromised.',
   },
   10: {
-    caseNumber: 'RPD-BL-010',
+    caseNumber: 'FPD-BL-010',
     infractions: 59,
     heatRating: 'CONDITION 3 · MODERATE',
     arrests: 3,
@@ -103,7 +103,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Recorded 192 MPH past Camden automated speed cameras on three consecutive nights.',
   },
   11: {
-    caseNumber: 'RPD-BL-011',
+    caseNumber: 'FPD-BL-011',
     infractions: 52,
     heatRating: 'CONDITION 2 · MODERATE',
     arrests: 1,
@@ -111,7 +111,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Uses narrow dock container lanes that patrol SUVs cannot clear.',
   },
   12: {
-    caseNumber: 'RPD-BL-012',
+    caseNumber: 'FPD-BL-012',
     infractions: 47,
     heatRating: 'CONDITION 2 · MODERATE',
     arrests: 1,
@@ -119,7 +119,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Works out of an independent Camden import shop; frequently swaps plates.',
   },
   13: {
-    caseNumber: 'RPD-BL-013',
+    caseNumber: 'FPD-BL-013',
     infractions: 41,
     heatRating: 'CONDITION 2 · MODERATE',
     arrests: 2,
@@ -127,7 +127,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Aggressive lane changer; multiple reckless endangerment citations on file.',
   },
   14: {
-    caseNumber: 'RPD-BL-014',
+    caseNumber: 'FPD-BL-014',
     infractions: 36,
     heatRating: 'CONDITION 1 · WATCHLIST',
     arrests: 0,
@@ -135,7 +135,7 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
     policeNote: 'Disciplined young racer climbing fast through local Rosewood meets.',
   },
   15: {
-    caseNumber: 'RPD-BL-015',
+    caseNumber: 'FPD-BL-015',
     infractions: 29,
     heatRating: 'CONDITION 1 · ACTIVE TARGET',
     arrests: 1,
@@ -148,12 +148,12 @@ export const RIVAL_RAP_SHEETS: Record<number, RivalRapSheet> = {
 export function getRivalRapSheet(rank: number): RivalRapSheet {
   return (
     RIVAL_RAP_SHEETS[rank] || {
-      caseNumber: `RPD-BL-${String(rank).padStart(3, '0')}`,
+      caseNumber: `FPD-BL-${String(rank).padStart(3, '0')}`,
       infractions: 25 + (16 - rank) * 6,
       heatRating: rank <= 5 ? 'CONDITION 4 · HIGH' : 'CONDITION 2 · ACTIVE',
       arrests: 1,
       specialty: 'Underground Street Racing',
-      policeNote: 'Active Rockport street racing suspect on Highway Task Force watchlist.',
+      policeNote: 'Active Fairhaven City street racing suspect on Highway Task Force watchlist.',
     }
   );
 }

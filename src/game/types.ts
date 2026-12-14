@@ -46,8 +46,8 @@ export type MusicMood = 'race' | 'pursuit' | 'cruising' | 'garage';
 
 export interface NowPlayingTrack {
   id: string;
-  index: number; // 1..28
-  total: number; // 28
+  index: number; // 1..28+
+  total: number; // 28+
   title: string;
   artist: string;
   mood: MusicMood;
@@ -55,6 +55,7 @@ export interface NowPlayingTrack {
   startSec: number;
   endSec: number;
   durationLabel: string;
+  isCustom?: boolean;
 }
 
 export type BodyStyle = 'hatch' | 'coupe' | 'muscle' | 'tuner' | 'exotic' | 'gtr';
