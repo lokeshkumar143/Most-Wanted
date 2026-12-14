@@ -77,23 +77,23 @@ const MostWantedGradeShader = {
         col = vec3(rCh, gCh, bCh);
       }
 
-      // 3. NFS Most Wanted color grade: warm sodium-amber highlights, cool teal shadows
+      // 3. Fairhaven AAA Motorsport color grade: obsidian teal shadows, warm amber highlights
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      float shadowW = 1.0 - smoothstep(0.04, 0.45, luma);
-      float highW = smoothstep(0.32, 1.35, luma);
+      float shadowW = 1.0 - smoothstep(0.03, 0.44, luma);
+      float highW = smoothstep(0.30, 1.30, luma);
 
-      vec3 tealShadow = mix(vec3(0.92, 0.99, 1.06), vec3(0.86, 0.98, 1.10), uNightFactor);
-      vec3 warmHigh = mix(vec3(1.06, 1.01, 0.92), vec3(1.08, 0.99, 0.90), uNightFactor);
-      col *= mix(vec3(1.0), tealShadow, shadowW * 0.55);
-      col *= mix(vec3(1.0), warmHigh, highW * 0.48);
+      vec3 tealShadow = mix(vec3(0.89, 0.98, 1.08), vec3(0.82, 0.96, 1.14), uNightFactor);
+      vec3 warmHigh = mix(vec3(1.08, 1.01, 0.91), vec3(1.11, 0.98, 0.88), uNightFactor);
+      col *= mix(vec3(1.0), tealShadow, shadowW * 0.62);
+      col *= mix(vec3(1.0), warmHigh, highW * 0.54);
 
-      // Gentle contrast punch (keeps linear HDR highlights intact for OutputPass ACES)
+      // Punchy S-curve cinema contrast while preserving HDR bloom highlights
       col = max(col, vec3(0.0));
-      col = mix(col, pow(col + vec3(0.0001), vec3(1.04)), 0.45);
+      col = mix(col, pow(col + vec3(0.0001), vec3(1.06)), 0.52);
 
-      // 4. Nitro blue peripheral rush tint
-      float nitroEdge = uNitroFactor * smoothstep(0.24, 0.92, r);
-      col += vec3(0.04, 0.24, 0.62) * nitroEdge * 0.42;
+      // 4. Nitro electric-cyan peripheral rush tint
+      float nitroEdge = uNitroFactor * smoothstep(0.22, 0.92, r);
+      col += vec3(0.05, 0.34, 0.74) * nitroEdge * 0.48;
 
       // 5. Collision / barricade impact flash
       if (uImpactFlash > 0.001) {
@@ -182,28 +182,30 @@ export function buildDuskCityEnvironment(renderer: THREE.WebGLRenderer): THREE.T
     envScene.add(m);
   }
 
-  // 3. Bright overhead & roadside street-lamp light boxes (warm sodium + cool xenon strips)
+  // 3. Bright overhead & roadside street-lamp light boxes (warm sodium + crisp xenon + neon cyan strips)
   const lampGeo = new THREE.BoxGeometry(1, 1, 1);
-  const sodiumLampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.4, 2.35, 0.95) });
-  const coolLampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 3.3, 4.4) });
-  const neonCyanMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 2.8, 3.8) });
-  disposables.push(lampGeo, sodiumLampMat, coolLampMat, neonCyanMat);
+  const sodiumLampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5.6, 2.85, 1.05) });
+  const coolLampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 4.2, 5.4) });
+  const neonCyanMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.65, 3.6, 4.8) });
+  const crimsonAccentMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.2, 0.55, 0.45) });
+  disposables.push(lampGeo, sodiumLampMat, coolLampMat, neonCyanMat, crimsonAccentMat);
 
-  // Overhead highway light-box corridor for long hood/roof reflections
+  // Overhead highway & commercial studio light-box corridor for crisp hood/roof clearcoat reflections
   for (let i = -3; i <= 3; i++) {
-    const lamp = new THREE.Mesh(lampGeo, i % 2 === 0 ? sodiumLampMat : coolLampMat);
-    lamp.scale.set(1.6, 0.35, 3.2);
-    lamp.position.set(i * 4.5, 13.5, i % 2 === 0 ? -9.5 : 9.5);
+    const lamp = new THREE.Mesh(lampGeo, i % 2 === 0 ? coolLampMat : sodiumLampMat);
+    lamp.scale.set(2.1, 0.35, 3.8);
+    lamp.position.set(i * 4.5, 13.0, i % 2 === 0 ? -8.5 : 8.5);
     envScene.add(lamp);
   }
 
-  // Horizon sodium streetlamp ring + subtle cyan billboard accents
+  // Horizon sodium streetlamp ring + cyan/crimson urban reflection accents
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2 + 0.18;
-    const isAccent = i % 4 === 1;
-    const lamp = new THREE.Mesh(lampGeo, isAccent ? neonCyanMat : sodiumLampMat);
-    lamp.scale.set(isAccent ? 3.8 : 1.9, isAccent ? 1.6 : 0.75, 0.45);
-    lamp.position.set(Math.cos(a) * 26, isAccent ? 5.2 : 6.4, Math.sin(a) * 26);
+    const mat = i % 4 === 1 ? neonCyanMat : i % 6 === 3 ? crimsonAccentMat : sodiumLampMat;
+    const isAccent = mat !== sodiumLampMat;
+    const lamp = new THREE.Mesh(lampGeo, mat);
+    lamp.scale.set(isAccent ? 4.2 : 2.1, isAccent ? 1.8 : 0.85, 0.45);
+    lamp.position.set(Math.cos(a) * 25, isAccent ? 5.0 : 6.4, Math.sin(a) * 25);
     lamp.lookAt(0, lamp.position.y, 0);
     envScene.add(lamp);
   }
@@ -277,10 +279,10 @@ export class PostFxPipeline {
 
     const night = THREE.MathUtils.clamp(params.nightFactor, 0, 1);
 
-    // Dynamic day/night bloom: low strength & high threshold in bright day so sun glare on asphalt doesn't blow out
-    this.bloomPass.strength = THREE.MathUtils.lerp(0.09, 0.4, night);
-    this.bloomPass.threshold = THREE.MathUtils.lerp(2.4, 0.9, night);
-    this.bloomPass.radius = THREE.MathUtils.lerp(0.32, 0.52, night);
+    // Dynamic day/twilight/night bloom: luminous xenon headlights, taillights, police lightbars & N2O flames
+    this.bloomPass.strength = THREE.MathUtils.lerp(0.22, 0.56, night);
+    this.bloomPass.threshold = THREE.MathUtils.lerp(1.32, 0.72, night);
+    this.bloomPass.radius = THREE.MathUtils.lerp(0.42, 0.64, night);
 
     const targetSpeed = THREE.MathUtils.clamp((params.speedKmh - 105) / 195, 0, 1);
     this.smoothSpeed = THREE.MathUtils.damp(this.smoothSpeed, targetSpeed, 6.5, dt);

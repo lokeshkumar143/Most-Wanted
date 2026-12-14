@@ -4182,7 +4182,43 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
             const topH = biome === 'downtown' ? 12 + r2 * 22 : 3.5;
             const crown = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.58, topH, bd * 0.58), wallMat);
             crown.position.y = bh + topH * 0.5;
+            crown.castShadow = true;
+            crown.receiveShadow = true;
             bGroup.add(crown);
+
+            // Extruded 3D Architectural Relief: cornice ledges & corner vertical pilasters so towers never look flat!
+            const corniceLedge = new THREE.Mesh(
+              new THREE.BoxGeometry(bw + 1.15, 1.05, bd + 1.15),
+              plinthMat,
+            );
+            corniceLedge.position.y = bh - 0.15;
+            bGroup.add(corniceLedge);
+
+            if (biome === 'downtown' || biome === 'camden') {
+              const podiumLedge = new THREE.Mesh(
+                new THREE.BoxGeometry(bw + 0.95, 0.85, bd + 0.95),
+                plinthMat,
+              );
+              podiumLedge.position.y = 6.4;
+              bGroup.add(podiumLedge);
+
+              if (biome === 'downtown' && bh > 80) {
+                const midLedge = new THREE.Mesh(
+                  new THREE.BoxGeometry(bw + 0.8, 0.9, bd + 0.8),
+                  plinthMat,
+                );
+                midLedge.position.y = bh * 0.52;
+                bGroup.add(midLedge);
+
+                // Street-facing vertical architectural stone/steel pilasters creating real 3D window-bay depth
+                const pilasterGeo = new THREE.BoxGeometry(0.68, bh - 2.0, 0.78);
+                for (const pzOff of [-bd * 0.44, 0, bd * 0.44]) {
+                  const pilaster = new THREE.Mesh(pilasterGeo, plinthMat);
+                  pilaster.position.set(side * (bw * 0.5 + 0.18), bh * 0.5, pzOff);
+                  bGroup.add(pilaster);
+                }
+              }
+            }
 
             if (biome === 'downtown' && bh > 115) {
               const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.7, 24, 6), metalRailMat);

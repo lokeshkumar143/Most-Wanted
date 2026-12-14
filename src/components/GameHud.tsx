@@ -2676,22 +2676,29 @@ export function GameHud({
                 </div>
               )}
 
-              {/* Digital Motorsport Cluster + Vertical Nitrous Pressure Bar */}
+              {/* AAA Swept Digital RPM Tachometer Arc + Electric Cyan N2O Pressure Bar */}
               <div className="flex items-stretch gap-2">
-                {/* Main Angled RPM / Speed / Gear Unit */}
+                {/* Main Swept RPM Arc / Speed / Gear Unit */}
                 <div
-                  className="glass-panel-dense corner-brackets chamfer-6 px-4 py-3.5 w-[236px] flex flex-col justify-between transition-colors duration-75"
+                  className="glass-panel-dense corner-brackets chamfer-6 px-3.5 pt-2.5 pb-3 w-[252px] flex flex-col justify-between transition-colors duration-75"
                   style={{
                     borderColor: redlineFlash
                       ? '#E62E2D'
+                      : hud.nitrousActive
+                        ? 'rgba(56, 189, 248, 0.72)'
+                        : nearRedline
+                          ? 'rgba(230, 46, 45, 0.55)'
+                          : 'rgba(255, 255, 255, 0.12)',
+                    boxShadow: hud.nitrousActive
+                      ? '0 0 24px rgba(56, 189, 248, 0.18)'
                       : nearRedline
-                        ? 'rgba(230, 46, 45, 0.55)'
-                        : 'rgba(255, 255, 255, 0.1)',
+                        ? '0 0 22px rgba(230, 46, 45, 0.22)'
+                        : undefined,
                   }}
                 >
-                  {/* Angled Segmented RPM Tachometer Bar */}
-                  <div>
-                    <div className="flex items-baseline justify-between mb-1.5">
+                  {/* Curved Segmented Motorsport RPM Tachometer Arc */}
+                  <div className="relative">
+                    <div className="flex items-center justify-between mb-0.5 px-0.5">
                       <div className="flex items-center gap-1.5">
                         <BrandLogo brand={activeSpec.brand} size={13} />
                         <span className="font-mono-num text-[9px] uppercase tracking-[0.16em] text-[#8A909E]">
@@ -2707,43 +2714,95 @@ export function GameHud({
                       </span>
                     </div>
 
-                    <div className="flex items-end gap-[2.5px] h-7">
+                    <svg
+                      viewBox="0 0 224 72"
+                      className="w-full h-[64px] overflow-visible"
+                      aria-hidden="true"
+                    >
                       {Array.from({ length: totalRpmBars }).map((_, i) => {
                         const frac = i / (totalRpmBars - 1);
                         const lit = i < litRpmBars;
                         const isRed = frac >= 0.8;
                         const isAmb = frac >= 0.62 && frac < 0.8;
-                        const hPct = 42 + frac * 58;
+                        const startDeg = -168 + (i / totalRpmBars) * 156;
+                        const endDeg = startDeg + (156 / totalRpmBars) * 0.72;
+                        const rad1 = (startDeg * Math.PI) / 180;
+                        const rad2 = (endDeg * Math.PI) / 180;
+                        const cx = 112;
+                        const cy = 104;
+                        const rOut = 96;
+                        const rIn = 80 - frac * 3;
+                        const x1 = cx + Math.cos(rad1) * rOut;
+                        const y1 = cy + Math.sin(rad1) * rOut;
+                        const x2 = cx + Math.cos(rad2) * rOut;
+                        const y2 = cy + Math.sin(rad2) * rOut;
+                        const x3 = cx + Math.cos(rad2) * rIn;
+                        const y3 = cy + Math.sin(rad2) * rIn;
+                        const x4 = cx + Math.cos(rad1) * rIn;
+                        const y4 = cy + Math.sin(rad1) * rIn;
+
                         const fill = !lit
                           ? isRed
                             ? 'rgba(230, 46, 45, 0.22)'
-                            : 'rgba(255, 255, 255, 0.1)'
+                            : isAmb
+                              ? 'rgba(245, 158, 11, 0.16)'
+                              : 'rgba(255, 255, 255, 0.11)'
                           : isRed
                             ? redlineFlash
                               ? '#F4F5F7'
                               : '#E62E2D'
                             : isAmb
                               ? '#F59E0B'
-                              : '#F4F5F7';
+                              : hud.nitrousActive
+                                ? '#38BDF8'
+                                : '#F4F5F7';
+
                         return (
-                          <div
+                          <polygon
                             key={i}
-                            className="flex-1 transition-colors duration-75"
-                            style={{
-                              height: `${hPct}%`,
-                              backgroundColor: fill,
-                              transform: 'skewX(-12deg)',
-                            }}
+                            points={`${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)} ${x3.toFixed(1)},${y3.toFixed(1)} ${x4.toFixed(1)},${y4.toFixed(1)}`}
+                            fill={fill}
+                            style={
+                              lit && (isRed || isAmb || hud.nitrousActive)
+                                ? {
+                                    filter: isRed
+                                      ? 'drop-shadow(0 0 4px rgba(230,46,45,0.85))'
+                                      : isAmb
+                                        ? 'drop-shadow(0 0 3px rgba(245,158,11,0.7))'
+                                        : 'drop-shadow(0 0 4px rgba(56,189,248,0.8))',
+                                  }
+                                : undefined
+                            }
                           />
                         );
                       })}
-                    </div>
+                      {/* Clean RPM Scale Markers inside arc */}
+                      <text x="20" y="66" fill="#8A909E" fontSize="7.5" fontFamily="monospace">
+                        1
+                      </text>
+                      <text x="64" y="34" fill="#8A909E" fontSize="7.5" fontFamily="monospace">
+                        4
+                      </text>
+                      <text x="148" y="34" fill="#F59E0B" fontSize="7.5" fontFamily="monospace">
+                        6
+                      </text>
+                      <text x="196" y="66" fill="#E62E2D" fontSize="7.5" fontWeight="bold" fontFamily="monospace">
+                        8
+                      </text>
+                    </svg>
                   </div>
 
-                  {/* Speed Readout + Gear Indicator */}
-                  <div className="mt-3 pt-2.5 border-t border-white/10 flex items-end justify-between gap-2">
+                  {/* Speed Readout + Gear Indicator tucked cleanly beneath RPM arc */}
+                  <div className="-mt-4 pt-1.5 flex items-end justify-between gap-2">
                     <div>
-                      <div className="font-mono-num font-bold text-[44px] leading-[0.86] tracking-[-0.03em] text-[#F4F5F7]">
+                      <div
+                        className="font-mono-num font-bold text-[46px] leading-[0.84] tracking-[-0.03em] text-[#F4F5F7]"
+                        style={{
+                          textShadow: hud.nitrousActive
+                            ? '0 0 18px rgba(56, 189, 248, 0.55)'
+                            : '0 2px 14px rgba(0, 0, 0, 0.65)',
+                        }}
+                      >
                         {String(displaySpeed).padStart(3, '0')}
                       </div>
                       <button
@@ -2752,7 +2811,9 @@ export function GameHud({
                         title="Click to toggle KM/H / MPH"
                         className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-mono-num uppercase tracking-[0.2em] text-[#8A909E] hover:text-[#F4F5F7] transition-colors cursor-pointer"
                       >
-                        <span>{speedUnit === 'kmh' ? 'KM/H' : 'MPH'}</span>
+                        <span className="text-[#F4F5F7]/85 font-semibold">
+                          {speedUnit === 'kmh' ? 'KM/H' : 'MPH'}
+                        </span>
                         <span className="text-white/20">·</span>
                         <span className={hud.speedbreakerActive ? 'text-[#F59E0B] font-bold' : 'text-[#F59E0B]'}>
                           FOCUS {focusPct}% [X]
@@ -2778,7 +2839,7 @@ export function GameHud({
                               : shiftFlash > 0.25
                                 ? '#0B0C0E'
                                 : '#F4F5F7',
-                          border: '1px solid rgba(255,255,255,0.14)',
+                          border: '1px solid rgba(255,255,255,0.16)',
                           transform: shiftFlash > 0.25 ? 'scale(1.06)' : 'scale(1)',
                         }}
                       >
@@ -2788,34 +2849,54 @@ export function GameHud({
                   </div>
 
                   {/* Minimal Speedbreaker Focus Hairline */}
-                  <div className="mt-2 h-[2px] w-full bg-white/10">
+                  <div className="mt-2 h-[2.5px] w-full bg-white/10">
                     <div
                       className="h-full bg-[#F59E0B] transition-[width] duration-75"
-                      style={{ width: `${focusPct}%` }}
+                      style={{
+                        width: `${focusPct}%`,
+                        boxShadow: hud.speedbreakerActive ? '0 0 10px rgba(245,158,11,0.85)' : undefined,
+                      }}
                     />
                   </div>
                 </div>
 
-                {/* Vertical Nitrous (N2O) Pressure Bar alongside cluster */}
-                <div className="glass-panel-dense chamfer-4 w-8 px-1.5 py-2.5 flex flex-col items-center justify-between">
+                {/* Vertical Electric Cyan Nitrous (N2O) Pressure Bar alongside cluster */}
+                <div
+                  className="glass-panel-dense chamfer-4 w-9 px-1.5 py-2.5 flex flex-col items-center justify-between transition-colors"
+                  style={{
+                    borderColor: hud.nitrousActive
+                      ? 'rgba(56, 189, 248, 0.8)'
+                      : 'rgba(255, 255, 255, 0.12)',
+                    boxShadow: hud.nitrousActive ? '0 0 18px rgba(56, 189, 248, 0.35)' : undefined,
+                  }}
+                >
                   <Zap
-                    className={`w-3 h-3 shrink-0 ${
-                      n2oPct > 15 ? 'text-[#E62E2D] fill-[#E62E2D]' : 'text-[#8A909E]'
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      hud.nitrousActive
+                        ? 'text-[#7DD3FC] fill-[#38BDF8]'
+                        : n2oPct > 15
+                          ? 'text-[#38BDF8] fill-[#38BDF8]'
+                          : 'text-[#8A909E]'
                     }`}
                   />
-                  <div className="relative my-1.5 w-2 flex-1 bg-white/10 overflow-hidden flex flex-col justify-end">
+                  <div className="relative my-1.5 w-2.5 flex-1 bg-white/10 overflow-hidden flex flex-col justify-end">
                     <div
                       className="w-full transition-[height] duration-75"
                       style={{
                         height: `${n2oPct}%`,
                         background:
-                          n2oPct > 25
-                            ? 'linear-gradient(180deg, #F59E0B 0%, #E62E2D 100%)'
-                            : '#8A909E',
+                          n2oPct > 18
+                            ? 'linear-gradient(180deg, #BAE6FD 0%, #38BDF8 45%, #0284C7 100%)'
+                            : '#64748B',
+                        boxShadow: hud.nitrousActive
+                          ? '0 0 12px rgba(56, 189, 248, 0.95)'
+                          : n2oPct > 25
+                            ? '0 0 6px rgba(56, 189, 248, 0.55)'
+                            : undefined,
                       }}
                     />
                   </div>
-                  <span className="font-mono-num text-[8px] font-bold tracking-[0.06em] text-[#F4F5F7]">
+                  <span className="font-mono-num text-[8px] font-bold tracking-[0.06em] text-[#38BDF8]">
                     N2O
                   </span>
                 </div>

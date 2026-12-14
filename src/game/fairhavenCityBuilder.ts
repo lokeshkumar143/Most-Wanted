@@ -175,8 +175,11 @@ export function buildFairhavenCityUpgrades(
     // Concrete box-girder highway deck crossing perpendicular above Downtown avenue
     const deck = new THREE.Mesh(new THREE.BoxGeometry(deckSpan, 1.85, 16.5), concreteDeckMat);
     deck.position.set(0, deckH, 0);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
     const roadTop = new THREE.Mesh(new THREE.BoxGeometry(deckSpan - 0.5, 0.16, 14.2), darkAsphaltMat);
     roadTop.position.set(0, deckH + 0.96, 0);
+    roadTop.receiveShadow = true;
     const median = new THREE.Mesh(new THREE.BoxGeometry(deckSpan - 1, 0.95, 0.72), concretePierMat);
     median.position.set(0, deckH + 1.45, 0);
     overpassG.add(deck, roadTop, median);
@@ -185,6 +188,7 @@ export function buildFairhavenCityUpgrades(
     for (const zSide of [-1, 1]) {
       const parapet = new THREE.Mesh(new THREE.BoxGeometry(deckSpan, 1.3, 0.55), concretePierMat);
       parapet.position.set(0, deckH + 1.4, zSide * 7.95);
+      parapet.castShadow = true;
       overpassG.add(parapet);
     }
 
@@ -793,34 +797,109 @@ export function buildFairhavenCityUpgrades(
     root.add(cwInst);
   }
 
-  // Instanced Roadside Parked Cars (Body + Tinted Cabin)
+  // Instanced Roadside Parked Cars (Sculpted 3D Sedan Profile + Reflective Tinted Greenhouse + 4 Wheels)
   if (parkedCarTransforms.length > 0) {
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.34, metalness: 0.58 });
-    const cabinMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.16, metalness: 0.82 });
-    const bodyInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.92, 0.78, 4.35), bodyMat, parkedCarTransforms.length);
-    const cabinInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.64, 0.56, 2.2), cabinMat, parkedCarTransforms.length);
+    const bodyMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.2,
+      metalness: 0.52,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+    });
+    const cabinMat = new THREE.MeshPhysicalMaterial({
+      color: 0x070d16,
+      roughness: 0.1,
+      metalness: 0.85,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+    });
+    const pWheelMat = new THREE.MeshStandardMaterial({ color: 0x161920, roughness: 0.84, metalness: 0.15 });
+
+    const sedanShape = new THREE.Shape();
+    sedanShape.moveTo(2.14, 0.26);
+    sedanShape.lineTo(2.18, 0.66);
+    sedanShape.lineTo(1.88, 0.82);
+    sedanShape.lineTo(0.95, 0.92);
+    sedanShape.lineTo(0.32, 1.38);
+    sedanShape.lineTo(-0.88, 1.37);
+    sedanShape.lineTo(-1.48, 0.94);
+    sedanShape.lineTo(-2.12, 0.88);
+    sedanShape.lineTo(-2.16, 0.3);
+    sedanShape.closePath();
+    const sedanBodyGeo = new THREE.ExtrudeGeometry(sedanShape, {
+      depth: 1.72,
+      bevelEnabled: true,
+      bevelThickness: 0.09,
+      bevelSize: 0.06,
+      bevelSegments: 2,
+    });
+    sedanBodyGeo.translate(0, 0, -0.86);
+    sedanBodyGeo.rotateY(-Math.PI / 2);
+
+    const glassShape = new THREE.Shape();
+    glassShape.moveTo(0.88, 0.92);
+    glassShape.lineTo(0.32, 1.35);
+    glassShape.lineTo(-0.84, 1.34);
+    glassShape.lineTo(-1.42, 0.94);
+    glassShape.closePath();
+    const sedanGlassGeo = new THREE.ExtrudeGeometry(glassShape, {
+      depth: 1.6,
+      bevelEnabled: true,
+      bevelThickness: 0.05,
+      bevelSize: 0.03,
+      bevelSegments: 2,
+    });
+    sedanGlassGeo.translate(0, 0, -0.8);
+    sedanGlassGeo.rotateY(-Math.PI / 2);
+
+    const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12);
+    wheelGeo.rotateZ(Math.PI / 2);
+
+    const bodyInst = new THREE.InstancedMesh(sedanBodyGeo, bodyMat, parkedCarTransforms.length);
+    const cabinInst = new THREE.InstancedMesh(sedanGlassGeo, cabinMat, parkedCarTransforms.length);
+    const wheelInst = new THREE.InstancedMesh(wheelGeo, pWheelMat, parkedCarTransforms.length * 4);
+    bodyInst.castShadow = true;
+    bodyInst.receiveShadow = true;
+
+    let wIdx = 0;
+    const wheelOffsets: Array<[number, number]> = [
+      [-0.88, 1.36],
+      [0.88, 1.36],
+      [-0.88, -1.32],
+      [0.88, -1.32],
+    ];
     for (let i = 0; i < parkedCarTransforms.length; i++) {
       const pc = parkedCarTransforms[i];
-      dummy.position.set(pc.x, pc.y + 0.56, pc.z);
+      dummy.position.set(pc.x, pc.y, pc.z);
       dummy.rotation.set(0, pc.yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       bodyInst.setMatrixAt(i, dummy.matrix);
+      cabinInst.setMatrixAt(i, dummy.matrix);
       tmpColor.setHex(pc.color);
       bodyInst.setColorAt(i, tmpColor);
 
-      dummy.position.set(pc.x, pc.y + 1.15, pc.z);
-      dummy.updateMatrix();
-      cabinInst.setMatrixAt(i, dummy.matrix);
+      const cosY = Math.cos(pc.yaw);
+      const sinY = Math.sin(pc.yaw);
+      for (const [wx, wz] of wheelOffsets) {
+        dummy.position.set(pc.x + wx * cosY + wz * sinY, pc.y + 0.34, pc.z - wx * sinY + wz * cosY);
+        dummy.rotation.set(0, pc.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        wheelInst.setMatrixAt(wIdx++, dummy.matrix);
+      }
     }
     bodyInst.instanceMatrix.needsUpdate = true;
     cabinInst.instanceMatrix.needsUpdate = true;
+    wheelInst.instanceMatrix.needsUpdate = true;
     if (bodyInst.instanceColor) bodyInst.instanceColor.needsUpdate = true;
     bodyInst.computeBoundingSphere();
     cabinInst.computeBoundingSphere();
+    wheelInst.computeBoundingSphere();
     bodyInst.frustumCulled = false;
     cabinInst.frustumCulled = false;
-    root.add(bodyInst, cabinInst);
+    wheelInst.frustumCulled = false;
+    root.add(bodyInst, cabinInst, wheelInst);
   }
 
   // Instanced Fairhaven Transit Glass Bus Shelters
