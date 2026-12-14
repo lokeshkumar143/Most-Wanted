@@ -193,10 +193,11 @@ export function GameHud({
   // --- HYBRID DIGITAL / ANALOG SPEEDOMETER & RPM ARC MATH ---
   const rpmRatio = Math.min(1, Math.max(0, hud.rpm / 8200));
 
-  // --- LIVE CIRCULAR GPS MINIMAP DIMENSIONS ---
-  const mapDiameter = 196;
-  const canvasW = 248;
-  const canvasH = 248;
+  // --- LIVE RECTANGULAR TACTICAL GPS MINIMAP DIMENSIONS ---
+  const mapWidth = 226;
+  const mapHeight = 148;
+  const canvasW = 226;
+  const canvasH = 148;
   const mapCx = canvasW * 0.5;
   const mapCy = canvasH * 0.58;
 
@@ -307,8 +308,8 @@ export function GameHud({
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // 1. Dark Asphalt Base Background
-      ctx.fillStyle = '#06090f';
+      // 1. Deep Obsidian Urban Map Base Background
+      ctx.fillStyle = '#090c12';
       ctx.fillRect(0, 0, canvasW, canvasH);
 
       const pixelsPerMeter = cam.pixelsPerMeter;
@@ -404,48 +405,46 @@ export function GameHud({
         });
 
         for (const e of visibleEdges) {
-          const w = e.isShortcut ? roadPxWidth * 0.84 : e.isHighway ? roadPxWidth * 1.16 : roadPxWidth;
+          const w = e.isShortcut ? roadPxWidth * 0.82 : e.isHighway ? roadPxWidth * 1.18 : roadPxWidth;
           strokeWorldPolyline(
             e.points,
             e.zoneType === 'basement'
-              ? 'rgba(52, 211, 153, 0.76)'
+              ? 'rgba(52, 211, 153, 0.78)'
               : e.isShortcut
-                ? 'rgba(245, 158, 11, 0.78)'
-                : e.zoneType === 'industrial'
-                  ? 'rgba(251, 146, 60, 0.65)'
-                  : e.isEscapeBridge
-                    ? 'rgba(255, 0, 127, 0.55)'
-                    : e.isBridge
-                      ? 'rgba(56, 189, 248, 0.55)'
-                      : '#3b4a62',
-            w + 2.6,
+                ? 'rgba(245, 158, 11, 0.82)'
+                : e.isEscapeBridge
+                  ? 'rgba(255, 42, 68, 0.72)'
+                  : e.isBridge
+                    ? 'rgba(34, 242, 255, 0.65)'
+                    : 'rgba(186, 198, 214, 0.52)',
+            w + 2.2,
           );
         }
         for (const e of visibleEdges) {
-          const w = e.isShortcut ? roadPxWidth * 0.84 : e.isHighway ? roadPxWidth * 1.16 : roadPxWidth;
+          const w = e.isShortcut ? roadPxWidth * 0.82 : e.isHighway ? roadPxWidth * 1.18 : roadPxWidth;
           strokeWorldPolyline(
             e.points,
             e.zoneType === 'basement'
               ? '#0b1e24'
               : e.isShortcut
-                ? '#291c09'
+                ? '#2d1e0a'
                 : e.isTunnel
-                  ? '#101b30'
+                  ? '#172338'
                   : e.isHighway
-                    ? '#233046'
-                    : '#1b2435',
+                    ? '#434f61'
+                    : '#2d3746',
             w,
           );
         }
         for (const e of visibleEdges) {
           if (e.zoneType === 'basement') {
-            strokeWorldPolyline(e.points, 'rgba(52, 211, 153, 0.92)', 1.9, [5, 4]);
+            strokeWorldPolyline(e.points, 'rgba(52, 211, 153, 0.92)', 1.8, [5, 4]);
           } else if (e.isShortcut) {
-            strokeWorldPolyline(e.points, 'rgba(253, 224, 71, 0.92)', 1.8, [5, 5]);
+            strokeWorldPolyline(e.points, 'rgba(253, 224, 71, 0.92)', 1.6, [5, 5]);
           } else if (e.isTunnel) {
-            strokeWorldPolyline(e.points, 'rgba(56, 189, 248, 0.72)', 1.8, [6, 5]);
+            strokeWorldPolyline(e.points, 'rgba(34, 242, 255, 0.72)', 1.6, [6, 5]);
           } else {
-            strokeWorldPolyline(e.points, 'rgba(148, 163, 184, 0.28)', 1, [6, 7]);
+            strokeWorldPolyline(e.points, 'rgba(226, 232, 240, 0.28)', 0.9, [6, 7]);
           }
         }
 
@@ -456,8 +455,8 @@ export function GameHud({
           const [nx, ny] = toMini(node.x, node.z);
           if (nx < -24 || nx > canvasW + 24 || ny < -24 || ny > canvasH + 24) continue;
           ctx.beginPath();
-          ctx.arc(nx, ny, roadPxWidth * 0.56, 0, Math.PI * 2);
-          ctx.fillStyle = '#212d42';
+          ctx.arc(nx, ny, roadPxWidth * 0.54, 0, Math.PI * 2);
+          ctx.fillStyle = '#384354';
           ctx.fill();
           if (node.hasTrafficSignal) {
             ctx.save();
@@ -532,28 +531,24 @@ export function GameHud({
         }
       }
 
-      // 4. Active Route Path: Bold Glowing Directional Ribbon (#E62E2D / #38BDF8) + Animated Forward-Flowing Arrows
+      // 4. Active Route Path: Blazing Crimson-Red GPS Route Ribbon with Glow (matching tactical street GPS)
       const isActiveRace = !!curHud.race;
-      const isCrimsonRibbon =
-        !!curHud.race?.isFinalEscape ||
-        !!curHud.race?.bossRivalRank ||
-        curHud.race?.type === 'duel';
-      const ribbonHex = isCrimsonRibbon ? '#E62E2D' : '#38BDF8';
-      const ribbonGlow = isCrimsonRibbon ? 'rgba(230, 46, 45, 0.42)' : 'rgba(56, 189, 248, 0.42)';
-      const ribbonBehind = isCrimsonRibbon ? 'rgba(230, 46, 45, 0.48)' : 'rgba(56, 189, 248, 0.46)';
+      const ribbonHex = '#FF242E';
+      const ribbonGlow = 'rgba(255, 36, 46, 0.48)';
+      const ribbonBehind = 'rgba(255, 36, 46, 0.44)';
 
       if (curSliced.behind.length >= 2) {
         if (isActiveRace) {
-          strokeWorldPolyline(curSliced.behind, ribbonGlow, 6.4);
-          strokeWorldPolyline(curSliced.behind, ribbonBehind, 3.2);
+          strokeWorldPolyline(curSliced.behind, ribbonGlow, 6.8);
+          strokeWorldPolyline(curSliced.behind, ribbonBehind, 3.4);
         } else {
-          strokeWorldPolyline(curSliced.behind, 'rgba(56, 189, 248, 0.28)', 2.6);
+          strokeWorldPolyline(curSliced.behind, 'rgba(255, 36, 46, 0.34)', 3.0);
         }
       }
       if (curSliced.ahead.length >= 2) {
-        strokeWorldPolyline(curSliced.ahead, ribbonGlow, isActiveRace ? 9.8 : 8.6);
-        strokeWorldPolyline(curSliced.ahead, ribbonHex, isActiveRace ? 4.4 : 3.8);
-        strokeWorldPolyline(curSliced.ahead, '#ffffff', 1.4);
+        strokeWorldPolyline(curSliced.ahead, ribbonGlow, isActiveRace ? 10.6 : 9.4);
+        strokeWorldPolyline(curSliced.ahead, ribbonHex, isActiveRace ? 4.6 : 4.2);
+        strokeWorldPolyline(curSliced.ahead, '#ffd4d6', 1.4);
       }
 
       // Animated forward-flowing directional arrows gliding along the official active race path
@@ -2391,26 +2386,26 @@ export function GameHud({
 
       {/* BOTTOM ROW: Live Circular GPS Minimap (Left) | Contextual Prompt (Center) | Hybrid Analog/Digital Speedometer (Right) */}
       <div className="flex items-end justify-between gap-4">
-        {/* BOTTOM-LEFT: LIVE CIRCULAR GPS MINIMAP + TURN STRIP + COMPACT HEAT BAR */}
-        <div className="flex flex-col items-start gap-2 pointer-events-auto">
+        {/* BOTTOM-LEFT: SLEEK RECTANGULAR CYAN-LABELED GPS RADAR + TURN STRIP + HEAT STRIP */}
+        <div className="flex flex-col items-start gap-1.5 pointer-events-auto">
           {/* Live Directional Turn Indicator Strip (when Race or GPS Route is Active) */}
           {upcomingTurn && (
             <div
-              className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border transition-colors ${
+              className={`flex items-center justify-between gap-2 px-2.5 py-1.5 border transition-colors ${
                 upcomingTurn.isBrakingZone
-                  ? 'bg-[#1a0814]/94 border-[#ff007f]/75'
-                  : 'bg-[#080d16]/92 border-[#00f0ff]/45'
+                  ? 'bg-[#1a0814]/94 border-[#ff242e]/80'
+                  : 'bg-[#080d16]/92 border-[#22F2FF]/45'
               }`}
-              style={{ width: mapDiameter }}
+              style={{ width: mapWidth }}
             >
               <div className="flex items-center gap-2 min-w-0">
-                <TurnDirectionIcon guidance={upcomingTurn} size={20} />
+                <TurnDirectionIcon guidance={upcomingTurn} size={18} />
                 <div className="min-w-0">
                   <div className="font-display italic font-bold text-xs uppercase text-white truncate leading-tight">
                     {upcomingTurn.label}
                   </div>
                   {upcomingTurn.isBrakingZone && (
-                    <span className="text-[9px] font-mono-num font-bold text-[#ff4fa3] leading-none">
+                    <span className="text-[9px] font-mono-num font-bold text-[#ff4f5a] leading-none">
                       BRAKE ZONE
                     </span>
                   )}
@@ -2418,7 +2413,7 @@ export function GameHud({
               </div>
               <span
                 className={`font-mono-num text-xs font-bold shrink-0 ${
-                  upcomingTurn.isBrakingZone ? 'text-[#ff4fa3]' : 'text-[#00f0ff]'
+                  upcomingTurn.isBrakingZone ? 'text-[#ff4f5a]' : 'text-[#22F2FF]'
                 }`}
               >
                 {upcomingTurn.distanceM >= 1000
@@ -2428,12 +2423,32 @@ export function GameHud({
             </div>
           )}
 
-          {/* 2.5D Tilted Vector Radar Shell */}
-          <div className="relative" style={{ width: mapDiameter, height: mapDiameter }}>
+          {/* Electric-Cyan GPS Header Tag sitting flush above the tactical map */}
+          <div className="flex items-center justify-between px-0.5" style={{ width: mapWidth }}>
+            <span
+              className="font-display font-bold text-[13px] tracking-[0.22em] text-[#22F2FF] leading-none"
+              style={{ textShadow: '0 0 10px rgba(34, 242, 255, 0.78)' }}
+            >
+              GPS
+            </span>
+            <span className="font-mono-num text-[9px] font-bold tracking-[0.14em] text-[#CBD5E1]/80 uppercase">
+              {customTrack
+                ? customTrack.name
+                : hud.gpsTarget && !hud.race
+                  ? (() => {
+                      const d = Math.hypot(hud.playerX - hud.gpsTarget.x, hud.playerZ - hud.gpsTarget.z);
+                      return d >= 1000 ? `${(d / 1000).toFixed(1)}KM` : `${Math.round(d)}M`;
+                    })()
+                  : hud.districtName}
+            </span>
+          </div>
+
+          {/* Sleek Rectangular Obsidian GPS Radar Frame */}
+          <div className="relative" style={{ width: mapWidth, height: mapHeight }}>
             <button
               onClick={onOpenMap}
               title="Open Fairhaven City Map (M / Tab)"
-              className="radar-25d corner-brackets relative w-full h-full rounded-full overflow-hidden bg-[#0B0C0E]/92 border border-white/18 hover:border-[#E62E2D]/80 transition-colors cursor-pointer shadow-[0_14px_34px_rgba(0,0,0,0.75)]"
+              className="relative w-full h-full overflow-hidden bg-[#090c12]/94 border border-[#22F2FF]/35 hover:border-[#22F2FF]/80 transition-colors cursor-pointer shadow-[0_14px_34px_rgba(0,0,0,0.82),0_0_18px_rgba(34,242,255,0.12)]"
             >
               <div className="absolute inset-0 flex items-center justify-center overflow-hidden pointer-events-none">
                 <canvas
@@ -2447,46 +2462,27 @@ export function GameHud({
               </div>
 
               <div
-                className="absolute inset-0 rounded-full pointer-events-none"
+                className="absolute inset-0 pointer-events-none"
                 style={{
                   boxShadow:
-                    'inset 0 0 24px rgba(11, 12, 14, 0.92), inset 0 0 0 1px rgba(255, 255, 255, 0.12)',
+                    'inset 0 0 18px rgba(5, 8, 14, 0.85), inset 0 0 0 1px rgba(34, 242, 255, 0.16)',
                 }}
               />
 
-              {/* Crisp Cardinal Tick */}
-              <div className="absolute top-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 bg-[#0B0C0E]/88 border border-white/10 text-[9px] font-mono-num font-bold tracking-[0.2em] text-[#F4F5F7]">
+              {/* Crisp Bottom-Center Cyan Cardinal Compass Marker */}
+              <div
+                className="absolute bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-0.2 bg-[#070a10]/85 text-[9px] font-mono-num font-bold tracking-[0.16em] text-[#22F2FF]"
+                style={{ textShadow: '0 0 6px rgba(34, 242, 255, 0.7)' }}
+              >
                 {compassLabel}
-              </div>
-
-              {/* GPS / Shortcut Micro Tag */}
-              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-0.5 bg-[#0B0C0E]/88 border border-white/10 text-[9px] font-mono-num whitespace-nowrap">
-                {customTrack ? (
-                  <span className="text-[#F59E0B] font-bold max-w-[120px] truncate">
-                    {customTrack.name}
-                  </span>
-                ) : hud.gpsTarget && !hud.race ? (
-                  <span className="text-[#F4F5F7] font-bold">
-                    GPS{' '}
-                    {(() => {
-                      const d = Math.hypot(hud.playerX - hud.gpsTarget.x, hud.playerZ - hud.gpsTarget.z);
-                      return d >= 1000 ? `${(d / 1000).toFixed(1)}KM` : `${Math.round(d)}M`;
-                    })()}
-                  </span>
-                ) : (
-                  <>
-                    <span className="w-1.5 h-1.5 bg-[#F59E0B]" />
-                    <span className="text-[#8A909E]">VECTOR RADAR</span>
-                  </>
-                )}
               </div>
             </button>
           </div>
 
           {/* Minimal Hairline Heat Level Strip */}
           <div
-            className="flex items-center justify-between gap-2 px-3 py-1 glass-panel chamfer-4"
-            style={{ width: mapDiameter }}
+            className="flex items-center justify-between gap-2 px-2.5 py-1 glass-panel chamfer-4"
+            style={{ width: mapWidth }}
           >
             <span className="text-[9px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E]">
               HEAT
@@ -2500,7 +2496,7 @@ export function GameHud({
                     backgroundColor:
                       lvl <= displayHeat
                         ? lvl >= 4
-                          ? '#E62E2D'
+                          ? '#FF242E'
                           : '#F59E0B'
                         : 'rgba(255, 255, 255, 0.12)',
                   }}
@@ -2616,12 +2612,9 @@ export function GameHud({
           )}
         </div>
 
-        {/* BOTTOM-RIGHT: AAA DIGITAL MOTORSPORT CLUSTER + VERTICAL N2O BAR + ECU WARNING STRIP */}
+        {/* BOTTOM-RIGHT: CIRCULAR MOTORSPORT 0-10 RPM TACHOMETER + COMPANION CYAN N2O DIAL + ECU WARNING STRIP */}
         {(() => {
-          const activeSpec = getCarSpec(getActiveCar(career).specId);
           const displaySpeed = speedUnit === 'kmh' ? hud.speedKmh : hud.speedMph;
-          const totalRpmBars = 24;
-          const litRpmBars = Math.round(rpmRatio * totalRpmBars);
           const redlineFlash = nearRedline && Math.floor(performance.now() / 85) % 2 === 0;
           const n2oPct = Math.max(0, Math.min(100, Math.round(hud.nitrous * 100)));
           const focusPct = Math.max(0, Math.min(100, Math.round(hud.speedbreaker * 100)));
@@ -2629,6 +2622,33 @@ export function GameHud({
           const sabotageActive = Boolean(
             hud.race?.sabotageTriggered && (hud.race.sabotageStage ?? 0) > 0,
           );
+
+          // Circular 0..10 RPM scale geometry (140° bottom-left to 400° bottom-right => 260° sweep)
+          const dialCx = 104;
+          const dialCy = 104;
+          const startAngleDeg = 140;
+          const sweepDeg = 260;
+          // Map live engine RPM (0..8200) smoothly onto the 0..10k tachometer face (redline starts at 8)
+          const rpmDialValue = Math.min(10, Math.max(0, (hud.rpm / 8200) * 9.4));
+          const rpmDialFrac = rpmDialValue / 10;
+          const needleDeg = startAngleDeg + rpmDialFrac * sweepDeg;
+
+          const polar = (cx: number, cy: number, r: number, deg: number) => {
+            const rad = (deg * Math.PI) / 180;
+            return { x: cx + Math.cos(rad) * r, y: cy + Math.sin(rad) * r };
+          };
+          const describeArc = (cx: number, cy: number, r: number, a0: number, a1: number) => {
+            const p0 = polar(cx, cy, r, a0);
+            const p1 = polar(cx, cy, r, a1);
+            const largeArc = Math.abs(a1 - a0) > 180 ? 1 : 0;
+            return `M ${p0.x.toFixed(2)} ${p0.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`;
+          };
+
+          // Companion Mini Circular N2O Gauge geometry (135° to 405° => 270° sweep)
+          const miniN2oR = 29;
+          const miniN2oStart = 135;
+          const miniN2oEnd = 405;
+          const miniN2oFillEnd = miniN2oStart + (n2oPct / 100) * (miniN2oEnd - miniN2oStart);
 
           return (
             <div className="pointer-events-auto flex flex-col items-end gap-2">
@@ -2676,229 +2696,278 @@ export function GameHud({
                 </div>
               )}
 
-              {/* AAA Swept Digital RPM Tachometer Arc + Electric Cyan N2O Pressure Bar */}
-              <div className="flex items-stretch gap-2">
-                {/* Main Swept RPM Arc / Speed / Gear Unit */}
-                <div
-                  className="glass-panel-dense corner-brackets chamfer-6 px-3.5 pt-2.5 pb-3 w-[252px] flex flex-col justify-between transition-colors duration-75"
-                  style={{
-                    borderColor: redlineFlash
-                      ? '#E62E2D'
-                      : hud.nitrousActive
-                        ? 'rgba(56, 189, 248, 0.72)'
-                        : nearRedline
-                          ? 'rgba(230, 46, 45, 0.55)'
-                          : 'rgba(255, 255, 255, 0.12)',
-                    boxShadow: hud.nitrousActive
-                      ? '0 0 24px rgba(56, 189, 248, 0.18)'
-                      : nearRedline
-                        ? '0 0 22px rgba(230, 46, 45, 0.22)'
-                        : undefined,
-                  }}
-                >
-                  {/* Curved Segmented Motorsport RPM Tachometer Arc */}
-                  <div className="relative">
-                    <div className="flex items-center justify-between mb-0.5 px-0.5">
-                      <div className="flex items-center gap-1.5">
-                        <BrandLogo brand={activeSpec.brand} size={13} />
-                        <span className="font-mono-num text-[9px] uppercase tracking-[0.16em] text-[#8A909E]">
-                          {hud.rpm.toLocaleString()} RPM
-                        </span>
-                      </div>
-                      <span
-                        className={`font-mono-num text-[9px] font-bold tracking-[0.16em] ${
-                          nearRedline ? 'text-[#E62E2D]' : 'text-[#8A909E]'
-                        }`}
+              {/* Companion Mini Circular N2O Gauge + Main Circular 0-10 Motorsport Tachometer */}
+              <div className="flex items-end gap-2.5">
+                {/* LEFT COMPANION: Glowing Electric-Cyan Circular N2O Arc Gauge + Focus Micro-Bar */}
+                <div className="flex flex-col items-center mb-1.5">
+                  <div className="relative w-[78px] h-[78px]">
+                    <svg viewBox="0 0 80 80" className="w-full h-full overflow-visible" aria-hidden="true">
+                      <defs>
+                        <filter id="n2oCyanGlow" x="-40%" y="-40%" width="180%" height="180%">
+                          <feGaussianBlur stdDeviation="2.6" result="blur" />
+                          <feMerge>
+                            <feMergeNode in="blur" />
+                            <feMergeNode in="SourceGraphic" />
+                          </feMerge>
+                        </filter>
+                      </defs>
+                      <circle cx="40" cy="40" r="34" fill="rgba(7, 11, 18, 0.78)" />
+                      {/* Dimmed cyan base arc track */}
+                      <path
+                        d={describeArc(40, 40, miniN2oR, miniN2oStart, miniN2oEnd)}
+                        fill="none"
+                        stroke="rgba(34, 242, 255, 0.2)"
+                        strokeWidth="5.5"
+                      />
+                      {/* Glowing live electric-cyan Nitrous fill arc */}
+                      {n2oPct > 1 && (
+                        <path
+                          d={describeArc(40, 40, miniN2oR, miniN2oStart, Math.min(miniN2oEnd - 0.5, miniN2oFillEnd))}
+                          fill="none"
+                          stroke={hud.nitrousActive ? '#A5FAFF' : '#22F2FF'}
+                          strokeWidth={hud.nitrousActive ? '6.4' : '5.5'}
+                          filter="url(#n2oCyanGlow)"
+                        />
+                      )}
+                      {/* Centered N2O emblem inside mini dial */}
+                      <text
+                        x="40"
+                        y="44"
+                        textAnchor="middle"
+                        fill={hud.nitrousActive ? '#FFFFFF' : '#7BF7FF'}
+                        fontSize="13.5"
+                        fontWeight="800"
+                        fontFamily="ui-sans-serif, system-ui, sans-serif"
+                        filter="url(#n2oCyanGlow)"
                       >
-                        {nearRedline ? 'REDLINE' : '8.0K'}
-                      </span>
-                    </div>
-
-                    <svg
-                      viewBox="0 0 224 72"
-                      className="w-full h-[64px] overflow-visible"
-                      aria-hidden="true"
-                    >
-                      {Array.from({ length: totalRpmBars }).map((_, i) => {
-                        const frac = i / (totalRpmBars - 1);
-                        const lit = i < litRpmBars;
-                        const isRed = frac >= 0.8;
-                        const isAmb = frac >= 0.62 && frac < 0.8;
-                        const startDeg = -168 + (i / totalRpmBars) * 156;
-                        const endDeg = startDeg + (156 / totalRpmBars) * 0.72;
-                        const rad1 = (startDeg * Math.PI) / 180;
-                        const rad2 = (endDeg * Math.PI) / 180;
-                        const cx = 112;
-                        const cy = 104;
-                        const rOut = 96;
-                        const rIn = 80 - frac * 3;
-                        const x1 = cx + Math.cos(rad1) * rOut;
-                        const y1 = cy + Math.sin(rad1) * rOut;
-                        const x2 = cx + Math.cos(rad2) * rOut;
-                        const y2 = cy + Math.sin(rad2) * rOut;
-                        const x3 = cx + Math.cos(rad2) * rIn;
-                        const y3 = cy + Math.sin(rad2) * rIn;
-                        const x4 = cx + Math.cos(rad1) * rIn;
-                        const y4 = cy + Math.sin(rad1) * rIn;
-
-                        const fill = !lit
-                          ? isRed
-                            ? 'rgba(230, 46, 45, 0.22)'
-                            : isAmb
-                              ? 'rgba(245, 158, 11, 0.16)'
-                              : 'rgba(255, 255, 255, 0.11)'
-                          : isRed
-                            ? redlineFlash
-                              ? '#F4F5F7'
-                              : '#E62E2D'
-                            : isAmb
-                              ? '#F59E0B'
-                              : hud.nitrousActive
-                                ? '#38BDF8'
-                                : '#F4F5F7';
-
-                        return (
-                          <polygon
-                            key={i}
-                            points={`${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)} ${x3.toFixed(1)},${y3.toFixed(1)} ${x4.toFixed(1)},${y4.toFixed(1)}`}
-                            fill={fill}
-                            style={
-                              lit && (isRed || isAmb || hud.nitrousActive)
-                                ? {
-                                    filter: isRed
-                                      ? 'drop-shadow(0 0 4px rgba(230,46,45,0.85))'
-                                      : isAmb
-                                        ? 'drop-shadow(0 0 3px rgba(245,158,11,0.7))'
-                                        : 'drop-shadow(0 0 4px rgba(56,189,248,0.8))',
-                                  }
-                                : undefined
-                            }
-                          />
-                        );
-                      })}
-                      {/* Clean RPM Scale Markers inside arc */}
-                      <text x="20" y="66" fill="#8A909E" fontSize="7.5" fontFamily="monospace">
-                        1
-                      </text>
-                      <text x="64" y="34" fill="#8A909E" fontSize="7.5" fontFamily="monospace">
-                        4
-                      </text>
-                      <text x="148" y="34" fill="#F59E0B" fontSize="7.5" fontFamily="monospace">
-                        6
-                      </text>
-                      <text x="196" y="66" fill="#E62E2D" fontSize="7.5" fontWeight="bold" fontFamily="monospace">
-                        8
+                        N₂O
                       </text>
                     </svg>
                   </div>
-
-                  {/* Speed Readout + Gear Indicator tucked cleanly beneath RPM arc */}
-                  <div className="-mt-4 pt-1.5 flex items-end justify-between gap-2">
-                    <div>
+                  <span
+                    className=" -mt-2 text-[9px] font-mono-num font-bold tracking-[0.14em] text-[#7BF7FF]"
+                    style={{ textShadow: '0 0 8px rgba(34, 242, 255, 0.7)' }}
+                  >
+                    N₂O
+                  </span>
+                  {/* Compact Speedbreaker Focus micro-bar neatly below N2O gauge */}
+                  <div className="mt-1 flex items-center gap-1" title="Speedbreaker Focus [X]">
+                    <div className="w-11 h-[3px] bg-white/14 overflow-hidden">
                       <div
-                        className="font-mono-num font-bold text-[46px] leading-[0.84] tracking-[-0.03em] text-[#F4F5F7]"
+                        className="h-full bg-[#F59E0B] transition-[width] duration-75"
                         style={{
-                          textShadow: hud.nitrousActive
-                            ? '0 0 18px rgba(56, 189, 248, 0.55)'
-                            : '0 2px 14px rgba(0, 0, 0, 0.65)',
+                          width: `${focusPct}%`,
+                          boxShadow: hud.speedbreakerActive ? '0 0 8px rgba(245,158,11,0.9)' : undefined,
                         }}
-                      >
-                        {String(displaySpeed).padStart(3, '0')}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setSpeedUnit((u) => (u === 'kmh' ? 'mph' : 'kmh'))}
-                        title="Click to toggle KM/H / MPH"
-                        className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-mono-num uppercase tracking-[0.2em] text-[#8A909E] hover:text-[#F4F5F7] transition-colors cursor-pointer"
-                      >
-                        <span className="text-[#F4F5F7]/85 font-semibold">
-                          {speedUnit === 'kmh' ? 'KM/H' : 'MPH'}
-                        </span>
-                        <span className="text-white/20">·</span>
-                        <span className={hud.speedbreakerActive ? 'text-[#F59E0B] font-bold' : 'text-[#F59E0B]'}>
-                          FOCUS {focusPct}% [X]
-                        </span>
-                      </button>
+                      />
                     </div>
-
-                    <div className="flex flex-col items-end">
-                      <span className="text-[9px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E]">
-                        GEAR
-                      </span>
-                      <div
-                        className="mt-0.5 w-11 h-11 chamfer-4 flex items-center justify-center font-display font-bold text-3xl leading-none transition-transform duration-75"
-                        style={{
-                          backgroundColor: redlineFlash
-                            ? '#E62E2D'
-                            : shiftFlash > 0.25
-                              ? '#F59E0B'
-                              : 'rgba(255,255,255,0.08)',
-                          color:
-                            redlineFlash
-                              ? '#F4F5F7'
-                              : shiftFlash > 0.25
-                                ? '#0B0C0E'
-                                : '#F4F5F7',
-                          border: '1px solid rgba(255,255,255,0.16)',
-                          transform: shiftFlash > 0.25 ? 'scale(1.06)' : 'scale(1)',
-                        }}
-                      >
-                        {gearDisplay}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Minimal Speedbreaker Focus Hairline */}
-                  <div className="mt-2 h-[2.5px] w-full bg-white/10">
-                    <div
-                      className="h-full bg-[#F59E0B] transition-[width] duration-75"
-                      style={{
-                        width: `${focusPct}%`,
-                        boxShadow: hud.speedbreakerActive ? '0 0 10px rgba(245,158,11,0.85)' : undefined,
-                      }}
-                    />
+                    <span className="font-mono-num text-[8px] font-bold text-[#F59E0B]">[X]</span>
                   </div>
                 </div>
 
-                {/* Vertical Electric Cyan Nitrous (N2O) Pressure Bar alongside cluster */}
-                <div
-                  className="glass-panel-dense chamfer-4 w-9 px-1.5 py-2.5 flex flex-col items-center justify-between transition-colors"
-                  style={{
-                    borderColor: hud.nitrousActive
-                      ? 'rgba(56, 189, 248, 0.8)'
-                      : 'rgba(255, 255, 255, 0.12)',
-                    boxShadow: hud.nitrousActive ? '0 0 18px rgba(56, 189, 248, 0.35)' : undefined,
-                  }}
-                >
-                  <Zap
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      hud.nitrousActive
-                        ? 'text-[#7DD3FC] fill-[#38BDF8]'
-                        : n2oPct > 15
-                          ? 'text-[#38BDF8] fill-[#38BDF8]'
-                          : 'text-[#8A909E]'
-                    }`}
-                  />
-                  <div className="relative my-1.5 w-2.5 flex-1 bg-white/10 overflow-hidden flex flex-col justify-end">
-                    <div
-                      className="w-full transition-[height] duration-75"
-                      style={{
-                        height: `${n2oPct}%`,
-                        background:
-                          n2oPct > 18
-                            ? 'linear-gradient(180deg, #BAE6FD 0%, #38BDF8 45%, #0284C7 100%)'
-                            : '#64748B',
-                        boxShadow: hud.nitrousActive
-                          ? '0 0 12px rgba(56, 189, 248, 0.95)'
-                          : n2oPct > 25
-                            ? '0 0 6px rgba(56, 189, 248, 0.55)'
-                            : undefined,
-                      }}
+                {/* RIGHT MAIN DIAL: 0–10 Crimson-Rimmed Circular Motorsport Tachometer + Digital Speed + Cyan % Bar */}
+                <div className="relative w-[204px] h-[204px] select-none">
+                  <svg viewBox="0 0 208 208" className="w-full h-full overflow-visible" aria-hidden="true">
+                    <defs>
+                      <radialGradient id="tachBgGrad" cx="50%" cy="46%" r="54%">
+                        <stop offset="0%" stopColor="rgba(22, 27, 38, 0.92)" />
+                        <stop offset="68%" stopColor="rgba(10, 13, 20, 0.94)" />
+                        <stop offset="100%" stopColor="rgba(5, 7, 11, 0.98)" />
+                      </radialGradient>
+                      <filter id="tachRedGlow" x="-30%" y="-30%" width="160%" height="160%">
+                        <feGaussianBlur stdDeviation="3.4" result="blur" />
+                        <feMerge>
+                          <feMergeNode in="blur" />
+                          <feMergeNode in="SourceGraphic" />
+                        </feMerge>
+                      </filter>
+                      <filter id="tachCyanGlow" x="-30%" y="-30%" width="160%" height="160%">
+                        <feGaussianBlur stdDeviation="2.8" result="blur" />
+                        <feMerge>
+                          <feMergeNode in="blur" />
+                          <feMergeNode in="SourceGraphic" />
+                        </feMerge>
+                      </filter>
+                      <clipPath id="n2oTrapClip">
+                        <polygon points="56,162 152,162 164,186 44,186" />
+                      </clipPath>
+                    </defs>
+
+                    {/* Deep Smoked-Obsidian Circular Dial Plate */}
+                    <circle
+                      cx={dialCx}
+                      cy={dialCy}
+                      r="96"
+                      fill="url(#tachBgGrad)"
+                      stroke={redlineFlash ? '#FF4D58' : 'rgba(255, 36, 46, 0.72)'}
+                      strokeWidth={redlineFlash ? '3.2' : '2.2'}
+                      filter="url(#tachRedGlow)"
                     />
+
+                    {/* Subtle Inner Crimson Redline Aura Ring (7.5k to 10k) */}
+                    <path
+                      d={describeArc(dialCx, dialCy, 91, startAngleDeg + 0.74 * sweepDeg, startAngleDeg + sweepDeg)}
+                      fill="none"
+                      stroke="#FF242E"
+                      strokeWidth="3.2"
+                      strokeOpacity="0.88"
+                      filter="url(#tachRedGlow)"
+                    />
+
+                    {/* Live Illuminated Sweeping RPM Glow Arc */}
+                    {rpmDialFrac > 0.015 && (
+                      <path
+                        d={describeArc(dialCx, dialCy, 84, startAngleDeg, needleDeg)}
+                        fill="none"
+                        stroke={nearRedline ? '#FF242E' : hud.nitrousActive ? '#22F2FF' : '#F4F5F7'}
+                        strokeWidth="4.2"
+                        strokeOpacity={nearRedline ? '0.78' : '0.45'}
+                        filter={nearRedline ? 'url(#tachRedGlow)' : hud.nitrousActive ? 'url(#tachCyanGlow)' : undefined}
+                      />
+                    )}
+
+                    {/* 51 Precision Radial Tick Marks (Major 0..10 + Minor) */}
+                    {Array.from({ length: 51 }).map((_, idx) => {
+                      const frac = idx / 50;
+                      const deg = startAngleDeg + frac * sweepDeg;
+                      const isMajor = idx % 5 === 0;
+                      const isRedZone = idx >= 38;
+                      const isLit = frac <= rpmDialFrac;
+                      const rOuter = 91;
+                      const rInner = isMajor ? 80 : 85;
+                      const p1 = polar(dialCx, dialCy, rOuter, deg);
+                      const p2 = polar(dialCx, dialCy, rInner, deg);
+                      const strokeColor = isRedZone
+                        ? isLit
+                          ? '#FF3B45'
+                          : 'rgba(255, 36, 46, 0.78)'
+                        : isLit
+                          ? '#FFFFFF'
+                          : 'rgba(226, 232, 240, 0.56)';
+                      return (
+                        <line
+                          key={idx}
+                          x1={p1.x.toFixed(1)}
+                          y1={p1.y.toFixed(1)}
+                          x2={p2.x.toFixed(1)}
+                          y2={p2.y.toFixed(1)}
+                          stroke={strokeColor}
+                          strokeWidth={isMajor ? '2.1' : '1.1'}
+                        />
+                      );
+                    })}
+
+                    {/* Bold 0–10 Motorsport RPM Numerals */}
+                    {Array.from({ length: 11 }).map((_, n) => {
+                      const deg = startAngleDeg + (n / 10) * sweepDeg;
+                      const pos = polar(dialCx, dialCy, 69, deg);
+                      const isRedNum = n >= 8;
+                      return (
+                        <text
+                          key={n}
+                          x={pos.x.toFixed(1)}
+                          y={(pos.y + 4).toFixed(1)}
+                          textAnchor="middle"
+                          fill={isRedNum ? '#FF323C' : '#F4F5F7'}
+                          fontSize="11.5"
+                          fontWeight="800"
+                          fontFamily="ui-sans-serif, system-ui, sans-serif"
+                          filter={isRedNum ? 'url(#tachRedGlow)' : undefined}
+                        >
+                          {n}
+                        </text>
+                      );
+                    })}
+
+                    {/* Live Animated Motorsport Needle Pointer */}
+                    {(() => {
+                      const tip = polar(dialCx, dialCy, 86, needleDeg);
+                      const base = polar(dialCx, dialCy, 56, needleDeg);
+                      return (
+                        <line
+                          x1={base.x.toFixed(1)}
+                          y1={base.y.toFixed(1)}
+                          x2={tip.x.toFixed(1)}
+                          y2={tip.y.toFixed(1)}
+                          stroke={nearRedline ? '#FF242E' : '#22F2FF'}
+                          strokeWidth="2.8"
+                          strokeLinecap="round"
+                          filter={nearRedline ? 'url(#tachRedGlow)' : 'url(#tachCyanGlow)'}
+                        />
+                      );
+                    })()}
+
+                    {/* Bottom Cutout: Beveled Electric-Cyan Nitrous Percentage Trapezoid Bar */}
+                    <polygon
+                      points="56,162 152,162 164,186 44,186"
+                      fill="rgba(7, 13, 20, 0.94)"
+                      stroke="#22F2FF"
+                      strokeWidth="1.5"
+                    />
+                    <g clipPath="url(#n2oTrapClip)">
+                      <rect
+                        x="44"
+                        y="162"
+                        width={Math.max(0, (120 * n2oPct) / 100)}
+                        height="24"
+                        fill={hud.nitrousActive ? '#7DF9FF' : '#22F2FF'}
+                        filter="url(#tachCyanGlow)"
+                      />
+                    </g>
+                    <text
+                      x={dialCx}
+                      y="179"
+                      textAnchor="middle"
+                      fill={n2oPct > 48 ? '#061018' : '#7DF9FF'}
+                      fontSize="13.5"
+                      fontWeight="900"
+                      fontFamily="ui-monospace, SFMono-Regular, monospace"
+                    >
+                      {n2oPct}%
+                    </text>
+                  </svg>
+
+                  {/* Centered Crisp Digital Speed + Clickable KM/H Toggle + Gear Readout */}
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pb-5 pointer-events-none">
+                    <div
+                      className="font-mono-num font-extrabold text-[40px] leading-[0.88] tracking-[-0.03em] text-white"
+                      style={{
+                        textShadow: hud.nitrousActive
+                          ? '0 0 18px rgba(34, 242, 255, 0.72)'
+                          : '0 2px 12px rgba(0, 0, 0, 0.85)',
+                      }}
+                    >
+                      {displaySpeed}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSpeedUnit((u) => (u === 'kmh' ? 'mph' : 'kmh'))}
+                      title="Click to toggle KM/H / MPH"
+                      className="pointer-events-auto mt-1 text-[10px] font-mono-num font-bold uppercase tracking-[0.22em] text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
+                    >
+                      {speedUnit === 'kmh' ? 'KM/H' : 'MPH'}
+                    </button>
+                    <div
+                      className="mt-1.5 flex items-baseline gap-1 font-mono-num text-[12px] tracking-[0.06em]"
+                      style={{
+                        transform: shiftFlash > 0.25 ? 'scale(1.12)' : 'scale(1)',
+                        transition: 'transform 75ms ease-out',
+                      }}
+                    >
+                      <span className="text-[#94A3B8] font-medium">Gear:</span>
+                      <span
+                        className={`font-extrabold text-[15px] ${
+                          redlineFlash
+                            ? 'text-[#FF323C]'
+                            : shiftFlash > 0.25
+                              ? 'text-[#F59E0B]'
+                              : 'text-white'
+                        }`}
+                      >
+                        {gearDisplay}
+                      </span>
+                    </div>
                   </div>
-                  <span className="font-mono-num text-[8px] font-bold tracking-[0.06em] text-[#38BDF8]">
-                    N2O
-                  </span>
                 </div>
               </div>
             </div>

@@ -745,6 +745,7 @@ export class MostWantedEngine {
     red: THREE.PointLight;
     blue: THREE.PointLight;
   }> = [];
+  private nitroGlowLight: THREE.PointLight;
   private tunnelFactor = 0;
 
   // Dynamic Day / Night / Rain Weather Cycle & Shortcut Tracking
@@ -878,6 +879,10 @@ export class MostWantedEngine {
       this.scene.add(red, blue);
       this.policeStrobePool.push({ red, blue });
     }
+
+    // Dynamic electric-cyan plasma PointLight casting flickering Nitrous exhaust glow onto wet asphalt
+    this.nitroGlowLight = new THREE.PointLight(0x22e8ff, 0, 24, 1.4);
+    this.scene.add(this.nitroGlowLight);
 
     // Build Open-World Rockport City + Pooled 3D Weather Rain Streaks
     this.world = buildRockportWorld(this.maxAniso);
@@ -3481,24 +3486,24 @@ export class MostWantedEngine {
     const asphaltReflect = Math.min(
       1,
       Math.max(
-        0.58,
+        0.68,
         this.rainIntensity,
-        nightWeight * 0.9,
-        sunsetWeight * 0.78,
-        inHarborDocks ? 0.72 : 0,
+        nightWeight * 0.94,
+        sunsetWeight * 0.86,
+        inHarborDocks ? 0.78 : 0,
       ),
     );
-    this.world.roadMat.roughness = THREE.MathUtils.lerp(0.32, 0.045, asphaltReflect);
-    this.world.roadMat.metalness = THREE.MathUtils.lerp(0.28, 0.72, asphaltReflect);
-    this.world.roadMat.clearcoat = THREE.MathUtils.lerp(0.35, 1.0, asphaltReflect);
-    this.world.roadMat.clearcoatRoughness = THREE.MathUtils.lerp(0.36, 0.045, asphaltReflect);
-    this.world.roadMat.envMapIntensity = THREE.MathUtils.lerp(1.25, 2.65, asphaltReflect);
+    this.world.roadMat.roughness = THREE.MathUtils.lerp(0.28, 0.032, asphaltReflect);
+    this.world.roadMat.metalness = THREE.MathUtils.lerp(0.32, 0.76, asphaltReflect);
+    this.world.roadMat.clearcoat = THREE.MathUtils.lerp(0.42, 1.0, asphaltReflect);
+    this.world.roadMat.clearcoatRoughness = THREE.MathUtils.lerp(0.32, 0.032, asphaltReflect);
+    this.world.roadMat.envMapIntensity = THREE.MathUtils.lerp(1.35, 2.88, asphaltReflect);
 
-    this.world.interMat.roughness = THREE.MathUtils.lerp(0.32, 0.055, asphaltReflect);
-    this.world.interMat.metalness = THREE.MathUtils.lerp(0.28, 0.7, asphaltReflect);
-    this.world.interMat.clearcoat = THREE.MathUtils.lerp(0.35, 1.0, asphaltReflect);
-    this.world.interMat.clearcoatRoughness = THREE.MathUtils.lerp(0.36, 0.055, asphaltReflect);
-    this.world.interMat.envMapIntensity = THREE.MathUtils.lerp(1.25, 2.6, asphaltReflect);
+    this.world.interMat.roughness = THREE.MathUtils.lerp(0.28, 0.04, asphaltReflect);
+    this.world.interMat.metalness = THREE.MathUtils.lerp(0.32, 0.74, asphaltReflect);
+    this.world.interMat.clearcoat = THREE.MathUtils.lerp(0.42, 1.0, asphaltReflect);
+    this.world.interMat.clearcoatRoughness = THREE.MathUtils.lerp(0.32, 0.04, asphaltReflect);
+    this.world.interMat.envMapIntensity = THREE.MathUtils.lerp(1.35, 2.82, asphaltReflect);
 
     _waterCol.copy(_waterNightCol).lerp(_waterDayCol, dayWeight).lerp(_waterSunsetCol, sunsetWeight * 0.55);
     _waterCol.lerp(_waterRainCol, this.rainIntensity * 0.55);
@@ -5379,34 +5384,41 @@ export class MostWantedEngine {
       this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, targetNonDriftSlip, 10, simDt);
     }
 
-    // Volumetric rear-tire smoke billowing from both rear tire contact patches during drifts, handbrake slides & N2O launches
+    // Volumetric rear-tire smoke & high-speed wet-asphalt wheel wake mist billowing behind both rear tires
     const burnoutLaunch = (nitrousOn || (this.keys.forward && this.keys.handbrake)) && absSpeed > 2.5 && absSpeed < 24;
     const smokeDemand = driftActive || Math.abs(this.pDriftSlip) > 0.13 || burnoutLaunch;
+    const highSpeedSpray = !smokeDemand && (absSpeed > 34 || (nitrousOn && absSpeed > 18));
     this.pSmokeTimer = Math.max(0, this.pSmokeTimer - simDt);
-    if (smokeDemand && this.py < getRockportGroundHeight(this.px, this.pz) + 0.45 && this.pSmokeTimer <= 0) {
-      this.pSmokeTimer = driftActive ? 0.028 : 0.046;
+    if ((smokeDemand || highSpeedSpray) && this.py < getRockportGroundHeight(this.px, this.pz) + 0.45 && this.pSmokeTimer <= 0) {
+      this.pSmokeTimer = driftActive ? 0.028 : smokeDemand ? 0.044 : 0.036;
       const carFwdX = Math.sin(this.pHeading + this.pDriftSlip * 0.18);
       const carFwdZ = Math.cos(this.pHeading + this.pDriftSlip * 0.18);
       const carRightX = Math.cos(this.pHeading + this.pDriftSlip * 0.18);
       const carRightZ = -Math.sin(this.pHeading + this.pDriftSlip * 0.18);
-      const smokeHex = this.rainIntensity > 0.35 ? 0xa3c8e2 : 0xe4e8ef;
-      const rearDist = 1.44;
-      const halfTrack = 0.86;
+      const smokeHex = highSpeedSpray
+        ? nitrousOn
+          ? 0xc8ebff
+          : 0xd8e4f0
+        : this.rainIntensity > 0.35
+          ? 0xa3c8e2
+          : 0xe4e8ef;
+      const rearDist = highSpeedSpray ? 1.65 : 1.44;
+      const halfTrack = 0.88;
       for (const side of [-1, 1]) {
         const tx = this.px - carFwdX * rearDist + carRightX * (side * halfTrack);
         const tz = this.pz - carFwdZ * rearDist + carRightZ * (side * halfTrack);
         this.emitTireSmoke(
           tx,
-          this.py + 0.22,
+          this.py + (highSpeedSpray ? 0.24 : 0.22),
           tz,
-          -carFwdX * Math.min(4.2, absSpeed * 0.12) + carRightX * (side * 0.65),
-          0.45,
-          -carFwdZ * Math.min(4.2, absSpeed * 0.12) + carRightZ * (side * 0.65),
+          -carFwdX * Math.min(highSpeedSpray ? 6.5 : 4.2, absSpeed * 0.14) + carRightX * (side * (highSpeedSpray ? 1.1 : 0.65)),
+          highSpeedSpray ? 0.55 : 0.45,
+          -carFwdZ * Math.min(highSpeedSpray ? 6.5 : 4.2, absSpeed * 0.14) + carRightZ * (side * (highSpeedSpray ? 1.1 : 0.65)),
           smokeHex,
-          driftActive ? 0.72 : 0.56,
-          driftActive ? 3.05 : 2.3,
-          this.rainIntensity > 0.35 ? 0.42 : 0.58,
-          driftActive ? 0.92 : 0.68,
+          highSpeedSpray ? 0.48 : driftActive ? 0.72 : 0.56,
+          highSpeedSpray ? 2.65 : driftActive ? 3.05 : 2.3,
+          highSpeedSpray ? (nitrousOn ? 0.3 : 0.22) : this.rainIntensity > 0.35 ? 0.42 : 0.58,
+          highSpeedSpray ? 0.52 : driftActive ? 0.92 : 0.68,
         );
       }
     }
@@ -5851,12 +5863,30 @@ export class MostWantedEngine {
       simDt,
     );
 
-    // Nitrous exhaust flames
+    // Nitrous exhaust flames + real-time flickering cyan plasma ground reflection PointLight
     for (const fl of this.playerRig.nitroFlames) {
       fl.visible = nitrousOn;
       if (nitrousOn) {
-        fl.scale.set(1.08, 0.9 + Math.random() * 0.78, 1.08);
+        fl.scale.set(
+          1.05 + Math.random() * 0.16,
+          0.92 + Math.random() * 0.82,
+          1.05 + Math.random() * 0.16,
+        );
       }
+    }
+    if (nitrousOn) {
+      const fwdX = Math.sin(this.pHeading);
+      const fwdZ = Math.cos(this.pHeading);
+      this.nitroGlowLight.position.set(
+        this.px - fwdX * 2.55,
+        this.py + 0.55,
+        this.pz - fwdZ * 2.55,
+      );
+      this.nitroGlowLight.intensity = 34 + Math.random() * 20;
+    } else if (this.nitroGlowLight.intensity > 0.05) {
+      this.nitroGlowLight.intensity = THREE.MathUtils.damp(this.nitroGlowLight.intensity, 0, 14, simDt);
+    } else {
+      this.nitroGlowLight.intensity = 0;
     }
 
     // Live road-hugging GPS / Final Escape route trimming & arrival detection
@@ -10733,6 +10763,7 @@ export class MostWantedEngine {
 
     if (this.viewMode !== 'playing') {
       this.updatePoliceStrobeLights(false);
+      this.nitroGlowLight.intensity = 0;
     }
 
     if (this.viewMode === 'playing') {

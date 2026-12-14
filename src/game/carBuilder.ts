@@ -47,6 +47,111 @@ export interface BuiltCarRig {
 let cachedBeamTexture: THREE.CanvasTexture | null = null;
 let cachedHaloTexture: THREE.CanvasTexture | null = null;
 let cachedUnderglowTexture: THREE.CanvasTexture | null = null;
+let cachedGtrPlateTexture: THREE.CanvasTexture | null = null;
+let cachedM3BadgeTexture: THREE.CanvasTexture | null = null;
+
+function getGtrLicensePlateTexture(): THREE.CanvasTexture {
+  if (cachedGtrPlateTexture) return cachedGtrPlateTexture;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 224;
+  const ctx = canvas.getContext('2d')!;
+
+  // Embossed reflective aluminum plate surface
+  const bg = ctx.createLinearGradient(0, 0, 0, 224);
+  bg.addColorStop(0, '#f4f7fb');
+  bg.addColorStop(0.55, '#e6ecf4');
+  bg.addColorStop(1, '#cfd9e6');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 224);
+
+  // Electric motorsport blue header stripe (California / Fairhaven plate accent)
+  const topGrad = ctx.createLinearGradient(0, 0, 512, 0);
+  topGrad.addColorStop(0, '#1d4ed8');
+  topGrad.addColorStop(0.5, '#0ea5e9');
+  topGrad.addColorStop(1, '#1d4ed8');
+  ctx.fillStyle = topGrad;
+  ctx.fillRect(10, 10, 492, 42);
+
+  // Subtle registration micro-label
+  ctx.fillStyle = '#e0f2fe';
+  ctx.font = '800 20px "Arial Narrow", "Helvetica Neue", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('FAIRHAVEN • MOST WANTED', 256, 32);
+
+  // Outer recessed dark bevel border
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, 502, 214);
+
+  // Corner mounting rivets
+  ctx.fillStyle = '#475569';
+  for (const [rx, ry] of [
+    [34, 30],
+    [478, 30],
+    [34, 194],
+    [478, 194],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(rx, ry, 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Bold stamped GTR RACER typography
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '900 84px "Impact", "Arial Narrow", "Helvetica Neue", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('GTR RACER', 256, 134);
+
+  cachedGtrPlateTexture = new THREE.CanvasTexture(canvas);
+  cachedGtrPlateTexture.colorSpace = THREE.SRGBColorSpace;
+  cachedGtrPlateTexture.anisotropy = 4;
+  cachedGtrPlateTexture.needsUpdate = true;
+  return cachedGtrPlateTexture;
+}
+
+function getM3TrunkBadgeTexture(): THREE.CanvasTexture {
+  if (cachedM3BadgeTexture) return cachedM3BadgeTexture;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 96);
+
+  // Three slanted M-Sport tricolor stripes
+  const drawStripe = (x: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x + 18, 16);
+    ctx.lineTo(x + 38, 16);
+    ctx.lineTo(x + 20, 80);
+    ctx.lineTo(x, 80);
+    ctx.closePath();
+    ctx.fill();
+  };
+  drawStripe(10, '#38bdf8');
+  drawStripe(32, '#1d4ed8');
+  drawStripe(54, '#e11d48');
+
+  // Polished metallic silver M3 lettering
+  const silverGrad = ctx.createLinearGradient(0, 16, 0, 82);
+  silverGrad.addColorStop(0, '#ffffff');
+  silverGrad.addColorStop(0.5, '#cbd5e1');
+  silverGrad.addColorStop(1, '#f8fafc');
+  ctx.fillStyle = silverGrad;
+  ctx.font = 'italic 900 72px "Arial Black", "Helvetica Neue", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('M3', 98, 52);
+
+  cachedM3BadgeTexture = new THREE.CanvasTexture(canvas);
+  cachedM3BadgeTexture.colorSpace = THREE.SRGBColorSpace;
+  cachedM3BadgeTexture.anisotropy = 4;
+  cachedM3BadgeTexture.needsUpdate = true;
+  return cachedM3BadgeTexture;
+}
 
 function getUnderglowTexture(): THREE.CanvasTexture {
   if (cachedUnderglowTexture) return cachedUnderglowTexture;
@@ -1675,12 +1780,37 @@ export function buildVehicleMesh(
 
   const nitroFlames: THREE.Mesh[] = [];
   const flameMat = new THREE.MeshBasicMaterial({
-    color: sil.exhaust === 'ev_diffuser' || (upg && upg.nitrous >= 3) ? 0x00f0ff : 0x38bdf8,
+    color: sil.exhaust === 'ev_diffuser' || (upg && upg.nitrous >= 3) ? 0x00e5ff : 0x22d3ee,
     transparent: true,
-    opacity: 0.94,
+    opacity: 0.9,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
+  const flameCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xf0fdff,
+    transparent: true,
+    opacity: 0.98,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const flameAuraMat = new THREE.MeshBasicMaterial({
+    color: 0x0284c7,
+    transparent: true,
+    opacity: 0.42,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const createPlasmaFlame = (radius: number, length: number): THREE.Mesh => {
+    const outer = new THREE.Mesh(new THREE.ConeGeometry(radius, length, 12), flameMat);
+    const core = new THREE.Mesh(new THREE.ConeGeometry(radius * 0.52, length * 0.72, 10), flameCoreMat);
+    core.position.y = -length * 0.14;
+    outer.add(core);
+    const aura = new THREE.Mesh(new THREE.ConeGeometry(radius * 1.48, length * 0.88, 12), flameAuraMat);
+    aura.position.y = -length * 0.04;
+    outer.add(aura);
+    outer.visible = false;
+    return outer;
+  };
   const exhaustOuterGeo = new THREE.CylinderGeometry(0.056, 0.056, 0.26, 14);
   exhaustOuterGeo.rotateX(Math.PI / 2);
   const exhaustInnerGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.27, 12);
@@ -1692,10 +1822,9 @@ export function buildVehicleMesh(
       const ventGlow = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.055, 0.1), evCyanAccentMat);
       ventGlow.position.set(side * (w * 0.22), 0.28, rearZ - 0.05);
       group.add(ventGlow);
-      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.11, 1.05, 10), flameMat);
+      const flame = createPlasmaFlame(0.12, 1.15);
       flame.rotation.x = -Math.PI / 2;
-      flame.position.set(side * (w * 0.22), 0.28, rearZ - 0.56);
-      flame.visible = false;
+      flame.position.set(side * (w * 0.22), 0.28, rearZ - 0.58);
       group.add(flame);
       nitroFlames.push(flame);
     }
@@ -1713,10 +1842,9 @@ export function buildVehicleMesh(
     );
     hexBore.position.set(0, 0.44, rearZ - 0.05);
     group.add(hexBore);
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.14, 1.25, 10), flameMat);
+    const flame = createPlasmaFlame(0.15, 1.38);
     flame.rotation.x = -Math.PI / 2;
-    flame.position.set(0, 0.44, rearZ - 0.62);
-    flame.visible = false;
+    flame.position.set(0, 0.44, rearZ - 0.68);
     group.add(flame);
     nitroFlames.push(flame);
   } else if (sil.exhaust === 'quad_center_high' || sil.exhaust === 'twin_center_gt3') {
@@ -1733,10 +1861,9 @@ export function buildVehicleMesh(
       group.add(bore);
     }
     for (const side of [-1, 1]) {
-      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.11, 1.15, 10), flameMat);
+      const flame = createPlasmaFlame(0.125, 1.28);
       flame.rotation.x = -Math.PI / 2;
-      flame.position.set(side * 0.1, exY, rearZ - 0.6);
-      flame.visible = false;
+      flame.position.set(side * 0.1, exY, rearZ - 0.64);
       group.add(flame);
       nitroFlames.push(flame);
     }
@@ -1757,6 +1884,15 @@ export function buildVehicleMesh(
         sBore.position.set(side * (w * 0.5), 0.21, axleRearZ + 0.62 + zOff);
         group.add(sBore);
       }
+      // Blazing side-exit electric-blue plasma flame swept outward-rearward by slipstream
+      const sideFlame = createPlasmaFlame(0.115, 0.96);
+      sideFlame.rotation.order = 'YXZ';
+      sideFlame.rotation.x = -Math.PI / 2;
+      sideFlame.rotation.y = -side * 0.48;
+      sideFlame.position.set(side * (w * 0.51 + 0.2), 0.21, axleRearZ + 0.21);
+      group.add(sideFlame);
+      nitroFlames.push(sideFlame);
+
       // Subtle dual rear titanium race tips in diffuser for unmistakable rear-chase silhouette
       const rearTip = new THREE.Mesh(exhaustOuterGeo, chromeMat);
       rearTip.position.set(side * (w * 0.26), 0.25, rearZ - 0.035);
@@ -1765,10 +1901,9 @@ export function buildVehicleMesh(
       rearBore.position.set(side * (w * 0.26), 0.25, rearZ - 0.045);
       group.add(rearBore);
 
-      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.115, 1.15, 10), flameMat);
+      const flame = createPlasmaFlame(0.145, 1.42);
       flame.rotation.x = -Math.PI / 2;
-      flame.position.set(side * (w * 0.26), 0.25, rearZ - 0.58);
-      flame.visible = false;
+      flame.position.set(side * (w * 0.26), 0.25, rearZ - 0.72);
       group.add(flame);
       nitroFlames.push(flame);
     }
@@ -1786,10 +1921,9 @@ export function buildVehicleMesh(
         bore.position.set(side * (w * 0.27) + offset, 0.25, rearZ - 0.05);
         group.add(bore);
       }
-      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.115, 1.12, 10), flameMat);
+      const flame = createPlasmaFlame(0.13, 1.28);
       flame.rotation.x = -Math.PI / 2;
-      flame.position.set(side * (w * 0.27), 0.25, rearZ - 0.6);
-      flame.visible = false;
+      flame.position.set(side * (w * 0.27), 0.25, rearZ - 0.65);
       group.add(flame);
       nitroFlames.push(flame);
     }
@@ -1855,7 +1989,39 @@ export function buildVehicleMesh(
     group.add(rearBadgeGroup);
 
     // Chrome Rear Brand Lettering & Model Plaque directly below the rear badge
-    if (brandWordmarkMat) {
+    if (spec.id === 'bmw_m3_gtr') {
+      // Hero BMW M3 GTR embossed reflective "GTR RACER" rear plate + right-side ///M3 trunk badge
+      const plateFrame = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.225, 0.022), chromeMat);
+      plateFrame.position.set(0, rearY - 0.115, badgeMountZ + 0.006);
+      group.add(plateFrame);
+
+      const gtrPlateMat = new THREE.MeshStandardMaterial({
+        map: getGtrLicensePlateTexture(),
+        emissive: 0xdbeafe,
+        emissiveMap: getGtrLicensePlateTexture(),
+        emissiveIntensity: 0.28,
+        roughness: 0.24,
+        metalness: 0.18,
+      });
+      const plateFace = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.195), gtrPlateMat);
+      plateFace.position.set(0, rearY - 0.115, badgeMountZ - 0.007);
+      plateFace.rotation.y = Math.PI;
+      group.add(plateFace);
+
+      // Right trunk lid ///M3 motorsport badge (from rear chase camera, -X is right side)
+      const m3BadgeMat = new THREE.MeshStandardMaterial({
+        map: getM3TrunkBadgeTexture(),
+        transparent: true,
+        roughness: 0.22,
+        metalness: 0.72,
+        emissive: 0x93c5fd,
+        emissiveIntensity: 0.14,
+      });
+      const m3Badge = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.09), m3BadgeMat);
+      m3Badge.position.set(-w * 0.255, rearY + 0.09, badgeMountZ - 0.005);
+      m3Badge.rotation.y = Math.PI;
+      group.add(m3Badge);
+    } else if (brandWordmarkMat) {
       const wordmarkBacking = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.17, 0.02), darkChromeMat);
       wordmarkBacking.position.set(0, rearY - 0.12, badgeMountZ + 0.008);
       group.add(wordmarkBacking);
