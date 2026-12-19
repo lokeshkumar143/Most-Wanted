@@ -2,16 +2,16 @@
 
 <!-- HERO BANNER -->
 <a href="https://ais-pre-pmjxp4y6jfvlmlfcbseo2p-138459775698.asia-east1.run.app">
-  <img src="assets/hero-banner.png" alt="Redline: Fairhaven — BMW M3 GTR in Fairhaven City" width="100%" />
+  <img src="assets/hero-banner.png" alt="Redline: Rockport — BMW M3 GTR in Rockport City" width="100%" />
 </a>
 
 <br />
 
-<h1>REDLINE : FAIRHAVEN &nbsp;·&nbsp; MOST WANTED</h1>
+<h1>NEED FOR SPEED &nbsp;·&nbsp; MOST WANTED — ROCKPORT</h1>
 
 <p>
-  <strong>Open-World 3D Street Racing, Tactical Heat 1–6 Police Pursuits &amp; Blacklist 15 Career Engine</strong><br />
-  <sub>10,000m × 10,000m Fairhaven City &nbsp;·&nbsp; 26 Tunable Cars &nbsp;·&nbsp; Live 3D Showroom &amp; Turntable &nbsp;·&nbsp; 28-Track Dynamic &amp; Custom Soundtrack</sub>
+  <strong>Fan-made Open-World 3D Street Racing, Tactical Heat 1–6 Police Pursuits &amp; Blacklist 15 Career</strong><br />
+  <sub>10,000m × 10,000m Rockport City &nbsp;·&nbsp; 26 Tunable Cars &nbsp;·&nbsp; Live 3D Showroom &amp; Turntable &nbsp;·&nbsp; 28-Track Dynamic &amp; Custom Soundtrack</sub>
 </p>
 
 <!-- PRIMARY ACTION BADGES -->
@@ -48,12 +48,12 @@
   <tr>
     <td width="50%" valign="top">
       <a href="assets/map-view.png">
-        <img src="assets/map-view.png" alt="Auto-Adapting Fairhaven City GPS Map" width="100%" />
+        <img src="assets/map-view.png" alt="Auto-Adapting Rockport City GPS Map" width="100%" />
       </a>
       <br />
-      <strong>Auto-Adapting Fairhaven City GPS Map</strong><br />
+      <strong>Auto-Adapting Rockport City GPS Map</strong><br />
       <sub>
-        Real-time <strong>Day / Sunset / Night</strong> map palettes, coastal river &amp; harbor geometry, 3D building footprints, Safehouse &amp; Fairhaven PD pins, live opponent markers, and locked <code>#E62E2D</code> / <code>#38BDF8</code> race route ribbons with animated turn chevron barriers.
+        Real-time <strong>Day / Sunset / Night</strong> map palettes, coastal river &amp; harbor geometry, 3D building footprints, Safehouse &amp; Rockport PD pins, live opponent markers, and locked <code>#E62E2D</code> / <code>#38BDF8</code> race route ribbons with animated turn chevron barriers.
       </sub>
     </td>
     <td width="50%" valign="top">
@@ -63,7 +63,7 @@
       <br />
       <strong>AAA Telemetry HUD &amp; High-Speed Chase</strong><br />
       <sub>
-        Angled digital RPM tachometer arc, crisp <code>tabular-nums</code> KM/H speedometer, N2O boost pressure bar, Speedbreaker slow-motion vignette &amp; bass-drop audio filter, dynamic <code>60°–78°</code> speed FOV, and Heat 1–6 Fairhaven PD interceptor pursuits.
+        Angled digital RPM tachometer arc, crisp <code>tabular-nums</code> KM/H speedometer, N2O boost pressure bar, Speedbreaker slow-motion vignette &amp; bass-drop audio filter, dynamic <code>60°–78°</code> speed FOV, and Heat 1–6 Rockport PD interceptor pursuits.
       </sub>
     </td>
   </tr>
@@ -96,10 +96,10 @@
 ## Live Gameplay Reel
 
 <div align="center" id="-live-gameplay-reel">
-  <img src="assets/gameplay-preview.gif" alt="Redline: Fairhaven — Widescreen Gameplay & UI Showcase Reel" width="92%" />
+  <img src="assets/gameplay-preview.gif" alt="Redline: Rockport — Widescreen Gameplay & UI Showcase Reel" width="92%" />
   <br />
   <sub>
-    <strong>Widescreen Highlight Reel</strong> — Finish-Line 0.3× Slow-Motion Hero Pose · High-Speed Fairhaven Chase · Live GPS Routing · Blacklist 15 Turntable · Safehouse Bay
+    <strong>Widescreen Highlight Reel</strong> — Finish-Line 0.3× Slow-Motion Hero Pose · High-Speed Rockport Chase · Live GPS Routing · Blacklist 15 Turntable · Safehouse Bay
   </sub>
 </div>
 
@@ -107,7 +107,7 @@
 
 ## UI/UX Design System & Color Palette
 
-Every screen follows an **Obsidian Motorsport Telemetry** design language—smoked architectural glass anchored cleanly to viewport perimeters so the live 3D vehicle and Fairhaven streets remain unobstructed.
+Every screen follows an **Obsidian Motorsport Telemetry** design language—smoked architectural glass anchored cleanly to viewport perimeters so the live 3D vehicle and Rockport streets remain unobstructed.
 
 <div align="center">
   <img src="https://img.shields.io/badge/OBSIDIAN_ASPHALT-%230B0C0E-0B0C0E?style=for-the-badge&labelColor=0B0C0E" alt="#0B0C0E" />
@@ -147,7 +147,7 @@ Every screen follows an **Obsidian Motorsport Telemetry** design language—smok
 
 ## Blacklist 15 Car Roster
 
-Climb from **#15** to **#01** across Rosewood, Camden Beach, and Downtown Fairhaven—clear qualifying races, police pursuit milestones, and bounty targets to unlock each Direct Boss Duel and race for their Pink Slip.
+Climb from **#15** to **#01** across Rosewood, Camden Beach, and Downtown Rockport—clear qualifying races, police pursuit milestones, and bounty targets to unlock each Direct Boss Duel and race for their Pink Slip.
 
 | Rank | Driver | Real Name | Signature Machine | Base Top Speed | Milestones | Target Bounty | District |
 | :---: | :--- | :--- | :--- | :---: | :---: | :---: | :--- |
@@ -175,8 +175,8 @@ All showcase visuals live in `/assets` using standardized **16:9 widescreen** fi
 
 ```text
 assets/
-├── hero-banner.png        # 1280 × 720 (16:9) — Full-width BMW M3 GTR Fairhaven key art banner
-├── map-view.png           # 1280 × 720 (16:9) — Auto-Adapting Fairhaven City GPS tactical map
+├── hero-banner.png        # 1280 × 720 (16:9) — Full-width BMW M3 GTR Rockport key art banner
+├── map-view.png           # 1280 × 720 (16:9) — Auto-Adapting Rockport City GPS tactical map
 ├── gameplay-hud.png       # 1280 × 720 (16:9) — High-speed pursuit & telemetry HUD chase view
 ├── blacklist-ui.png       # 1280 × 720 (16:9) — Blacklist 15 3D rival car dossier & turntable
 ├── safehouse-garage.png   # 1280 × 720 (16:9) — Safehouse garage showcase & tuning delta bars
@@ -198,7 +198,7 @@ assets/
 | **Slow-Mo** | `X` or `Ctrl` | Speedbreaker Time-Dilation & Bass-Drop Filter |
 | **Camera** | `C` | Cycle Camera (`Dynamic Chase` · `Hood/Bumper` · `360° Orbit`) |
 | **Orbit / Drag** | `Q` / `E` | 360° Free-Look Orbit · Drag Race Shift Down / Up · Interact |
-| **Navigation** | `Tab` / `B` | Open Fairhaven City GPS Map · Open Blacklist 15 Dossier |
+| **Navigation** | `Tab` / `B` | Open Rockport City GPS Map · Open Blacklist 15 Dossier |
 | **Audio** | `N` / `M` | Skip Soundtrack Track · Mute / Unmute Audio |
 | **World & Recovery** | `T` / `P` / `R` / `G` | Cycle Weather · Trigger Pursuit · Reset to Road · Toggle FX |
 | **Menu** | `Esc` | Pause Menu & Soundtrack Controls |
@@ -219,7 +219,7 @@ Open `http://localhost:3000` in your browser.
 
 ### Build, Test & Verify
 ```bash
-npm test          # Automated Fairhaven map connectivity, routing & drive-simulation tests
+npm test          # Automated Rockport map connectivity, routing & drive-simulation tests
 npm run lint      # TypeScript type-check (tsc --noEmit)
 npm run build     # Production Vite bundle into dist/
 npm run preview   # Serve the production build locally
@@ -235,11 +235,11 @@ By default, post-processing automatically enables on hardware GPUs and falls bac
 ---
 
 <details>
-<summary><strong>Developer Guide: Editing the Fairhaven City Map (<code>src/game/rockportGraph.ts</code>)</strong></summary>
+<summary><strong>Developer Guide: Editing the Rockport City Map (<code>src/game/rockportGraph.ts</code>)</strong></summary>
 
 <br />
 
-The entire `10,000 m × 10,000 m` Fairhaven City road network, 3D city builder, minimap, and full-screen tactical map are data-driven from a single file: **`src/game/rockportGraph.ts`**. Coordinates use normalized UV values in `[0, 1]` where `x = (u - 0.5) * 10000` (+X East) and `z = (v - 0.5) * 10000` (+Z South).
+The entire `10,000 m × 10,000 m` Rockport City road network, 3D city builder, minimap, and full-screen tactical map are data-driven from a single file: **`src/game/rockportGraph.ts`**. Coordinates use normalized UV values in `[0, 1]` where `x = (u - 0.5) * 10000` (+X East) and `z = (v - 0.5) * 10000` (+Z South).
 
 #### 1. Add a New Road (or Shortcut / Zone Dressing)
 1. *(Optional)* Add a new junction to `ROCKPORT_NODES` using `makeNode(id, u, v, district, areaName, isEscapeBridge, hasTrafficSignal)`. Keep junctions at degree `≤ 6` and leave `hasTrafficSignal = false` on highway-only junctions.

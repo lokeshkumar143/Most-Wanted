@@ -1,4 +1,4 @@
-// Dynamic 28-Track Mood-Tagged Fairhaven Soundtrack Engine
+// Dynamic 28-Track Mood-Tagged Rockport Soundtrack Engine
 // Synthesizes 28 harmonically structured 4-bar (64-step) motorsport tracks across 4 moods
 // (race, pursuit, cruising, garage) with real chord progressions, expressive lead phrasing,
 // punchy layered drums, synced dub delay space, 1.2s dual-deck crossfade, [N] skip,
@@ -38,27 +38,27 @@ interface RawTrackSeed {
 
 const RAW_TRACKS: RawTrackSeed[] = [
   // RACE (9 high-energy street-racing anthems)
-  { title: 'Nine Thou (Fairhaven Mix)', artist: 'Styles of Beyond', mood: 'race', bpm: 132, rootHz: 55.0, durSec: 218, variant: 0 },
+  { title: 'Blacklist Run', artist: 'Rockport Radio', mood: 'race', bpm: 132, rootHz: 55.0, durSec: 218, variant: 0 },
   { title: 'Redline Apex', artist: 'Hyperdrive Syndicate', mood: 'race', bpm: 138, rootHz: 61.74, durSec: 204, variant: 1 },
   { title: 'Midnight Overpass', artist: 'Celldweller X', mood: 'race', bpm: 134, rootHz: 49.0, durSec: 215, variant: 2 },
   { title: 'Twin Turbo Ignition', artist: 'Bulletproof Shift', mood: 'race', bpm: 142, rootHz: 58.27, durSec: 196, variant: 3 },
   { title: 'Shapeshifter Drift', artist: 'Kaze Collective', mood: 'race', bpm: 130, rootHz: 65.41, durSec: 222, variant: 4 },
   { title: 'Nitrous Boulevard', artist: 'Valkyrie Noise', mood: 'race', bpm: 146, rootHz: 51.91, durSec: 205, variant: 5 },
-  { title: 'Suspension Span Velocity', artist: 'Fairhaven Underground', mood: 'race', bpm: 148, rootHz: 55.0, durSec: 214, variant: 6 },
+  { title: 'Suspension Span Velocity', artist: 'Rockport Underground', mood: 'race', bpm: 148, rootHz: 55.0, durSec: 214, variant: 6 },
   { title: 'Grand Central Rush', artist: 'Static Overdrive', mood: 'race', bpm: 136, rootHz: 69.3, durSec: 208, variant: 7 },
   { title: 'Blacklist Crown', artist: 'Apex Zero', mood: 'race', bpm: 140, rootHz: 46.25, durSec: 225, variant: 8 },
 
   // PURSUIT (7 high-tension police chase breakbeat & industrial tracks)
   { title: 'Heat Level Six', artist: 'Crossline Tactical', mood: 'pursuit', bpm: 140, rootHz: 46.25, durSec: 212, variant: 1 },
-  { title: 'Interceptor Lockdown', artist: 'Fairhaven Dispatch', mood: 'pursuit', bpm: 144, rootHz: 49.0, durSec: 206, variant: 2 },
+  { title: 'Interceptor Lockdown', artist: 'Rockport Dispatch', mood: 'pursuit', bpm: 144, rootHz: 49.0, durSec: 206, variant: 2 },
   { title: 'Roadblock Breaker', artist: 'Iron Rhino', mood: 'pursuit', bpm: 148, rootHz: 43.65, durSec: 218, variant: 3 },
   { title: 'Chopper Spotlight', artist: 'Signal Breach', mood: 'pursuit', bpm: 136, rootHz: 51.91, durSec: 202, variant: 4 },
   { title: 'Spike Strip Evasion', artist: 'Nightwatch Pulse', mood: 'pursuit', bpm: 146, rootHz: 55.0, durSec: 216, variant: 5 },
   { title: 'Federal Corvette Unit', artist: 'Blackout Protocol', mood: 'pursuit', bpm: 152, rootHz: 46.25, durSec: 224, variant: 6 },
   { title: 'Broken Bridge Escape', artist: 'Most Wanted Unit', mood: 'pursuit', bpm: 154, rootHz: 49.0, durSec: 230, variant: 0 },
 
-  // CRUISING (6 open-world nocturnal / sunset Fairhaven cruising tracks)
-  { title: 'Hillside Sunset Cruise', artist: 'Rosewood Tape', mood: 'cruising', bpm: 106, rootHz: 65.41, durSec: 210, variant: 0 },
+  // CRUISING (6 open-world nocturnal / sunset Rockport cruising tracks)
+  { title: 'Rosewood Sunset Cruise', artist: 'Rosewood Tape', mood: 'cruising', bpm: 106, rootHz: 65.41, durSec: 210, variant: 0 },
   { title: 'Bayfront Neon Haze', artist: 'Coastal FM', mood: 'cruising', bpm: 110, rootHz: 58.27, durSec: 218, variant: 1 },
   { title: 'Metro Viaduct Echoes', artist: 'Subway Drift', mood: 'cruising', bpm: 102, rootHz: 55.0, durSec: 204, variant: 2 },
   { title: 'Downtown Wet Asphalt', artist: 'Skyline Analog', mood: 'cruising', bpm: 112, rootHz: 61.74, durSec: 215, variant: 3 },
@@ -70,7 +70,7 @@ const RAW_TRACKS: RawTrackSeed[] = [
   { title: 'Carbon Fiber Spec', artist: 'Brembo Nocturne', mood: 'garage', bpm: 96, rootHz: 49.0, durSec: 198, variant: 1 },
   { title: 'Dyno Calibration', artist: 'ECU Lab', mood: 'garage', bpm: 90, rootHz: 51.91, durSec: 210, variant: 2 },
   { title: 'Showroom Turntable', artist: 'Silver M3', mood: 'garage', bpm: 98, rootHz: 61.74, durSec: 206, variant: 3 },
-  { title: 'Hydraulics & Chrome', artist: 'Fairhaven Garage', mood: 'garage', bpm: 88, rootHz: 46.25, durSec: 200, variant: 4 },
+  { title: 'Hydraulics & Chrome', artist: 'Rockport Garage', mood: 'garage', bpm: 88, rootHz: 46.25, durSec: 200, variant: 4 },
   { title: 'Blacklist Dossier', artist: 'Underground Intel', mood: 'garage', bpm: 94, rootHz: 58.27, durSec: 212, variant: 5 },
 ];
 
@@ -358,7 +358,7 @@ export class DynamicSoundtrack {
   private activeDeck: 'A' | 'B' = 'A';
 
   private currentMood: MusicMood = 'race';
-  private currentTrack: SoundtrackEntry = FAIRHAVEN_SOUNDTRACK[0]; // Nine Thou (Fairhaven Mix) opening anthem
+  private currentTrack: SoundtrackEntry = FAIRHAVEN_SOUNDTRACK[0]; // Nine Thou (Rockport Mix) opening anthem
   private userPinnedTrack = false;
   private playedByMood: Record<MusicMood, Set<string>> = {
     race: new Set(),

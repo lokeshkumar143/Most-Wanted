@@ -153,7 +153,7 @@ export function getRivalRapSheet(rank: number): RivalRapSheet {
       heatRating: rank <= 5 ? 'CONDITION 4 · HIGH' : 'CONDITION 2 · ACTIVE',
       arrests: 1,
       specialty: 'Underground Street Racing',
-      policeNote: 'Active Fairhaven City street racing suspect on Highway Task Force watchlist.',
+      policeNote: 'Active Rockport City street racing suspect on Highway Task Force watchlist.',
     }
   );
 }

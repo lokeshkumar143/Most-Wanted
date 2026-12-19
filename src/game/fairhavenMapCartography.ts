@@ -209,7 +209,7 @@ function seeded(seed: number): number {
   return s - Math.floor(s);
 }
 
-// Exact 1-to-1 water test matching Fairhaven 3D world (Bay, Ocean, Camden Harbor Inlet, Fairhaven River)
+// Exact 1-to-1 water test matching Rockport 3D world (Bay, Ocean, Camden Harbor Inlet, Rockport River)
 const HARBOR_CENTER = uvToWorld(0.706, 0.765);
 const HARBOR_COS = Math.cos(-0.16);
 const HARBOR_SIN = Math.sin(-0.16);
@@ -239,7 +239,7 @@ export function isPointInFairhavenMapWater(x: number, z: number, marginM = 0): b
   const hlz = hdx * HARBOR_SIN + hdz * HARBOR_COS;
   if (Math.abs(hlx) < 390 + marginM && Math.abs(hlz) < 960 + marginM) return true;
 
-  // Fairhaven River curved channel
+  // Rockport River curved channel
   const riverRad = 152 + marginM;
   const riverRadSq = riverRad * riverRad;
   for (let i = 0; i < FAIRHAVEN_RIVER_POINTS.length - 1; i++) {
@@ -292,7 +292,7 @@ let cachedCartography: FairhavenCartographyData | null = null;
 export function getFairhavenCartographyData(): FairhavenCartographyData {
   if (cachedCartography) return cachedCartography;
 
-  // 1. Fairhaven Bay, East Ocean & South Harbor Coastline Polygons (with bathymetry depth contours)
+  // 1. Rockport Bay, East Ocean & South Harbor Coastline Polygons (with bathymetry depth contours)
   const coastUvs: Array<[number, number]> = [
     [0.904, 0],
     [1, 0],
@@ -375,7 +375,7 @@ export function getFairhavenCartographyData(): FairhavenCartographyData {
     },
     {
       id: 'midtown_central_park',
-      name: 'Fairhaven Commons',
+      name: 'Rockport Commons',
       points: makeOrganicLoop(uvToWorld(0.38, 0.44).x, uvToWorld(0.38, 0.44).z, 540, 380, 0.08, 9.4),
       fill: '#11211C',
       stroke: 'rgba(38, 92, 72, 0.48)',
@@ -422,7 +422,7 @@ export function getFairhavenCartographyData(): FairhavenCartographyData {
   const blocks: CityBlockFootprint[] = [];
   const buildings: MapBuildingFootprint[] = [];
 
-  // Deterministic grid sampling across Fairhaven land parcels (strictly outside water & roads!)
+  // Deterministic grid sampling across Rockport land parcels (strictly outside water & roads!)
   const step = 300;
   let idx = 1;
   for (let gx = -4450; gx <= 4250; gx += step) {
@@ -544,8 +544,8 @@ export function getFairhavenCartographyData(): FairhavenCartographyData {
   // 6. Authentic Highway Route Shield Markers (I-95, HWY 1, HWY 99) anchored directly on actual highway edges
   const highwayShields: HighwayShieldMarker[] = [];
   const shieldTargets: Array<{ match: RegExp; code: string; variant: 'interstate' | 'state' }> = [
-    { match: /Fairhaven East Expressway|Heritage Heights Hwy/i, code: 'I-95', variant: 'interstate' },
-    { match: /Fairhaven Coast Highway|Coastal Overlook Hwy|Oceanview Parkway/i, code: 'HWY 1', variant: 'state' },
+    { match: /Rockport East Expressway|Heritage Heights Hwy/i, code: 'I-95', variant: 'interstate' },
+    { match: /Rockport Coast Highway|Coastal Overlook Hwy|Oceanview Parkway/i, code: 'HWY 1', variant: 'state' },
     { match: /Highway 99/i, code: 'HWY 99', variant: 'state' },
   ];
   for (const target of shieldTargets) {
@@ -569,7 +569,7 @@ export function getFairhavenCartographyData(): FairhavenCartographyData {
     }
   }
 
-  // 7. Distinct Iconic Fairhaven Architectural Landmark Footprints (Grand Central, 3 FPD Precincts, Hospital, Safehouse, Car Lot)
+  // 7. Distinct Iconic Rockport Architectural Landmark Footprints (Grand Central, 3 FPD Precincts, Hospital, Safehouse, Car Lot)
   const hospNode = NODE_BY_ID.dt_east_hwy ?? uvToWorld(0.46, 0.72);
   const policeStationLandmarks: SpecialLandmarkFootprint[] = FAIRHAVEN_POLICE_STATIONS.map((st) => ({
     id: st.id,
@@ -601,7 +601,7 @@ export function getFairhavenCartographyData(): FairhavenCartographyData {
     ...policeStationLandmarks,
     {
       id: 'fairhaven_general_hospital',
-      name: 'Fairhaven General Hospital',
+      name: 'Rockport General Hospital',
       shortCode: 'H',
       kind: 'hospital',
       x: hospNode.x + 120,
@@ -627,7 +627,7 @@ export function getFairhavenCartographyData(): FairhavenCartographyData {
     },
     {
       id: 'fairhaven_car_lot',
-      name: 'Fairhaven Car Lot',
+      name: 'Rockport Car Lot',
       shortCode: 'CL',
       kind: 'dealership',
       x: DEALERSHIP_POS.x,
@@ -1017,7 +1017,7 @@ export function resolveMapThemePalette(
   if (mode === 'day') return DAY_PALETTE;
   if (mode === 'night') return NIGHT_PALETTE;
 
-  // Normalize 0..24 hour live Fairhaven City clock and smoothly interpolate Day <-> Golden Hour <-> Night
+  // Normalize 0..24 hour live Rockport City clock and smoothly interpolate Day <-> Golden Hour <-> Night
   const h = ((timeOfDayHours % 24) + 24) % 24;
   if (h >= 9.5 && h <= 16.5) return DAY_PALETTE;
   if (h > 16.5 && h < 18.5) return lerpPalette(DAY_PALETTE, SUNSET_PALETTE, (h - 16.5) / 2.0);

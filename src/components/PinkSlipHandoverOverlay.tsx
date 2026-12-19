@@ -88,7 +88,7 @@ export const PinkSlipHandoverOverlay: React.FC<PinkSlipHandoverOverlayProps> = (
             </div>
             <div className="px-2.5 py-2 bg-[#07090D] border border-white/10">
               <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A909E]">ACCEL</div>
-              <div className="mt-0.5 text-sm font-bold text-[#38F2FF]">{stats.accel}</div>
+              <div className="mt-0.5 text-sm font-bold text-[#F59E0B]">{stats.accel}</div>
             </div>
             <div className="px-2.5 py-2 bg-[#07090D] border border-white/10">
               <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A909E]">HANDLING</div>

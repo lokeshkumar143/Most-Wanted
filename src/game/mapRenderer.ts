@@ -1,6 +1,5 @@
 import {
   EDGE_POLYLINES,
-  FAIRHAVEN_DRIFT_ZONES,
   FAIRHAVEN_SPEED_TRAPS,
   ROCKPORT_LANDMARKS,
   ROCKPORT_NODES,
@@ -297,7 +296,7 @@ export function getCustomRockportMapUrl(): string {
   drawRoadPass((e) => e.isEscapeBridge, 'rgba(255, 0, 127, 0.78)', 15, [18, 12]);
   drawRoadPass((e) => e.isEscapeBridge, '#f8fafc', 2.4);
 
-  // Pass H: Three-Line Fairhaven City Metro Rail Network (Commuter Loop + Downtown El + Harbor Green Line El)
+  // Pass H: Three-Line Rockport City Metro Rail Network (Commuter Loop + Downtown El + Harbor Green Line El)
   for (const line of METRO_RAIL_LINES) {
     if (line.points.length < 2) continue;
     const drawRailPass = (color: string, width: number, dash?: number[]) => {
@@ -327,7 +326,7 @@ export function getCustomRockportMapUrl(): string {
     }
   }
 
-  // Highlight Fairhaven Grand Central Station terminal footprint along the tracks
+  // Highlight Rockport Grand Central Station terminal footprint along the tracks
   {
     const [sx, sy] = toPx(RAILWAY_STATION_POS.x, RAILWAY_STATION_POS.z);
     ctx.save();
@@ -432,7 +431,7 @@ export function getCustomRockportMapUrl(): string {
   }
   ctx.restore();
 
-  // 8. Minimalist Quiet Fairhaven City District Titles (clean dark-mode cartography)
+  // 8. Minimalist Quiet Rockport City District Titles (clean dark-mode cartography)
   const districtLabels = [
     { text: 'HILLSIDE SWITCHBACKS', sub: 'TUNNEL CORRIDORS & METRO VIADUCT', u: 0.24, v: 0.495 },
     { text: 'DOWNTOWN HIGH-RISES', sub: 'FINANCIAL CORE & ARENA', u: 0.21, v: 0.625 },
@@ -458,7 +457,7 @@ export function getCustomRockportMapUrl(): string {
   }
   ctx.restore();
 
-  // 8B. Subtle Speed Trap & Drift Zone Vector Reticles
+  // 8B. Speed Trap Reticles
   ctx.save();
   for (const trap of FAIRHAVEN_SPEED_TRAPS) {
     const [tx, ty] = toPx(trap.x, trap.z);
@@ -469,18 +468,6 @@ export function getCustomRockportMapUrl(): string {
     ctx.strokeStyle = 'rgba(230, 46, 45, 0.85)';
     ctx.lineWidth = 2;
     ctx.stroke();
-  }
-  for (const dz of FAIRHAVEN_DRIFT_ZONES) {
-    const [dx, dy] = toPx(dz.x, dz.z);
-    ctx.beginPath();
-    ctx.arc(dx, dy, 10, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.18)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([4, 3]);
-    ctx.stroke();
-    ctx.setLineDash([]);
   }
   ctx.restore();
 
@@ -534,7 +521,7 @@ export function getCustomRockportMapUrl(): string {
   ctx.textAlign = 'left';
   ctx.font = '600 16px "JetBrains Mono", monospace';
   ctx.fillStyle = '#f4f5f7';
-  ctx.fillText('FAIRHAVEN CITY  ·  10 × 10 KM', barX, barY - 8);
+  ctx.fillText('ROCKPORT CITY  ·  10 × 10 KM', barX, barY - 8);
   ctx.restore();
 
   cachedMapUrl = canvas.toDataURL('image/png');

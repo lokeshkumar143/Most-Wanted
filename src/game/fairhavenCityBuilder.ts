@@ -13,7 +13,7 @@ import {
   getCrosswalkTexture,
   getHighwaySignTexture,
 } from './textures';
-import { FAIRHAVEN_BILLBOARD_CONFIGS } from './data';
+import { FAIRHAVEN_BILLBOARD_CONFIGS as ROCKPORT_BILLBOARD_CONFIGS } from './data';
 import type { DistrictId } from './types';
 
 export interface BillboardShard {
@@ -55,13 +55,13 @@ function seeded(n: number): number {
 }
 
 /**
- * Builds the modular AAA Fairhaven City open-world architectural upgrades:
+ * Builds the modular AAA Rockport City open-world architectural upgrades:
  * - Stacked two-tier I-95 elevated highway overpasses crossing Downtown avenues
- * - Upgraded Fairhaven Bay Suspension Bridge towers, cable fans & lower maintenance shortcut deck
- * - Fairhaven Observatory landmark dome + Financial District Art Deco hero skyscrapers
+ * - Upgraded Rockport Bay Suspension Bridge towers, cable fans & lower maintenance shortcut deck
+ * - Rockport Observatory landmark dome + Financial District Art Deco hero skyscrapers
  * - Drive-through Harborfront freight warehouses & 40ft shipping container stacks
  * - GTA-style instanced street furniture (zebra crosswalks, parked cars, bus shelters, fire hydrants, I-95 mile markers)
- * - 25 smashable NFS-style Fairhaven Billboard Jumps with launch ramps & flying panel debris
+ * - Configured smashable Rockport Billboard Jumps with launch ramps & flying panel debris
  */
 export function buildFairhavenCityUpgrades(
   root: THREE.Group,
@@ -118,7 +118,7 @@ export function buildFairhavenCityUpgrades(
   });
 
   // =========================================================================
-  // 1. STACKED TWO-TIER I-95 / FAIRHAVEN BELTWAY ELEVATED OVERPASSES
+  // 1. STACKED TWO-TIER I-95 / ROCKPORT BELTWAY ELEVATED OVERPASSES
   // =========================================================================
   const downtownOverpassCandidates = EDGE_POLYLINES.filter(
     (e) =>
@@ -132,7 +132,7 @@ export function buildFairhavenCityUpgrades(
   );
 
   const gantrySigns: Array<[string, string]> = [
-    ['FAIRHAVEN BELTWAY', 'DOWNTOWN · BAY BRIDGE  2 MI'],
+    ['ROCKPORT BELTWAY', 'DOWNTOWN · BAY BRIDGE  2 MI'],
     ['FINANCIAL DISTRICT', 'GRAND AVE · EXIT 14B'],
     ['HARBORFRONT DOCKS', 'FREIGHT YARD · SOUTH LOOP'],
     ['OBSERVATORY HILLS', 'CANYON TUNNELS · WEST'],
@@ -501,7 +501,7 @@ export function buildFairhavenCityUpgrades(
   }
 
   // =========================================================================
-  // 3. FAIRHAVEN OBSERVATORY LANDMARK (OBSERVATORY HILLS) + ART DECO HERO TOWERS
+  // 3. ROCKPORT OBSERVATORY LANDMARK (OBSERVATORY HILLS) + ART DECO HERO TOWERS
   // =========================================================================
   {
     // Find a scenic elevated hillside overlook in Observatory Hills (NW quadrant) clear of roads/water
@@ -745,7 +745,7 @@ export function buildFairhavenCityUpgrades(
         }
       }
 
-      // Glass & Steel Fairhaven Transit Bus Shelters
+      // Glass & Steel Rockport Transit Bus Shelters
       if (shelterTransforms.length < 34 && fSeed % 7 === 0) {
         const sx = p.x + rx * -side * (halfW + 3.4);
         const sz = p.z + rz * -side * (halfW + 3.4);
@@ -904,7 +904,7 @@ export function buildFairhavenCityUpgrades(
     root.add(bodyInst, cabinInst, wheelInst);
   }
 
-  // Instanced Fairhaven Transit Glass Bus Shelters
+  // Instanced Rockport Transit Glass Bus Shelters
   if (shelterTransforms.length > 0) {
     const shelterRoofInst = new THREE.InstancedMesh(new THREE.BoxGeometry(2.1, 0.18, 4.6), steelDarkMat, shelterTransforms.length);
     const shelterBackInst = new THREE.InstancedMesh(
@@ -978,9 +978,13 @@ export function buildFairhavenCityUpgrades(
   }
 
   // =========================================================================
-  // 6. 25 SMASHABLE BLACKLIST VINYL BILLBOARDS & STUNT LAUNCH RAMPS
+  // 6. CONFIGURED SMASHABLE ROCKPORT BILLBOARD JUMPS
   // =========================================================================
-  const jumpConfigs = FAIRHAVEN_BILLBOARD_CONFIGS;
+  const jumpConfigs = ROCKPORT_BILLBOARD_CONFIGS.map((config) => ({
+    ...config,
+    label: config.label.replaceAll('Fairhaven', 'Rockport'),
+    headline: config.headline.replaceAll('FAIRHAVEN', 'ROCKPORT'),
+  }));
 
   const amberFlareBeaconMat = new THREE.MeshStandardMaterial({
     color: 0xffb703,
@@ -1024,8 +1028,8 @@ export function buildFairhavenCityUpgrades(
     const halfW = getRoadEdgeHalfWidth(edge.id);
 
     // Place ramp cleanly on the outer road lane so players can line it up at 260+ KM/H
-    const rampDist = Math.min(dLen * (cfg.rampDistFrac ?? 0.42), 44);
-    const sideOffset = (cfg.sideFlip ?? (ji % 2 === 0 ? 1 : -1)) * Math.max(4.4, halfW - 3.6);
+    const rampDist = Math.min(dLen * 0.42, 44);
+    const sideOffset = (ji % 2 === 0 ? 1 : -1) * Math.max(4.4, halfW - 3.6);
     const rampX = p0.x + tx * rampDist + rx * sideOffset;
     const rampZ = p0.z + tz * rampDist + rz * sideOffset;
     const boardX = rampX + tx * 16.0;
@@ -1056,7 +1060,7 @@ export function buildFairhavenCityUpgrades(
       jumpG.add(flarePost, flareCap, flareSpire);
     }
 
-    // Elevated smashable Blacklist Vinyl Billboard positioned 16.0m downrange at airborne height
+    // Elevated smashable Rockport billboard positioned downrange at airborne height
     const boardLocalZ = 16.0;
     const boardY = 5.3;
     for (const px of [-4.7, 4.7]) {
@@ -1127,7 +1131,7 @@ export function buildFairhavenCityUpgrades(
     metalness: 0.62,
   });
   const subwayGlobeMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
-  const subwaySignTex = getHighwaySignTexture('FAIRHAVEN SUBWAY', 'DOWNTOWN · EXPRESS METRO', maxAniso);
+  const subwaySignTex = getHighwaySignTexture('ROCKPORT SUBWAY', 'DOWNTOWN · EXPRESS METRO', maxAniso);
   const subwaySignMat = new THREE.MeshBasicMaterial({ map: subwaySignTex });
   const subwayStairMat = new THREE.MeshStandardMaterial({ color: 0x1c2026, roughness: 0.9 });
 

@@ -24,13 +24,13 @@ export function getBiomeAt(x: number, z: number): BiomeId {
 export function getBiomeDisplayName(biome: BiomeId): string {
   switch (biome) {
     case 'rosewood':
-      return 'Hillside Switchbacks & Tunnels';
+      return 'Rosewood';
     case 'downtown':
-      return 'Downtown & Financial High-Rises';
+      return 'Downtown Rockport';
     case 'graypoint':
-      return 'Coastal Highway & Suspension Bridge';
+      return 'Gray Point';
     case 'camden':
-      return 'Industrial Docks & Freight Yard';
+      return 'Point Camden';
   }
 }
 
@@ -159,60 +159,60 @@ function makeLandmark(
   return { id, name, subtitle, district, u, v, x: pt.x, z: pt.z, roadNodeId, accent };
 }
 
-// 48 key junctions spanning the full 10 km x 10 km Fairhaven City street & highway network
+// 48 key junctions spanning the full 10 km x 10 km Rockport City street & highway network
 export const ROCKPORT_NODES: RockportNode[] = [
-  // HILLSIDE SWITCHBACKS & TUNNEL CORRIDORS (Northwest Fairhaven Heights)
-  makeNode('old_bridge_end', 0.036, 0.392, 'rosewood', 'Old Fairhaven Broken Bridge', true, false),
+  // HILLSIDE SWITCHBACKS & TUNNEL CORRIDORS (Northwest Rockport Heights)
+  makeNode('old_bridge_end', 0.036, 0.392, 'rosewood', 'Old Rockport Broken Bridge', true, false),
   makeNode('rw_forest_nw', 0.095, 0.135, 'rosewood', 'North Crest Switchbacks', false, false),
-  makeNode('rw_hill_crest', 0.225, 0.055, 'rosewood', 'Fairhaven Ridge Tunnel Pass', false, false),
-  makeNode('rw_west_jct', 0.155, 0.320, 'rosewood', 'Hillside West Interchange', false, true),
+  makeNode('rw_hill_crest', 0.225, 0.055, 'rosewood', 'Rockport Ridge Tunnel Pass', false, false),
+  makeNode('rw_west_jct', 0.155, 0.320, 'rosewood', 'Rosewood West Interchange', false, true),
   makeNode('rw_nw_curve', 0.155, 0.175, 'rosewood', 'Skyline Hairpin Terrace', false, true),
-  makeNode('rw_north_ring', 0.315, 0.082, 'rosewood', 'Fairhaven North Beltway', false, true),
+  makeNode('rw_north_ring', 0.315, 0.082, 'rosewood', 'Rockport North Beltway', false, true),
   makeNode('rw_ne_loop', 0.535, 0.088, 'rosewood', 'North Viaduct Overpass', false, true),
-  makeNode('rw_college_n', 0.328, 0.205, 'rosewood', 'Fairhaven Heights Plaza', false, true),
+  makeNode('rw_college_n', 0.328, 0.205, 'rosewood', 'Rockport Heights Plaza', false, true),
   makeNode('rw_college_s', 0.352, 0.285, 'rosewood', 'Heights Observation Deck', false, true),
-  makeNode('rw_safehouse', 0.252, 0.340, 'rosewood', 'Fairhaven Hillside Safehouse', false, true),
+  makeNode('rw_safehouse', 0.252, 0.340, 'rosewood', 'Rosewood Safehouse', false, true),
   makeNode('rw_central', 0.405, 0.422, 'rosewood', 'Metro Rail Central Corridor', false, true),
-  makeNode('rw_east_hwy', 0.528, 0.345, 'rosewood', 'Fairhaven East Expressway', false, true),
+  makeNode('rw_east_hwy', 0.528, 0.345, 'rosewood', 'Rockport East Expressway', false, true),
   makeNode('rw_south_west', 0.195, 0.452, 'rosewood', 'Upper Tunnel Approach', false, true),
-  makeNode('rw_south_gate', 0.372, 0.528, 'rosewood', 'Fairhaven River Viaduct', false, true),
-  makeNode('rw_bridge_jct', 0.495, 0.565, 'rosewood', 'Fairhaven Central Bridge', false, true),
+  makeNode('rw_south_gate', 0.372, 0.528, 'rosewood', 'Rockport River Viaduct', false, true),
+  makeNode('rw_bridge_jct', 0.495, 0.565, 'rosewood', 'Rockport Central Bridge', false, true),
   makeNode('rw_outer_w', 0.068, 0.248, 'rosewood', 'West Ridge Switchback Hwy', false, false),
 
-  // COASTAL HIGHWAY & SUSPENSION BRIDGE (Northeast Fairhaven Bayfront)
+  // COASTAL HIGHWAY & SUSPENSION BRIDGE (Northeast Rockport Bayfront)
   makeNode('gp_canyon_n', 0.655, 0.108, 'camden', 'North Bay Cliffside Pass', false, false),
-  makeNode('gp_lighthouse_ne', 0.842, 0.185, 'camden', 'Fairhaven Point Overlook', false, false),
-  makeNode('gp_cliff_loop', 0.858, 0.372, 'camden', 'Coastal Highway Bend', false, false),
-  makeNode('gp_west_jct', 0.578, 0.448, 'camden', 'Coastal Tunnel Gateway', false, true),
+  makeNode('gp_lighthouse_ne', 0.842, 0.185, 'camden', 'Rockport Point Overlook', false, false),
+  makeNode('gp_cliff_loop', 0.858, 0.372, 'camden', 'Gray Point Coastal Bend', false, false),
+  makeNode('gp_west_jct', 0.578, 0.448, 'camden', 'Gray Point Tunnel Gateway', false, true),
   makeNode('gp_north_pass', 0.688, 0.218, 'camden', 'Bayfront Rock Tunnel', false, false),
   makeNode('gp_cove_e', 0.785, 0.282, 'camden', 'Oceanfront Sweep', false, false),
-  makeNode('gp_pier', 0.768, 0.432, 'camden', 'Fairhaven Bay Pier', false, true),
+  makeNode('gp_pier', 0.768, 0.432, 'camden', 'Rockport Bay Pier', false, true),
   makeNode('gp_central', 0.648, 0.495, 'camden', 'Suspension Bridge West Tower', false, true),
   makeNode('gp_outer_ne', 0.755, 0.055, 'camden', 'Pacific Coastal Expressway', false, false),
 
-  // INDUSTRIAL DOCKS & FREIGHT YARD (Southeast Fairhaven Port)
+  // INDUSTRIAL DOCKS & FREIGHT YARD (Southeast Rockport Port)
   makeNode('pc_boardwalk_ne', 0.905, 0.558, 'camden', 'East Bay Coastal Approach', false, true),
-  makeNode('pc_port_se', 0.892, 0.832, 'camden', 'Fairhaven Container Terminal', false, false),
-  makeNode('pc_bridge_bay', 0.648, 0.865, 'camden', 'Fairhaven Suspension Causeway', false, false),
+  makeNode('pc_port_se', 0.892, 0.832, 'camden', 'Rockport Container Terminal', false, false),
+  makeNode('pc_bridge_bay', 0.648, 0.865, 'camden', 'Rockport Suspension Causeway', false, false),
   makeNode('pc_north_jct', 0.638, 0.618, 'camden', 'Freight Yard Turnpike', false, true),
   makeNode('pc_coast_e', 0.832, 0.572, 'camden', 'Harbor Boulevard East', false, true),
   makeNode('pc_beach_e', 0.875, 0.652, 'camden', 'Bayfront Cargo Quay', false, true),
-  makeNode('pc_docks_mid', 0.752, 0.658, 'camden', 'Industrial Docks & Cranes', false, true),
+  makeNode('pc_docks_mid', 0.752, 0.658, 'camden', 'Point Camden Cranes', false, true),
   makeNode('pc_harbor_w', 0.665, 0.725, 'camden', 'Freight Bridge West', false, true),
   makeNode('pc_south_bay', 0.748, 0.818, 'camden', 'South Shipping Yard', false, true),
   makeNode('pc_south_e', 0.842, 0.752, 'camden', 'Warehouse Straight South', false, true),
   makeNode('pc_dt_bridge', 0.578, 0.652, 'camden', 'Metro Harbor Overpass', false, true),
 
-  // DOWNTOWN & FINANCIAL HIGH-RISES (Southwest Fairhaven Core)
+  // DOWNTOWN & FINANCIAL HIGH-RISES (Southwest Rockport Core)
   makeNode('dt_skyline_w', 0.142, 0.735, 'downtown', 'Financial West Expressway', false, true),
-  makeNode('dt_marina_s', 0.268, 0.945, 'downtown', 'Fairhaven South Marina', false, true),
+  makeNode('dt_marina_s', 0.268, 0.945, 'downtown', 'Rockport South Marina', false, true),
   makeNode('dt_north_entry', 0.432, 0.635, 'downtown', 'Downtown North Gateway', false, true),
   makeNode('dt_nw_loop', 0.282, 0.658, 'downtown', 'Metro Financial Loop', false, true),
   makeNode('dt_west_hwy', 0.268, 0.755, 'downtown', 'High-Rise Avenue West', false, true),
-  makeNode('dt_center', 0.388, 0.735, 'downtown', 'Downtown Financial Plaza', false, true),
+  makeNode('dt_center', 0.388, 0.735, 'downtown', 'Downtown Rockport Plaza', false, true),
   makeNode('dt_east_hwy', 0.538, 0.732, 'downtown', 'Downtown Waterfront Ave', false, true),
   makeNode('dt_sw_ramp', 0.215, 0.842, 'downtown', 'Midtown Chicane Interchange', false, true),
-  makeNode('dt_south_stadium', 0.325, 0.898, 'downtown', 'Fairhaven Arena Plaza', false, true),
+  makeNode('dt_south_stadium', 0.325, 0.898, 'downtown', 'Rockport Arena Plaza', false, true),
   makeNode('dt_se_corner', 0.495, 0.865, 'downtown', 'Downtown South Turnpike', false, true),
   makeNode('dt_outer_sw', 0.088, 0.845, 'downtown', 'Westbay Coastal Freeway', false, false),
   makeNode('dt_outer_s', 0.445, 0.955, 'downtown', 'South Harbor Expressway', false, false),
@@ -222,12 +222,12 @@ export const NODE_BY_ID: Record<string, RockportNode> = Object.fromEntries(
   ROCKPORT_NODES.map((n) => [n.id, n]),
 );
 
-// Single Source of Truth for all iconic Fairhaven City 3D & 2D Map Landmarks
+// Single Source of Truth for all iconic Rockport City 3D & 2D Map Landmarks
 export const ROCKPORT_LANDMARKS: RockportLandmark[] = [
   makeLandmark(
     'rosewood_clocktower',
     'Heights Observatory',
-    'Hillside Switchback Overlook',
+    'Rosewood Ridge Overlook',
     'rosewood',
     0.32,
     0.25,
@@ -246,8 +246,8 @@ export const ROCKPORT_LANDMARKS: RockportLandmark[] = [
   ),
   makeLandmark(
     'graypoint_lighthouse',
-    'Fairhaven Bay Beacon',
-    'Coastal Highway Overlook',
+    'Rockport Bay Beacon',
+    'Gray Point Overlook',
     'graypoint',
     0.876,
     0.168,
@@ -266,7 +266,7 @@ export const ROCKPORT_LANDMARKS: RockportLandmark[] = [
   ),
   makeLandmark(
     'camden_port',
-    'Fairhaven Freight Yard',
+    'Rockport Freight Yard',
     'Gantry Cranes & Container Docks',
     'camden',
     0.782,
@@ -276,7 +276,7 @@ export const ROCKPORT_LANDMARKS: RockportLandmark[] = [
   ),
   makeLandmark(
     'rockport_arena',
-    'Fairhaven Arena Dome',
+    'Rockport Arena Dome',
     'Downtown South Complex',
     'downtown',
     0.365,
@@ -286,7 +286,7 @@ export const ROCKPORT_LANDMARKS: RockportLandmark[] = [
   ),
   makeLandmark(
     'downtown_spire',
-    'Fairhaven Financial Spire',
+    'Rockport Financial Spire',
     'Downtown High-Rise Core',
     'downtown',
     0.35,
@@ -296,7 +296,7 @@ export const ROCKPORT_LANDMARKS: RockportLandmark[] = [
   ),
   makeLandmark(
     'rockport_station',
-    'Fairhaven Metro Hub',
+    'Rockport Metro Hub',
     'Elevated Rail Overpasses & Alleys',
     'rosewood',
     0.295,
@@ -363,33 +363,33 @@ function makeDriftZone(
 }
 
 export const FAIRHAVEN_SPEED_TRAPS: FairhavenSpeedTrapDef[] = [
-  makeSpeedTrap('st_coastal_bridge', 'Suspension Bridge Radar', 'Coastal Highway', 'pc_bridge_bay', 148, 3500, 4500),
-  makeSpeedTrap('st_coastal_sweep', 'Oceanfront Sweep Trap', 'Coastal Highway', 'gp_cove_e', 142, 3200, 4000),
+  makeSpeedTrap('st_coastal_bridge', 'Camden Beach Bridge Radar', 'Gray Point', 'pc_bridge_bay', 148, 3500, 4500),
+  makeSpeedTrap('st_coastal_sweep', 'Oceanfront Sweep Trap', 'Gray Point', 'gp_cove_e', 142, 3200, 4000),
   makeSpeedTrap('st_downtown_ave', 'Financial Avenue Speed Trap', 'Downtown High-Rises', 'dt_west_hwy', 135, 3000, 3800),
   makeSpeedTrap('st_downtown_south', 'South Harbor Expressway Trap', 'Downtown High-Rises', 'dt_outer_s', 155, 4200, 5200),
-  makeSpeedTrap('st_hillside_tunnel', 'Ridge Tunnel Exit Radar', 'Hillside Switchbacks', 'rw_hill_crest', 138, 3400, 4200),
+  makeSpeedTrap('st_hillside_tunnel', 'Ridge Tunnel Exit Radar', 'Rosewood Ridge', 'rw_hill_crest', 138, 3400, 4200),
   makeSpeedTrap('st_metro_viaduct', 'Metro Viaduct Straight', 'Metro Rail Overpass', 'rw_east_hwy', 144, 3600, 4600),
-  makeSpeedTrap('st_docks_straight', 'Freight Yard Runway', 'Industrial Docks', 'pc_south_e', 140, 3300, 4100),
+  makeSpeedTrap('st_docks_straight', 'Freight Yard Runway', 'Point Camden', 'pc_south_e', 140, 3300, 4100),
   makeSpeedTrap('st_westbay', 'Westbay Freeway Trap', 'Downtown High-Rises', 'dt_outer_sw', 150, 3800, 4800),
 ];
 
 export const FAIRHAVEN_DRIFT_ZONES: FairhavenDriftZoneDef[] = [
-  makeDriftZone('dz_docks_containers', 'Container Terminal Hairpin', 'Industrial Docks', 'pc_port_se', 155, 1800, 3200, 4200),
-  makeDriftZone('dz_docks_yard', 'Cargo Cranes Chicane', 'Industrial Docks', 'pc_docks_mid', 150, 1600, 2800, 3600),
-  makeDriftZone('dz_hillside_hairpins', 'North Crest Switchbacks', 'Hillside Switchbacks', 'rw_nw_curve', 165, 2200, 3800, 5000),
-  makeDriftZone('dz_hillside_overlook', 'Skyline Terrace S-Curves', 'Hillside Switchbacks', 'rw_college_s', 150, 1500, 2600, 3400),
+  makeDriftZone('dz_docks_containers', 'Container Terminal Hairpin', 'Point Camden', 'pc_port_se', 155, 1800, 3200, 4200),
+  makeDriftZone('dz_docks_yard', 'Cargo Cranes Chicane', 'Point Camden', 'pc_docks_mid', 150, 1600, 2800, 3600),
+  makeDriftZone('dz_hillside_hairpins', 'North Crest Switchbacks', 'Rosewood Ridge', 'rw_nw_curve', 165, 2200, 3800, 5000),
+  makeDriftZone('dz_hillside_overlook', 'Skyline Terrace S-Curves', 'Rosewood Ridge', 'rw_college_s', 150, 1500, 2600, 3400),
   makeDriftZone('dz_downtown_chicane', 'Midtown Financial Chicane', 'Downtown High-Rises', 'dt_sw_ramp', 150, 1900, 3400, 4400),
-  makeDriftZone('dz_coastal_bend', 'Bayfront Cliffside Drift', 'Coastal Highway', 'gp_cliff_loop', 160, 2100, 3600, 4800),
+  makeDriftZone('dz_coastal_bend', 'Bayfront Cliffside Drift', 'Gray Point', 'gp_cliff_loop', 160, 2100, 3600, 4800),
 ];
 
-// 99 unique, non-overlapping highway, street, bridge, tunnel & shortcut segments across Fairhaven City
+// 99 unique, non-overlapping highway, street, bridge, tunnel & shortcut segments across Rockport City
 export const ROCKPORT_EDGES: RockportEdgeDef[] = [
-  // Old Fairhaven Broken Bridge escape spur (far West Hillside)
+  // Old Rockport Broken Bridge escape spur (far West Hillside)
   {
     id: 'e_old_bridge',
     from: 'rw_west_jct',
     to: 'old_bridge_end',
-    streetName: 'Old Fairhaven Bridge',
+    streetName: 'Old Rockport Bridge',
     viaUv: [
       [0.105, 0.332],
       [0.072, 0.368],
@@ -404,7 +404,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_1',
     from: 'rw_west_jct',
     to: 'rw_nw_curve',
-    streetName: 'Fairhaven Route 9 West',
+    streetName: 'Rockport Route 9 West',
     viaUv: [[0.172, 0.252]],
     isHighway: true,
   },
@@ -412,7 +412,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_2',
     from: 'rw_nw_curve',
     to: 'rw_north_ring',
-    streetName: 'Fairhaven Route 9 North',
+    streetName: 'Rockport Route 9 North',
     viaUv: [
       [0.205, 0.102],
       [0.262, 0.082],
@@ -434,7 +434,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_4',
     from: 'rw_ne_loop',
     to: 'rw_east_hwy',
-    streetName: 'Fairhaven Route 9 East',
+    streetName: 'Rockport Route 9 East',
     viaUv: [
       [0.562, 0.205],
       [0.556, 0.285],
@@ -445,7 +445,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_5',
     from: 'rw_east_hwy',
     to: 'rw_bridge_jct',
-    streetName: 'Fairhaven East Expressway',
+    streetName: 'Rockport East Expressway',
     viaUv: [[0.498, 0.455]],
     isHighway: true,
   },
@@ -483,7 +483,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_10',
     from: 'rw_safehouse',
     to: 'rw_central',
-    streetName: 'Fairhaven Hillside Blvd',
+    streetName: 'Rosewood Ridge Blvd',
     viaUv: [[0.328, 0.405]],
   },
   {
@@ -518,7 +518,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_15',
     from: 'rw_north_ring',
     to: 'rw_college_n',
-    streetName: 'Hillside Link Rd',
+    streetName: 'Rosewood Link Rd',
     viaUv: [[0.305, 0.142]],
   },
   {
@@ -532,7 +532,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_rw_17',
     from: 'rw_college_n',
     to: 'rw_college_s',
-    streetName: 'Fairhaven Crest Ave',
+    streetName: 'Rockport Crest Ave',
     viaUv: [[0.372, 0.245]],
     zoneType: 'historic_campus',
   },
@@ -591,7 +591,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_gp_4',
     from: 'gp_north_pass',
     to: 'gp_cove_e',
-    streetName: 'Fairhaven Cove Hwy',
+    streetName: 'Rockport Cove Hwy',
     viaUv: [[0.735, 0.258]],
     isHighway: true,
     zoneType: 'canyon_arch',
@@ -615,7 +615,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_gp_7',
     from: 'gp_central',
     to: 'gp_pier',
-    streetName: 'Fairhaven Bay Pier Rd',
+    streetName: 'Rockport Bay Pier Rd',
     viaUv: [[0.715, 0.455]],
   },
   {
@@ -627,7 +627,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     zoneType: 'canyon_arch',
   },
 
-  // Coastal Highway <-> Industrial Docks & Freight Yard Streets/Bridges
+  // Gray Point <-> Point Camden & Freight Yard Streets/Bridges
   {
     id: 'e_pc_1',
     from: 'gp_central',
@@ -640,7 +640,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_pc_2',
     from: 'gp_pier',
     to: 'pc_coast_e',
-    streetName: 'Fairhaven Coast Highway',
+    streetName: 'Rockport Coast Highway',
     viaUv: [[0.798, 0.518]],
     isHighway: true,
   },
@@ -702,7 +702,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_pc_10',
     from: 'pc_docks_mid',
     to: 'pc_harbor_w',
-    streetName: 'Fairhaven Harbor Bridge',
+    streetName: 'Rockport Harbor Bridge',
     viaUv: [[0.708, 0.688]],
     isBridge: true,
   },
@@ -751,7 +751,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_dt_1',
     from: 'rw_south_gate',
     to: 'dt_north_entry',
-    streetName: 'Fairhaven River Bridge',
+    streetName: 'Rockport River Bridge',
     viaUv: [[0.402, 0.588]],
     isHighway: true,
     isBridge: true,
@@ -760,7 +760,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_dt_2',
     from: 'rw_bridge_jct',
     to: 'dt_north_entry',
-    streetName: 'Fairhaven Central Bridge',
+    streetName: 'Rockport Central Bridge',
     viaUv: [[0.468, 0.608]],
     isBridge: true,
   },
@@ -795,7 +795,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_dt_6',
     from: 'dt_sw_ramp',
     to: 'dt_south_stadium',
-    streetName: 'Fairhaven Arena Pkwy',
+    streetName: 'Rockport Arena Pkwy',
     viaUv: [[0.262, 0.882]],
     isHighway: true,
   },
@@ -851,7 +851,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_dt_13',
     from: 'dt_center',
     to: 'dt_east_hwy',
-    streetName: 'Fairhaven Plaza Ave',
+    streetName: 'Rockport Plaza Ave',
     viaUv: [[0.468, 0.742]],
     zoneType: 'urban_skybridge',
   },
@@ -891,7 +891,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_ext_rw_3',
     from: 'rw_hill_crest',
     to: 'rw_north_ring',
-    streetName: 'Fairhaven Ridge Tunnel',
+    streetName: 'Rockport Ridge Tunnel',
     viaUv: [[0.272, 0.058]],
     isHighway: true,
     isTunnel: true,
@@ -900,7 +900,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_ext_rw_4',
     from: 'rw_forest_nw',
     to: 'rw_nw_curve',
-    streetName: 'Hillside Switchback Spur',
+    streetName: 'Rosewood Ridge Spur',
     viaUv: [[0.128, 0.158]],
   },
   {
@@ -915,7 +915,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_ext_rw_6',
     from: 'rw_outer_w',
     to: 'rw_west_jct',
-    streetName: 'Fairhaven West Bypass',
+    streetName: 'Rockport West Bypass',
     viaUv: [[0.105, 0.295]],
     isHighway: true,
   },
@@ -1029,7 +1029,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_ext_pc_6',
     from: 'pc_south_bay',
     to: 'pc_bridge_bay',
-    streetName: 'Fairhaven Suspension Causeway',
+    streetName: 'Rockport Suspension Causeway',
     viaUv: [[0.702, 0.858]],
     isHighway: true,
     isBridge: true,
@@ -1048,7 +1048,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_ext_pc_tunnel',
     from: 'pc_north_jct',
     to: 'pc_docks_mid',
-    streetName: 'Fairhaven Harbor Tunnel',
+    streetName: 'Rockport Harbor Tunnel',
     viaUv: [[0.696, 0.634]],
     isHighway: true,
     isTunnel: true,
@@ -1114,7 +1114,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_ext_dt_6',
     from: 'dt_marina_s',
     to: 'dt_se_corner',
-    streetName: 'South Fairhaven Beltway',
+    streetName: 'South Rockport Beltway',
     viaUv: [[0.415, 0.935]],
     isHighway: true,
   },
@@ -1141,7 +1141,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_sc_rosewood_campus',
     from: 'rw_safehouse',
     to: 'rw_college_s',
-    streetName: 'Hillside Arch Cut-Through',
+    streetName: 'Rosewood Arch Cut-Through',
     viaUv: [[0.304, 0.312]],
     isShortcut: true,
     zoneType: 'historic_campus',
@@ -1158,7 +1158,7 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     id: 'e_sc_timber_mill',
     from: 'rw_college_n',
     to: 'rw_east_hwy',
-    streetName: 'Fairhaven Freight Yard Cut',
+    streetName: 'Rockport Freight Yard Cut',
     viaUv: [[0.452, 0.242]],
     isShortcut: true,
     zoneType: 'industrial',
@@ -1324,7 +1324,7 @@ for (const def of ROCKPORT_EDGES) {
 }
 
 export function getStreetNameForEdge(edgeId: string): string {
-  return EDGE_BY_ID[edgeId]?.streetName ?? 'Fairhaven Expressway';
+  return EDGE_BY_ID[edgeId]?.streetName ?? 'Rockport Expressway';
 }
 
 // 20x20 Spatial Grid Index (500m cells) for ultra-fast O(1) road projection on the 10 km x 10 km map!
@@ -1349,7 +1349,7 @@ for (let si = 0; si < ALL_ROAD_SEGMENTS.length; si++) {
   }
 }
 
-// Dijkstra shortest road path between any two Fairhaven nodes (returning node IDs, exact road length, and routing cost).
+// Dijkstra shortest road path between any two Rockport nodes (returning node IDs, exact road length, and routing cost).
 // Shortcuts receive a high routing cost when avoidShortcuts=true so GPS and AI stay on main roads while players can cut through them.
 const SHORTCUT_ROUTING_MULTIPLIER = 12;
 const SHORTCUT_ROUTING_PENALTY_M = 25000;
@@ -1660,7 +1660,7 @@ export interface SnappedTraceRoute {
 }
 
 /**
- * Snaps user-clicked Trace Route points to the nearest open Fairhaven road (never
+ * Snaps user-clicked Trace Route points to the nearest open Rockport road (never
  * the closed escape bridge) and connects consecutive clicks via Dijkstra shortest path.
  */
 export function buildSnappedTraceRoute(
@@ -2075,7 +2075,7 @@ function smoothstep01(edge0: number, edge1: number, x: number): number {
 }
 
 /**
- * Smooth C1-continuous 3D vertical road & city elevation field across Fairhaven City.
+ * Smooth C1-continuous 3D vertical road & city elevation field across Rockport City.
  * Delivers authentic NYC/Palisades uphill avenues, downhill speed drops, rolling
  * Observatory Hills (+20m), and a sunken Midtown expressway trench (-3.6m), while
  * smoothly tapering to 0.0m along rivers, harbor inlets, ocean shore, and bridge banks.
@@ -2153,7 +2153,7 @@ export function getFairhavenTerrainElevation(x: number, z: number): number {
   // Downtown Manhattan: sweeping uphill avenues & downhill speed drops (+5m to +13.5m)
   const downtownElev = 7.2 + hillMacro * 4.4 + avenueRoll * 2.8;
 
-  // Industrial Docks & Harborfront: gentle elevated freight terraces (+1.4m to +5.8m)
+  // Point Camden & Harborfront: gentle elevated freight terraces (+1.4m to +5.8m)
   const docksElev = 2.8 + hillMacro * 2.1 + avenueRoll * 0.9;
 
   let h = northWeight * northElev + downtownWeight * downtownElev + docksWeight * docksElev;

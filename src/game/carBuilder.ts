@@ -65,7 +65,7 @@ function getGtrLicensePlateTexture(): THREE.CanvasTexture {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 512, 224);
 
-  // Electric motorsport blue header stripe (California / Fairhaven plate accent)
+  // Electric motorsport blue header stripe (California / Rockport plate accent)
   const topGrad = ctx.createLinearGradient(0, 0, 512, 0);
   topGrad.addColorStop(0, '#1d4ed8');
   topGrad.addColorStop(0.5, '#0ea5e9');
@@ -78,7 +78,7 @@ function getGtrLicensePlateTexture(): THREE.CanvasTexture {
   ctx.font = '800 20px "Arial Narrow", "Helvetica Neue", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('FAIRHAVEN • MOST WANTED', 256, 32);
+  ctx.fillText('ROCKPORT • MOST WANTED', 256, 32);
 
   // Outer recessed dark bevel border
   ctx.strokeStyle = '#1e293b';
@@ -2645,7 +2645,7 @@ export function buildPoliceHelicopter(): {
 }
 
 /**
- * Builds realistic metropolitan Fairhaven Freight box trucks and Fairhaven Transit city buses
+ * Builds realistic metropolitan Rockport Freight box trucks and Rockport Transit city buses
  * compatible with the TrafficCar rig interface (rotating wheels, headlights, glowing brake lights).
  */
 export function buildCommercialTrafficRig(
@@ -2752,7 +2752,7 @@ export function buildCommercialTrafficRig(
   };
 
   if (isBus) {
-    // Fairhaven Transit Metropolitan City Bus (sculpted beveled nose, window mullions, HVAC pod)
+    // Rockport Transit Metropolitan City Bus (sculpted beveled nose, window mullions, HVAC pod)
     const busBodyGeo = makeExtrudedTrafficProfile(
       [
         [4.62, 0.44],
@@ -2794,7 +2794,7 @@ export function buildCommercialTrafficRig(
     bumperR.position.set(0, 0.52, -4.68);
     group.add(busHull, lowerBand, sideWindows, interiorStrip, frontWindshield, destBoard, hvacPod, bumperF, bumperR);
   } else if (isTruck) {
-    // Fairhaven Freight Commercial Box Delivery Truck with sloped cab nose & corrugated box ribs
+    // Rockport Freight Commercial Box Delivery Truck with sloped cab nose & corrugated box ribs
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.42, 6.8), trimMat);
     chassis.position.set(0, 0.58, 0);
     const cabGeo = makeExtrudedTrafficProfile(

@@ -7,8 +7,8 @@ export interface LoadingScreenProps {
 }
 
 const LOAD_STAGES = [
-  'INITIALIZING FAIRHAVEN SHOWROOM',
-  'STREAMING FAIRHAVEN CITY DISTRICTS',
+  'INITIALIZING ROCKPORT SHOWROOM',
+  'STREAMING ROCKPORT CITY DISTRICTS',
   'CALIBRATING CHASSIS & TELEMETRY',
   'ARMING BLACKLIST 15 DOSSIERS',
   'IGNITION READY',
@@ -117,7 +117,7 @@ export function LoadingScreen({ onComplete, onUnlockAudio }: LoadingScreenProps)
 
       {/* Top Hairline Bar */}
       <header className="relative z-10 h-12 px-6 sm:px-10 border-b border-white/10 flex items-center justify-between text-[10px] font-mono-num uppercase tracking-[0.22em] text-[#8A909E]">
-        <span>REDLINE FAIRHAVEN · BLACKLIST 15 EDITION</span>
+        <span>NEED FOR SPEED · MOST WANTED</span>
         <span className="text-[#F4F5F7]">{pct < 100 ? 'LOADING' : 'READY'}</span>
       </header>
 
@@ -126,16 +126,16 @@ export function LoadingScreen({ onComplete, onUnlockAudio }: LoadingScreenProps)
         <div className="mb-5">
           <GameEmblem size={68} />
         </div>
-        <div className="text-[11px] font-mono-num uppercase tracking-[0.32em] text-[#E62E2D] mb-2">
-          BLACKLIST 15 · STREET RACING
+        <div className="text-[11px] font-mono-num uppercase tracking-[0.32em] text-[#F59E0B] mb-2">
+          ROCKPORT CITY · STREET RACING
         </div>
         <h1 className="font-display font-bold text-6xl sm:text-7xl md:text-8xl leading-[0.86] tracking-[0.06em] uppercase text-[#F4F5F7]">
-          REDLINE
-          <span className="block sm:inline sm:ml-4 text-[#E62E2D]">FAIRHAVEN</span>
+          MOST
+          <span className="block sm:inline sm:ml-4 text-[#F59E0B]">WANTED</span>
         </h1>
         <p className="mt-4 max-w-md text-xs sm:text-sm text-[#8A909E] leading-relaxed">
-          Open-world street racing, Speed Traps, Drift Zones, and high-stakes Heat 6 pursuits across
-          Fairhaven City.
+          Climb the Blacklist, tune your ride, and escape escalating police pursuits across
+          Rockport City.
         </p>
 
         {/* Official Street-Racing Safety Disclaimer & Advisory Warning */}
@@ -145,8 +145,8 @@ export function LoadingScreen({ onComplete, onUnlockAudio }: LoadingScreenProps)
             <span className="text-[#8A909E]">DRIVE RESPONSIBLY</span>
           </div>
           <p className="text-[11px] sm:text-xs text-[#CBD5E1] leading-relaxed">
-            All high-speed street racing, drifts, and police pursuit maneuvers depicted in Redline:
-            Fairhaven are fictional and take place strictly inside a virtual game world. Always wear
+            All high-speed street racing, drifts, and police pursuit maneuvers depicted here are
+            fictional and take place strictly inside a virtual game world. Always wear
             your seatbelt, obey traffic laws, and drive safely on real roads.
           </p>
         </div>
@@ -173,7 +173,7 @@ export function LoadingScreen({ onComplete, onUnlockAudio }: LoadingScreenProps)
                 const barColor = !active
                   ? 'bg-white/10'
                   : isRedline
-                    ? 'bg-[#E62E2D]'
+                    ? 'bg-[#F59E0B]'
                     : isAmber
                       ? 'bg-[#F59E0B]'
                       : 'bg-[#F4F5F7]';

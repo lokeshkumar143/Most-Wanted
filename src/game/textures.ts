@@ -251,7 +251,7 @@ export function getContainerTexture(colorHex: string, maxAniso = 8): THREE.Canva
   // Stenciled freight markings
   ctx.fillStyle = 'rgba(244, 245, 247, 0.85)';
   ctx.font = 'bold 20px "JetBrains Mono", monospace';
-  ctx.fillText('FAIRHAVEN PORT', 18, 52);
+  ctx.fillText('ROCKPORT PORT', 18, 52);
   ctx.font = '600 13px "JetBrains Mono", monospace';
   ctx.fillStyle = 'rgba(244, 245, 247, 0.65)';
   ctx.fillText('FHP-482910  40FT', 18, 76);
@@ -696,11 +696,11 @@ export function getBillboardTexture(
   ctx.lineWidth = 4;
   ctx.strokeRect(10, 10, 492, 236);
 
-  // Small Fairhaven City tag top-right
+  // Small Rockport City tag top-right
   ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
   ctx.font = '700 14px "JetBrains Mono", monospace';
   ctx.textAlign = 'right';
-  ctx.fillText('FAIRHAVEN CITY · MOTORSPORT NETWORK', 486, 40);
+  ctx.fillText('ROCKPORT CITY · MOTORSPORT NETWORK', 486, 40);
 
   // Bold editorial headline
   ctx.textAlign = 'left';
@@ -850,7 +850,7 @@ export function getSkyDomeTexture(): THREE.CanvasTexture {
     ctx.fillRect(sx, sy, size, size);
   }
 
-  // Soft natural atmospheric sunset glow low over Fairhaven Bay
+  // Soft natural atmospheric sunset glow low over Rockport Bay
   const sunX = 512;
   const sunY = 336;
   const halo = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 290);
@@ -1044,7 +1044,7 @@ export function getBuildingFacadeTexture(
 
     drawMetropolitanStorefront('#8a929e', '#38bdf8', '#f0d59c', '#222730');
   } else {
-    // Downtown Fairhaven Financial High-Rises: Glass Curtain-Wall Skyscrapers & Stepped Steel Towers!
+    // Downtown Rockport Financial High-Rises: Glass Curtain-Wall Skyscrapers & Stepped Steel Towers!
     const towerBases = ['#1b2330', '#1f2836', '#19212c', '#232a36'];
     const mullionColors = ['#3b475a', '#465266', '#334155', '#4b5563'];
     const accent = seed % 3 === 0 ? '#e62e2d' : seed % 3 === 1 ? '#f59e0b' : '#94a3b8';
@@ -1223,7 +1223,7 @@ export function createPoliceLiveryTexture(
   ctx.fillStyle = variant === 'corvette' ? '#f0eee8' : '#181a1e';
   ctx.font = 'bold 40px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('FAIRHAVEN PD', 256, 268);
+  ctx.fillText('ROCKPORT PD', 256, 268);
 
   const tex = finalizeTexture(canvas, 1, 1, maxAniso);
   textureCache.set(key, tex);

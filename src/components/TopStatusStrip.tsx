@@ -26,17 +26,17 @@ export function TopStatusStrip({
   const clampedHeat = Math.max(1, Math.min(6, Math.round(heatLevel || 1)));
 
   return (
-    <header className="pointer-events-auto h-12 w-full glass-strip flex items-center justify-between px-4 sm:px-6 shrink-0 z-30">
+    <header className="pointer-events-auto h-12 w-full glass-strip flex items-center justify-between px-2 sm:px-3 lg:px-6 shrink-0 z-30">
       <div className="flex items-center min-w-0 h-full">
         {leftSlot && (
-          <div className="flex items-center pr-4 sm:pr-5 border-r border-white/10 h-full">
+          <div className="flex items-center pr-2 sm:pr-3 lg:pr-5 border-r border-white/10 h-full shrink-0">
             {leftSlot}
           </div>
         )}
 
         {/* Driver Alias */}
-        <div className="flex items-center gap-2 px-3 sm:px-4 h-full border-r border-white/10">
-          <span className="text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E] hidden sm:inline">
+        <div className="flex items-center gap-1.5 px-2 sm:px-3 lg:px-4 h-full border-r border-white/10">
+          <span className="text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E] hidden xl:inline">
             DRIVER
           </span>
           <span className="font-display font-bold text-sm sm:text-base uppercase tracking-[0.08em] text-[#F4F5F7] truncate max-w-[120px]">
@@ -45,19 +45,19 @@ export function TopStatusStrip({
         </div>
 
         {/* Blacklist Rank */}
-        <div className="flex items-center gap-2 px-3 sm:px-4 h-full border-r border-white/10">
-          <span className="text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E] hidden sm:inline">
+        <div className="flex items-center gap-1.5 px-2 sm:px-3 lg:px-4 h-full border-r border-white/10">
+          <span className="text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E] hidden lg:inline">
             RANK
           </span>
           <span className="font-mono-num text-xs sm:text-sm font-bold text-[#E62E2D]">
             {rankDisplay}
           </span>
-          <span className="text-[10px] font-mono-num text-[#8A909E] hidden md:inline">→ #01</span>
+          <span className="text-[10px] font-mono-num text-[#8A909E] hidden xl:inline">→ #01</span>
         </div>
 
         {/* Cash Balance */}
-        <div className="flex items-center gap-2 px-3 sm:px-4 h-full border-r border-white/10">
-          <span className="text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E] hidden sm:inline">
+        <div className="hidden xl:flex items-center gap-2 px-3 sm:px-4 h-full border-r border-white/10">
+          <span className="text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E] hidden lg:inline">
             BANK
           </span>
           <span className="font-mono-num text-xs sm:text-sm font-semibold text-[#F4F5F7]">
@@ -66,8 +66,8 @@ export function TopStatusStrip({
         </div>
 
         {/* Heat Level */}
-        <div className="flex items-center gap-2.5 px-3 sm:px-4 h-full">
-          <span className="text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E] hidden sm:inline">
+        <div className="flex items-center gap-1.5 px-2 sm:px-3 lg:px-4 h-full">
+          <span className="text-[10px] font-mono-num uppercase tracking-[0.18em] text-[#8A909E] hidden lg:inline">
             HEAT
           </span>
           <div className="flex items-center gap-1" aria-label={`Heat level ${clampedHeat}`}>

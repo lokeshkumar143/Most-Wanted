@@ -62,12 +62,12 @@ function buildSafehouse(
 export const SAFEHOUSE_ORIGINS: SafehouseOrigin[] = [
   buildSafehouse(
     'rosewood_garage',
-    'Fairhaven Hillside Safehouse',
-    'Hillside Switchbacks & Tunnel Corridors',
+    'Rockport Rosewood Safehouse',
+    'Rosewood Ridge & Tunnel Corridors',
     'Elevated skyline switchbacks, metro rail viaducts, and echoing tunnel expressways.',
     'rw_safehouse',
     'rw_bridge_jct',
-    'Fairhaven Central Bridge',
+    'Rockport Central Bridge',
   ),
   buildSafehouse(
     'downtown_vault',
@@ -81,7 +81,7 @@ export const SAFEHOUSE_ORIGINS: SafehouseOrigin[] = [
   buildSafehouse(
     'camden_docks',
     'Freight Yard Docks Garage',
-    'Industrial Docks & Coastal Highway',
+    'Point Camden & Gray Point Highway',
     'Container stacks, cranes, wet asphalt straights, and the Coastal Suspension Bridge.',
     'pc_docks_mid',
     'pc_dt_bridge',

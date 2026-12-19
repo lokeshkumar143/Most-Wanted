@@ -143,7 +143,7 @@ export interface MetroRailLineInfo {
   points: RoadPoint[];
 }
 
-// Three-line Fairhaven City Metro Rail network
+// Three-line Rockport City Metro Rail network
 export const METRO_RAIL_LINES: MetroRailLineInfo[] = [
   {
     id: 'metro_line_1_commuter',
@@ -671,9 +671,9 @@ function buildRailwayStation(
     }
   }
 
-  // 4. Illuminated Grand Central Signage ("FAIRHAVEN GRAND CENTRAL" facing road, tracks & both approaches)
+  // 4. Illuminated Grand Central Signage ("ROCKPORT GRAND CENTRAL" facing road, tracks & both approaches)
   const mainSignMat = new THREE.MeshBasicMaterial({
-    map: getStationSignTexture('FAIRHAVEN GRAND CENTRAL', 'EXPRESS METRO · FREIGHT YARD', maxAniso),
+    map: getStationSignTexture('ROCKPORT GRAND CENTRAL', 'EXPRESS METRO · FREIGHT YARD', maxAniso),
   });
   const signCaseMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.65 });
 
@@ -892,7 +892,7 @@ export function buildRailwaySystem(
     group.add(new THREE.Mesh(railGeo, railMat));
   }
 
-  // 2. Instanced Wooden Railway Sleepers / Ties hugging 3D Fairhaven elevation
+  // 2. Instanced Wooden Railway Sleepers / Ties hugging 3D Rockport elevation
   const sleeperCount = Math.floor(RAILWAY_LENGTH / 2.8);
   const sleeperInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(2.65, 0.14, 0.32),
@@ -915,10 +915,10 @@ export function buildRailwaySystem(
   sleeperInst.computeBoundingSphere();
   group.add(sleeperInst);
 
-  // 3. Fairhaven Grand Central Railway Station (Platforms, Canopy, Freight Yard Sidings & Jump Shortcuts!)
+  // 3. Rockport Grand Central Railway Station (Platforms, Canopy, Freight Yard Sidings & Jump Shortcuts!)
   group.add(buildRailwayStation(maxAniso, getGroundHeight, freightJumpRamps));
 
-  // 4. Two Steel Truss Railway Bridges spanning the Fairhaven River (East & West crossings)
+  // 4. Two Steel Truss Railway Bridges spanning the Rockport River (East & West crossings)
   const bridgeRanges: Array<[number, number]> = [
     [0.24, 0.305], // East river crossing
     [0.775, 0.84], // West river crossing
@@ -1084,7 +1084,7 @@ export function buildRailwaySystem(
   // Start Train 1 just approaching Rockport Central Station so the player spots it almost immediately!
   const trains: AnimatedTrain[] = [
     buildTrain(
-      'Fairhaven Metro Express',
+      'Rockport Metro Express',
       (STATION_U - 0.032 + 1) % 1,
       1,
       36,
@@ -1190,7 +1190,7 @@ export function buildRailwaySystem(
   const downtownEl = buildElevatedViaduct(downtownElCurve3D, DOWNTOWN_EL_TRACK_POINTS, 11.2);
   const harborEl = buildElevatedViaduct(harborElCurve3D, HARBOR_EL_TRACK_POINTS, 12.4);
 
-  // Live Animated Stainless-Steel Fairhaven Metro Trains gliding overhead on Line 2 & Line 3!
+  // Live Animated Stainless-Steel Rockport Metro Trains gliding overhead on Line 2 & Line 3!
   const buildElMetroTrain = (
     line: { curve: THREE.CatmullRomCurve3; length: number; elevFn: (x: number, z: number) => number },
     startU: number,
@@ -1208,9 +1208,9 @@ export function buildRailwaySystem(
   };
 
   const elTrains = [
-    buildElMetroTrain(downtownEl, 0.12, 1, 0x2563eb, 28), // Line 2: Fairhaven Downtown Blue Line El
-    buildElMetroTrain(downtownEl, 0.62, -1, 0xe62e2d, 29), // Line 2: Fairhaven Express Red Line El
-    buildElMetroTrain(harborEl, 0.25, 1, 0x10b981, 31), // Line 3: Fairhaven Harbor Green Line El
+    buildElMetroTrain(downtownEl, 0.12, 1, 0x2563eb, 28), // Line 2: Rockport Downtown Blue Line El
+    buildElMetroTrain(downtownEl, 0.62, -1, 0xe62e2d, 29), // Line 2: Rockport Express Red Line El
+    buildElMetroTrain(harborEl, 0.25, 1, 0x10b981, 31), // Line 3: Rockport Harbor Green Line El
   ];
 
   // Reusable zero-GC temp vectors for per-frame train alignment (surface + elevated!)
@@ -1290,7 +1290,7 @@ export function buildRailwaySystem(
         train.stationCooldownSec = Math.max(0, train.stationCooldownSec - safeDt);
       }
 
-      // Smoothly decelerate into Fairhaven Grand Central Station, dwell briefly, then depart!
+      // Smoothly decelerate into Rockport Grand Central Station, dwell briefly, then depart!
       const distToStation = circularTrackDistM(train.u, STATION_U);
       if (train.stationWaitSec > 0) {
         train.stationWaitSec = Math.max(0, train.stationWaitSec - safeDt);

@@ -1,6 +1,6 @@
 // Procedural Web Audio API synthesizer for progressive engine harmonics, gear shifts,
 // turbo blow-off, aerodynamic speed wind rush, tires, nitrous, Doppler sirens, impacts,
-// and the 28-track mood-tagged dynamic Fairhaven City soundtrack.
+// and the 28-track mood-tagged dynamic Rockport City soundtrack.
 
 import { DynamicSoundtrack } from './soundtrack';
 import type { MusicMood, NowPlayingTrack } from './types';

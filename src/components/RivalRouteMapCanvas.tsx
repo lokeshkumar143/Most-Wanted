@@ -231,7 +231,7 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
         return true;
       };
 
-      // 1. Deep Ocean Navy Background + Framed 10x10 km Fairhaven World Bounds
+      // 1. Deep Ocean Navy Background + Framed 10x10 km Rockport World Bounds
       ctx.fillStyle = palette.oceanBg;
       ctx.fillRect(0, 0, w, h);
 
@@ -240,7 +240,7 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
       const frameW = br.sx - tl.sx;
       const frameH = br.sy - tl.sy;
 
-      // Clip interior cartography neatly inside Fairhaven's 10x10 km frame
+      // Clip interior cartography neatly inside Rockport's 10x10 km frame
       ctx.save();
       ctx.beginPath();
       ctx.rect(tl.sx, tl.sy, frameW, frameH);
@@ -286,7 +286,7 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
         }
       }
 
-      // 2. Fairhaven River Band & Camden Harbor Inlet
+      // 2. Rockport River Band & Camden Harbor Inlet
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -438,7 +438,7 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
         ctx.stroke();
       }
 
-      // 5F. Fairhaven Metro Rail Loops (light dashed)
+      // 5F. Rockport Metro Rail Loops (light dashed)
       ctx.lineCap = 'butt';
       for (const line of METRO_RAIL_LINES) {
         if (line.points.length < 2) continue;
@@ -452,14 +452,14 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
       }
       ctx.restore();
 
-      // Subtle FAIRHAVEN BAY label inside clipped frame
+      // Subtle ROCKPORT BAY label inside clipped frame
       const bayPt = screenOf(3700, 3600);
       if (bayPt.sx > 30 && bayPt.sx < w - 30 && bayPt.sy > 30 && bayPt.sy < h - 30) {
         ctx.save();
         ctx.font = '700 10px ui-monospace, SFMono-Regular, monospace';
         ctx.fillStyle = 'rgba(125, 211, 252, 0.5)';
         ctx.textAlign = 'center';
-        ctx.fillText('FAIRHAVEN BAY', bayPt.sx, bayPt.sy);
+        ctx.fillText('ROCKPORT BAY', bayPt.sx, bayPt.sy);
         ctx.restore();
       }
 
@@ -553,7 +553,7 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
           ctx.lineTo(-2.8, 0);
           ctx.lineTo(-5.5, 5.0);
           ctx.closePath();
-          ctx.fillStyle = '#38F2FF';
+          ctx.fillStyle = '#F59E0B';
           ctx.strokeStyle = '#06101C';
           ctx.lineWidth = 1.5;
           ctx.fill();
@@ -602,7 +602,7 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
       }
       ctx.restore();
 
-      // Fairhaven Police Station Shield Pins (rendered beneath route badges if visible)
+      // Rockport Police Station Shield Pins (rendered beneath route badges if visible)
       for (const pd of FAIRHAVEN_POLICE_STATIONS) {
         const sp = screenOf(pd.x, pd.z);
         if (sp.sx < 22 || sp.sx > w - 22 || sp.sy < 22 || sp.sy > h - 22) continue;
@@ -643,7 +643,7 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
         ctx.beginPath();
         ctx.arc(placedCp.sx, placedCp.sy, 8.8, 0, Math.PI * 2);
         ctx.fillStyle = '#0B1324';
-        ctx.strokeStyle = '#38F2FF';
+        ctx.strokeStyle = '#F59E0B';
         ctx.lineWidth = 2.0;
         ctx.fill();
         ctx.stroke();
@@ -799,7 +799,7 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
 
       {/* Top-Left Live Tactical Map Context */}
       <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1.5 bg-[#080E1B]/90 border border-white/12 text-[10px] font-mono-num uppercase tracking-[0.14em] text-[#CBD5E1]">
-        <span className="text-[#38F2FF] font-bold">FAIRHAVEN ROUTE MAP</span>
+        <span className="text-[#F59E0B] font-bold">ROCKPORT ROUTE MAP</span>
         {rivalLabel && (
           <>
             <span className="text-white/20">·</span>
@@ -814,7 +814,7 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
           type="button"
           onClick={() => setPlayingPreview((p) => !p)}
           title={playingPreview ? 'Pause Route Preview' : 'Play Route Preview'}
-          className="px-2 py-1 text-[10px] font-mono-num uppercase text-[#38F2FF] hover:bg-white/10 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          className="px-2 py-1 text-[10px] font-mono-num uppercase text-[#F59E0B] hover:bg-white/10 flex items-center gap-1 cursor-pointer whitespace-nowrap"
         >
           {playingPreview ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
           <span>{playingPreview ? 'Pause' : 'Play'}</span>
@@ -824,7 +824,7 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
           type="button"
           onClick={() => setCamZoom((z) => Math.min(4.8, z * 1.25))}
           aria-label="Zoom In"
-          className="p-1 text-[#CBD5E1] hover:text-[#38F2FF] hover:bg-white/10 cursor-pointer"
+          className="p-1 text-[#CBD5E1] hover:text-[#F59E0B] hover:bg-white/10 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>
@@ -832,14 +832,14 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
           type="button"
           onClick={() => setCamZoom((z) => Math.max(0.85, z / 1.25))}
           aria-label="Zoom Out"
-          className="p-1 text-[#CBD5E1] hover:text-[#38F2FF] hover:bg-white/10 cursor-pointer"
+          className="p-1 text-[#CBD5E1] hover:text-[#F59E0B] hover:bg-white/10 cursor-pointer"
         >
           <Minus className="w-3.5 h-3.5" />
         </button>
         <button
           type="button"
           onClick={fitRoute}
-          className="px-2 py-1 text-[10px] font-mono-num font-bold uppercase text-[#38F2FF] hover:bg-white/10 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          className="px-2 py-1 text-[10px] font-mono-num font-bold uppercase text-[#F59E0B] hover:bg-white/10 flex items-center gap-1 cursor-pointer whitespace-nowrap"
           title="Fit Full Route"
         >
           <Crosshair className="w-3 h-3" />
@@ -857,8 +857,8 @@ export const RivalRouteMapCanvas: React.FC<RivalRouteMapCanvasProps> = ({
             </>
           ) : (
             <>
-              <span className="text-[#38F2FF] uppercase mr-1.5">Full Route:</span>
-              {streetSummary || 'Fairhaven City Circuit'}
+              <span className="text-[#F59E0B] uppercase mr-1.5">Full Route:</span>
+              {streetSummary || 'Rockport City Circuit'}
             </>
           )}
         </span>

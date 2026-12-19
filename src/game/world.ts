@@ -9,7 +9,6 @@ import {
 import {
   EDGE_BY_ID,
   EDGE_POLYLINES,
-  FAIRHAVEN_DRIFT_ZONES,
   FAIRHAVEN_SPEED_TRAPS,
   getBiomeAt,
   getBiomeDisplayName,
@@ -254,7 +253,7 @@ export function getDetailedDistrictName(x: number, z: number): string {
   return getBiomeDisplayName(getBiomeAt(x, z));
 }
 
-// Ground elevation combining Fairhaven's continuous 3D vertical NYC topography (hills, crests,
+// Ground elevation combining Rockport's continuous 3D vertical NYC topography (hills, crests,
 // sunken expressway trench), elevated Brooklyn/Manhattan-style suspension bridges, and the Escape Bridge!
 export function getRockportGroundHeight(x: number, z: number): number {
   const b = getEscapeBridgeProgress(x, z);
@@ -348,7 +347,7 @@ export function getRoadCeilingHeight(
 }
 
 /**
- * Constrains any vehicle cleanly inside the Fairhaven City curved road corridors
+ * Constrains any vehicle cleanly inside the Rockport City curved road corridors
  * with soft guardrail wall-sliding, snag-free intersection throat discs, drive-in
  * shelter/safehouse bays, and solid tunnel/basement roof height clamping.
  */
@@ -361,7 +360,7 @@ export function constrainToRoadCorridor(
   const carHeight = options.carHeight ?? 1.65;
   const inputY = options.y ?? getRockportGroundHeight(x, z);
 
-  // Allow airborne flight over the Old Fairhaven Broken Bridge chasm during Final Escape
+  // Allow airborne flight over the Old Rockport Broken Bridge chasm during Final Escape
   if (allowBridgeJump) {
     const br = getEscapeBridgeProgress(x, z);
     if (br.onBridge && br.progress > 0.88) {
@@ -3593,7 +3592,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
 
   // 5. FIVE UNMISTAKABLE ICONIC 3D LANDMARKS (Scaled cleanly for 10 km visibility!)
 
-  // LANDMARK A: FAIRHAVEN HILLSIDE CLOCKTOWER
+  // LANDMARK A: ROCKPORT HILLSIDE CLOCKTOWER
   {
     const pt = LANDMARK_BY_ID.rosewood_clocktower;
     const tower = new THREE.Group();
@@ -3621,7 +3620,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     root.add(tower);
   }
 
-  // LANDMARK B: FAIRHAVEN BOWL STADIUM
+  // LANDMARK B: ROCKPORT BOWL STADIUM
   {
     const pt = LANDMARK_BY_ID.rosewood_stadium;
     const stad = new THREE.Group();
@@ -3804,7 +3803,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // LANDMARK E: DOWNTOWN FAIRHAVEN ARENA DOME & 245m NEON FINANCIAL SPIRE!
+  // LANDMARK E: DOWNTOWN ROCKPORT ARENA DOME & 245m NEON FINANCIAL SPIRE!
   {
     const aPt = LANDMARK_BY_ID.rockport_arena;
     const aProj = projectOntoRoadNetwork(aPt.x, aPt.z, true);
@@ -4095,7 +4094,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
           const bGroup = new THREE.Group();
 
           if (biome === 'rosewood' && isVillageCottage) {
-            // --- FAIRHAVEN HILLSIDE MODERN TERRACED RESIDENCE / STUDIO LOFT (Zero Rural Cottages) ---
+            // --- ROCKPORT HILLSIDE MODERN TERRACED RESIDENCE / STUDIO LOFT (Zero Rural Cottages) ---
             const ch = 13.5 + r1 * 12.5;
             const matPool = facadeMats.downtown;
             const modernWallMat = matPool[plotSeed % matPool.length];
@@ -4288,7 +4287,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // 6B. FAIRHAVEN HILLSIDE OBSERVATORY TERRACES, URBAN TECH TOWERS & HILLSIDE GREENBELT!
+  // 6B. ROCKPORT HILLSIDE OBSERVATORY TERRACES, URBAN TECH TOWERS & HILLSIDE GREENBELT!
   {
     const terraceDeckMat = new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.72, metalness: 0.28 });
     const glassPavilionMat = new THREE.MeshPhysicalMaterial({
@@ -4324,7 +4323,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       plazaG.position.set(fPt.x, getRockportGroundHeight(fPt.x, fPt.z) - 0.8, fPt.z);
       plazaG.rotation.y = fRot;
 
-      // Terraced concrete Fairhaven Heights plaza pad
+      // Terraced concrete Rockport Heights plaza pad
       const pad = new THREE.Mesh(new THREE.BoxGeometry(52, 2.2, 38), terraceDeckMat);
       pad.position.set(0, -0.5, 0);
       plazaG.add(pad);
@@ -4349,7 +4348,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       root.add(plazaG);
     }
 
-    // Fairhaven Hillside Scenic Pine & Urban Boulevard Tree Clusters (strict road/water/building clearance!)
+    // Rockport Hillside Scenic Pine & Urban Boulevard Tree Clusters (strict road/water/building clearance!)
     for (let wi = 0; wi < 340; wi++) {
       const wu = 0.045 + seededRand(wi * 29 + 1) * 0.48;
       const wv = 0.045 + seededRand(wi * 43 + 7) * 0.48;
@@ -4834,7 +4833,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     });
   }
 
-  // 8. 3D Safehouse Garages (4 across districts) & Covered Hiding Sheds (8 across Fairhaven)
+  // 8. 3D Safehouse Garages (4 across districts) & Covered Hiding Sheds (8 across Rockport)
   const { safehouses, hidingSpots: builtHidingSpots } = buildFairhavenShelters(
     root,
     getRockportGroundHeight,
@@ -4854,7 +4853,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     {
       id: 'dealership',
       type: 'shop',
-      title: 'Fairhaven Downtown Car Lot',
+      title: 'Rockport Downtown Car Lot',
       subtitle: 'Press E to buy unlocked street & exotic cars',
       x: DEALERSHIP_POS.x,
       z: DEALERSHIP_POS.z,
@@ -4915,15 +4914,15 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     });
   }
 
-  // 10. Commercial Fairhaven City Automotive & District Billboards (24 signs across Fairhaven!)
+  // 10. Commercial Rockport City Automotive & District Billboards (24 signs across Rockport!)
   const billboardDesigns: Array<[string, string, string]> = [
-    ['FAIRHAVEN GRAND', 'BLACKLIST TOP 15 · NO LIMITS', '#e62e2d'],
+    ['ROCKPORT GRAND', 'BLACKLIST TOP 15 · NO LIMITS', '#e62e2d'],
     ['APEX MOTORSPORT', 'TWIN-TURBO DYNO & NITROUS LAB', '#f59e0b'],
     ['DOWNTOWN PLAZA', 'FINANCIAL DISTRICT · GRAND AVE', '#38bdf8'],
     ['HARBORFRONT PORT', 'FREIGHT YARD · INDUSTRIAL LOOP', '#f59e0b'],
     ['BAY SUSPENSION', 'INTERSTATE 95 · COASTAL EXPRESS', '#e62e2d'],
     ['OBSERVATORY HILLS', 'SCENIC CANYON SWITCHBACKS', '#f59e0b'],
-    ['FAIRHAVEN GT', 'CUSTOM TUNING & BODYWORKS', '#e62e2d'],
+    ['ROCKPORT GT', 'CUSTOM TUNING & BODYWORKS', '#e62e2d'],
   ];
   const bbStride = Math.max(1, Math.floor(billboardCandidates.length / 24));
   let bbCount = 0;
@@ -5420,14 +5419,14 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // 12. FAIRHAVEN GRAND CENTRAL, ELEVATED NYC METRO VIADUCT ("THE EL") & LIVE TRAINS!
+  // 12. ROCKPORT GRAND CENTRAL, ELEVATED NYC METRO VIADUCT ("THE EL") & LIVE TRAINS!
   const railway = buildRailwaySystem(maxAniso, getRockportGroundHeight);
   root.add(railway.group);
   for (const fr of railway.freightJumpRamps) {
     stuntRamps.push(fr);
   }
 
-  // 13. FAIRHAVEN SPEED TRAP RADAR GANTRIES, DRIFT ZONE MARKERS & SUSPENSION BRIDGE TOWERS
+  // 13. ROCKPORT SPEED TRAP RADAR GANTRIES, DRIFT ZONE MARKERS & SUSPENSION BRIDGE TOWERS
   const speedTrapGates: SpeedTrapGate[] = [];
   const driftZones: DriftZoneMarker[] = [];
 
@@ -5511,37 +5510,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
       });
     }
 
-    // Drift Zones: illuminated apex boundary ring & corner pylons
-    for (const dz of FAIRHAVEN_DRIFT_ZONES) {
-      const baseY = getRockportGroundHeight(dz.x, dz.z);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: 0xf59e0b,
-        transparent: true,
-        opacity: 0.42,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      const markerRing = new THREE.Mesh(new THREE.RingGeometry(11.5, 13.4, 36), ringMat);
-      markerRing.rotation.x = -Math.PI / 2;
-      markerRing.position.set(dz.x, baseY + 0.1, dz.z);
-      root.add(markerRing);
-
-      driftZones.push({
-        id: dz.id,
-        name: dz.name,
-        districtLabel: dz.districtLabel,
-        x: dz.x,
-        z: dz.z,
-        radius: dz.radius,
-        targetScore: dz.targetScore,
-        cashReward: dz.cashReward,
-        bountyReward: dz.bountyReward,
-        cooldownSec: 0,
-        ringMat,
-      });
-    }
-
-    // Iconic Fairhaven Coastal Suspension Bridge Twin Cable Towers
+    // Iconic Rockport Coastal Suspension Bridge Twin Cable Towers
     const towerMat = new THREE.MeshStandardMaterial({
       color: 0xc8232c,
       roughness: 0.42,
@@ -5592,8 +5561,8 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     }
   }
 
-  // 14. Modular AAA Fairhaven NYC Upgrades: Two-Tier Steel-Girder Expressways, Brooklyn/Manhattan Bay Bridge,
-  // NYC Subway Entrances, Rising Manhole Steam Vents, Fairhaven Observatory, Freight Warehouses & Billboard Jumps!
+  // 14. Modular AAA Rockport NYC Upgrades: Two-Tier Steel-Girder Expressways, Brooklyn/Manhattan Bay Bridge,
+  // NYC Subway Entrances, Rising Manhole Steam Vents, Rockport Observatory, Freight Warehouses & Billboard Jumps!
   const { billboardJumps, updateSteamVents } = buildFairhavenCityUpgrades(
     root,
     getRockportGroundHeight,
@@ -5617,7 +5586,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     });
   }
 
-  // 15. Complete Fairhaven Metropolis Landmarks: Times Square Art Deco Towers, Civic Center,
+  // 15. Complete Rockport Metropolis Landmarks: Times Square Art Deco Towers, Civic Center,
   // Hospital, FPD HQ, 4-Story Parking Garages, Brownstone Rows, Interactive 24/7 Gas & Repair Bays,
   // Waterfront Piers/Cargo Ships/Gantry Cranes, Highway Construction Zone & Cloverleaf Interchanges!
   const { serviceStations, extraRamps } = buildFairhavenMetropolisLandmarks(
@@ -5639,7 +5608,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   const indDayCol = new THREE.Color(0x6e5932);
   const indNightCol = new THREE.Color(0xffb703);
 
-  // Collect extra landmark emissive materials from Fairhaven upgrades & metropolis landmarks once at build time
+  // Collect extra landmark emissive materials from Rockport upgrades & metropolis landmarks once at build time
   const landmarkEmissives: Array<{ mat: THREE.MeshStandardMaterial; base: number }> = [];
   const seenMats = new Set<THREE.Material>([
     ...facadeMats.rosewood,
@@ -5698,7 +5667,7 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
     biomeTrimMats.graypoint.emissiveIntensity = THREE.MathUtils.lerp(0.12, 0.54, g);
     biomeTrimMats.camden.emissiveIntensity = THREE.MathUtils.lerp(0.12, 0.56, g);
 
-    // Fairhaven landmarks (Times Square signs, Grand Central arches, bridge lights, hospital/PD signs, garages)
+    // Rockport landmarks (Times Square signs, Grand Central arches, bridge lights, hospital/PD signs, garages)
     const landmarkScale = THREE.MathUtils.lerp(0.28, 1.38, g);
     for (let i = 0; i < landmarkEmissives.length; i++) {
       const entry = landmarkEmissives[i];

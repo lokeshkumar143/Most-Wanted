@@ -2056,12 +2056,6 @@ export default function App() {
             setMapModalOpen(false);
             handleStartBossSeries(rival);
           }}
-          onTeleport={(x, z, label) => {
-            engineRef.current?.teleportTo(x, z);
-            engineRef.current?.showBanner(`ARRIVED IN ${label.toUpperCase()}`, 'amber', 2.2);
-            setMapModalOpen(false);
-            setOverlay({ kind: 'playing' });
-          }}
           onSetGps={(x, z, label) => {
             engineRef.current?.setGpsTarget({ x, z, label });
             engineRef.current?.showBanner(`GPS SET: ${label.toUpperCase()}`, 'cyan', 2.2);

@@ -77,7 +77,7 @@ const MostWantedGradeShader = {
         col = vec3(rCh, gCh, bCh);
       }
 
-      // 3. Fairhaven AAA Motorsport color grade: obsidian teal shadows, warm amber highlights
+      // 3. Rockport AAA Motorsport color grade: obsidian teal shadows, warm amber highlights
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
       float shadowW = 1.0 - smoothstep(0.03, 0.44, luma);
       float highW = smoothstep(0.30, 1.30, luma);
@@ -280,8 +280,8 @@ export class PostFxPipeline {
     const night = THREE.MathUtils.clamp(params.nightFactor, 0, 1);
 
     // Dynamic day/twilight/night bloom: luminous xenon headlights, taillights, police lightbars & N2O flames
-    this.bloomPass.strength = THREE.MathUtils.lerp(0.22, 0.56, night);
-    this.bloomPass.threshold = THREE.MathUtils.lerp(1.32, 0.72, night);
+    this.bloomPass.strength = THREE.MathUtils.lerp(0.12, 0.26, night);
+    this.bloomPass.threshold = THREE.MathUtils.lerp(1.5, 1.15, night);
     this.bloomPass.radius = THREE.MathUtils.lerp(0.42, 0.64, night);
 
     const targetSpeed = THREE.MathUtils.clamp((params.speedKmh - 105) / 195, 0, 1);

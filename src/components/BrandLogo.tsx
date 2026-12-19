@@ -474,7 +474,7 @@ export function BrandLogo({ brand, size = 32, className = '' }: BrandLogoProps) 
     );
   }
 
-  // Honda: Iconic rounded chrome trapezoid frame with flared sculptural silver H
+  // Honda: Iconic rounded-none chrome trapezoid frame with flared sculptural silver H
   if (key === 'honda') {
     return (
       <svg {...svgProps}>
@@ -545,7 +545,7 @@ export function BrandLogo({ brand, size = 32, className = '' }: BrandLogoProps) 
         />
         <path
           d="M32 13 L36 25 L32 32 L28 25 Z"
-          fill="#00f0ff"
+          fill="#F59E0B"
         />
       </svg>
     );

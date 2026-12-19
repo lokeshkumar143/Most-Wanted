@@ -1379,7 +1379,7 @@ export function SafehouseModal({
                         THE OLD BRIDGE ESCAPE
                       </h3>
                       <p className="text-xs text-[#8A909E] mt-1 max-w-lg">
-                        Mia returned your M3 GTR keys. Outrun Sgt. Cross across Fairhaven City and jump
+                        Mia returned your M3 GTR keys. Outrun Sgt. Cross across Rockport City and jump
                         the Old Broken Bridge.
                       </p>
                     </div>
@@ -1486,12 +1486,12 @@ export function SafehouseModal({
                         </div>
                       </div>
 
-                      {/* Section 1: Required Qualifying Races */}
+                      {/* Section 1: Race Wins */}
                       <div className="pt-3 border-t border-white/10 space-y-2">
                         <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.16em]">
-                          <span className="text-[#F4F5F7] font-bold">01. Required Qualifying Races</span>
+                          <span className="text-[#F4F5F7] font-bold">01. Race Wins</span>
                           <span className={rivalProg.qualifyingMet ? 'text-[#10B981] font-bold' : 'text-[#F59E0B] font-bold'}>
-                            {rivalProg.qualifyingDone} / {rivalProg.qualifyingRequired} COMPLETED
+                            {rivalProg.qualifyingDone} / {rivalProg.qualifyingRequired} RACE WINS
                           </span>
                         </div>
                         <div className="space-y-1.5">

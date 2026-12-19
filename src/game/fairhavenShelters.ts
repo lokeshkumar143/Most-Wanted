@@ -96,7 +96,7 @@ function createShutterTexture(): THREE.CanvasTexture {
   ctx.font = '700 28px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('FAIRHAVEN SAFEHOUSE', 256, 238);
+  ctx.fillText('ROCKPORT SAFEHOUSE', 256, 238);
 
   // Hazard yellow/black stripe along the bottom seal
   const stripeY = 468;

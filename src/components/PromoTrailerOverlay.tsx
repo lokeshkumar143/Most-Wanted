@@ -23,9 +23,9 @@ const PROMO_BEATS: PromoBeat[] = [
   {
     shotIndex: 0,
     durationMs: 5500,
-    kicker: 'FAIRHAVEN CITY · LAUNCH FILM',
+    kicker: 'ROCKPORT CITY · LAUNCH FILM',
     headline: 'OWN THE STREETS.',
-    subline: 'Wide financial avenues, glass towers, and midnight apex chicanes across Downtown Fairhaven.',
+    subline: 'Wide financial avenues, glass towers, and midnight apex chicanes across Downtown Rockport.',
     districtTag: 'DISTRICT 01 · DOWNTOWN HIGH-RISES',
     telemetryCallout: 'LIVE 3D ROLLING CAPTURE · 24MM ANAMORPHIC',
   },
@@ -33,7 +33,7 @@ const PROMO_BEATS: PromoBeat[] = [
     shotIndex: 1,
     durationMs: 5500,
     kicker: 'PRECISION ENGINEERING',
-    headline: 'BUILT FOR THE REDLINE.',
+    headline: 'BUILT FOR THE BLACKLIST.',
     subline: 'Forged wheels, ventilated discs, and full-boost runs across the Coastal Suspension Bridge.',
     districtTag: 'DISTRICT 02 · COASTAL SUSPENSION BRIDGE',
     telemetryCallout: 'WHEEL & CALIPER DETAIL TRACKING',
@@ -59,10 +59,10 @@ const PROMO_BEATS: PromoBeat[] = [
   {
     shotIndex: 4,
     durationMs: 6500,
-    kicker: 'REDLINE · FAIRHAVEN CITY',
+    kicker: 'MOST WANTED · ROCKPORT CITY',
     headline: 'CLAIM YOUR CROWN.',
     subline: 'Custom showroom builds, selectable Cruiser to Hardcore difficulty, and one cohesive open-world city.',
-    districtTag: 'FAIRHAVEN SHOWROOM · HERO REVEAL',
+    districtTag: 'ROCKPORT SHOWROOM · HERO REVEAL',
     telemetryCallout: '3-POINT STUDIO SOFTBOX RIG',
   },
 ];
@@ -204,7 +204,7 @@ export function PromoTrailerOverlay({
           onClick={onPlayNow}
           className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-display font-bold uppercase tracking-[0.18em] text-[#F4F5F7] border border-white/20 hover:border-[#E62E2D] hover:bg-[#E62E2D]/15 transition-colors shrink-0 cursor-pointer"
         >
-          <span>Enter Fairhaven City</span>
+          <span>Enter Rockport City</span>
           <ChevronRight className="w-4 h-4 text-[#E62E2D]" />
         </button>
       </footer>

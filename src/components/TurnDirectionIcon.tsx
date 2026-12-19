@@ -19,19 +19,19 @@ export function TurnDirectionIcon({ guidance, size = 28 }: TurnDirectionIconProp
         ? '#ff2a92'
         : kind === 'chicane'
           ? '#e879f9'
-          : '#00f0ff';
+          : '#F59E0B';
 
   const flipX = turnSign < 0 ? 'scale(-1 1) translate(-32 0)' : undefined;
 
   if (kind === 'finish') {
     return (
       <svg width={size} height={size} viewBox="0 0 32 32" fill="none">
-        <rect x="6" y="6" width="20" height="14" rx="2" stroke="#00f0ff" strokeWidth="2" />
+        <rect x="6" y="6" width="20" height="14" rx="2" stroke="#F59E0B" strokeWidth="2" />
         <rect x="8" y="8" width="4" height="5" fill="#ffffff" />
         <rect x="16" y="8" width="4" height="5" fill="#ffffff" />
         <rect x="12" y="13" width="4" height="5" fill="#ffffff" />
         <rect x="20" y="13" width="4" height="5" fill="#ffffff" />
-        <line x1="6" y1="6" x2="6" y2="27" stroke="#00f0ff" strokeWidth="2.4" strokeLinecap="round" />
+        <line x1="6" y1="6" x2="6" y2="27" stroke="#F59E0B" strokeWidth="2.4" strokeLinecap="round" />
       </svg>
     );
   }

@@ -377,12 +377,12 @@ export type EngineViewMode =
 export type { Act2CutsceneStage };
 
 const RADIO_LINES = [
-  'Dispatch: All units, suspect vehicle spotted exceeding speed limit in Fairhaven City.',
-  'Unit 4: Visual on suspect near Downtown Financial! Requesting rolling roadblocks ahead.',
-  'Dispatch: Heat elevated — deploying Fairhaven State Pursuit cruisers and Heavy Rhino SUVs.',
-  'Sgt. Cross: Box that racer in! Deploy spike strips across the next Fairhaven arterial!',
-  'Air-1 Helicopter: Overhead visual locked on suspect over Fairhaven Bay. Tracking live.',
-  'Dispatch: Federal Corvette interceptors cleared for high-speed Fairhaven pursuit!',
+  'Dispatch: All units, suspect vehicle spotted exceeding speed limit in Rockport City.',
+  'Unit 4: Visual on suspect near Downtown Rockport! Requesting rolling roadblocks ahead.',
+  'Dispatch: Heat elevated — deploying Rockport State Pursuit cruisers and Heavy Rhino SUVs.',
+  'Sgt. Cross: Box that racer in! Deploy spike strips across the next Rockport arterial!',
+  'Air-1 Helicopter: Overhead visual locked on suspect over Rockport Bay. Tracking live.',
+  'Dispatch: Federal Corvette interceptors cleared for high-speed Rockport pursuit!',
 ];
 
 export class MostWantedEngine {
@@ -434,6 +434,7 @@ export class MostWantedEngine {
   private freeLookPitch = 0.28;
   private freeLookDist = 6.8;
   private freeLookDragging = false;
+  private freeLookPendingDrag = false;
   private freeLookPointerId: number | null = null;
   private freeLookLastX = 0;
   private freeLookLastY = 0;
@@ -654,7 +655,7 @@ export class MostWantedEngine {
   private racePursuitPhase: 'objective' | 'evade' = 'objective';
   private activeDispatchPrecinctName = '';
 
-  // Civilian traffic, roaming Fairhaven PD Patrols, Roaming Blacklist Rivals & Live Road Accident Scenes
+  // Civilian traffic, roaming Rockport PD Patrols, Roaming Blacklist Rivals & Live Road Accident Scenes
   private traffic: TrafficCar[] = [];
   private patrolCops: TrafficCar[] = [];
   private roamingRivals: RoamingRival[] = [];
@@ -776,7 +777,7 @@ export class MostWantedEngine {
 
   // Dynamic Day / Night / Rain Weather Cycle & Shortcut Tracking
   private weatherMode: WeatherMode = 'auto';
-  private timeOfDay = 18.45; // 0..24h (starts in iconic Fairhaven golden-dusk twilight with glowing city lights & wet reflections)
+  private timeOfDay = 18.45; // 0..24h (starts in iconic Rockport golden-dusk twilight with glowing city lights & wet reflections)
   private targetTimeOfDay: number | null = null;
   private nightCityGlow = 0;
   private sunArcDir = new THREE.Vector3(0.55, 0.72, 0.42).normalize();
@@ -826,7 +827,7 @@ export class MostWantedEngine {
     this.renderer.toneMappingExposure = 1.16;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
 
     this.maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
@@ -898,7 +899,7 @@ export class MostWantedEngine {
     this.tunnelFillLight = new THREE.PointLight(0xffb86c, 0, 52, 1.35);
     this.scene.add(this.tunnelFillLight);
 
-    // Pooled real-time red & blue PointLight strobes mounted over the closest active Fairhaven PD cruisers
+    // Pooled real-time red & blue PointLight strobes mounted over the closest active Rockport PD cruisers
     for (let i = 0; i < 2; i++) {
       const red = new THREE.PointLight(0xff1e28, 0, 32, 1.55);
       const blue = new THREE.PointLight(0x1e88ff, 0, 32, 1.55);
@@ -1787,7 +1788,7 @@ export class MostWantedEngine {
 
   private spawnTraffic() {
     const civilianColors = [
-      '#eab308', // Fairhaven Yellow Cab
+      '#eab308', // Rockport Yellow Cab
       '#dc2626',
       '#2563eb',
       '#cbd5e1',
@@ -1810,15 +1811,15 @@ export class MostWantedEngine {
       let cruiseSpeed = 15 + (i % 4) * 3.4;
 
       if (i % 10 === 3) {
-        // Fairhaven Transit Metropolitan City Bus
+        // Rockport Transit Metropolitan City Bus
         rig = buildCommercialTrafficRig('bus', i % 20 === 3 ? '#1e3a8a' : '#0f4c81');
         cruiseSpeed = 12.5 + (i % 3) * 1.4;
       } else if (i % 8 === 2) {
-        // Fairhaven Freight Commercial Box Delivery Truck
+        // Rockport Freight Commercial Box Delivery Truck
         rig = buildCommercialTrafficRig('truck', truckColors[i % truckColors.length]);
         cruiseSpeed = 13.5 + (i % 3) * 1.8;
       } else if (i % 6 === 0 || i % 6 === 4) {
-        // Iconic Fairhaven Yellow City Medallion Cab!
+        // Iconic Rockport Yellow City Medallion Cab!
         rig = buildCommercialTrafficRig('taxi', '#f5b800');
         cruiseSpeed = 16.5 + (i % 4) * 2.4;
       } else if (i % 7 === 1) {
@@ -3260,10 +3261,10 @@ export class MostWantedEngine {
       this.targetTimeOfDay = null;
     }
     const labels: Record<WeatherMode, { text: string; tone: HudSnapshot['bannerTone'] }> = {
-      auto: { text: 'FAIRHAVEN TIME · REAL-TIME DAY/NIGHT CYCLE', tone: 'cyan' },
-      day: { text: 'FAIRHAVEN TIME · GLIDING TO HIGH NOON', tone: 'amber' },
-      night: { text: 'FAIRHAVEN TIME · GLIDING TO MIDNIGHT', tone: 'cyan' },
-      rain: { text: 'FAIRHAVEN WEATHER · EVENING STORM', tone: 'cyan' },
+      auto: { text: 'ROCKPORT TIME · REAL-TIME DAY/NIGHT CYCLE', tone: 'cyan' },
+      day: { text: 'ROCKPORT TIME · GLIDING TO HIGH NOON', tone: 'amber' },
+      night: { text: 'ROCKPORT TIME · GLIDING TO MIDNIGHT', tone: 'cyan' },
+      rain: { text: 'ROCKPORT WEATHER · EVENING STORM', tone: 'cyan' },
     };
     this.showBanner(labels[mode].text, labels[mode].tone, 1.8);
     this.emitHudSnapshot();
@@ -3566,19 +3567,19 @@ export class MostWantedEngine {
     this.world.updateCityNightLighting(this.nightCityGlow);
     // Keep car metallic clearcoat & studio reflections crisp and lustrous across dusk, night & showroom
     this.scene.environmentIntensity = this.isStudioShowcaseMode()
-      ? 1.65
+      ? 0.75
       : THREE.MathUtils.lerp(1.32, 0.96, this.nightCityGlow);
 
     const headlightBoost = Math.max(this.nightCityGlow, this.tunnelFactor);
     const hlMat = this.headlightGlowMesh.material as THREE.MeshBasicMaterial;
-    hlMat.opacity = THREE.MathUtils.lerp(0.06, 1.0, headlightBoost);
+    hlMat.opacity = THREE.MathUtils.lerp(0.04, 0.56, headlightBoost);
     if (this.viewMode === 'playing') {
-      const beamScale = THREE.MathUtils.lerp(0.28, 1.24, headlightBoost);
+      const beamScale = THREE.MathUtils.lerp(0.28, 0.92, headlightBoost);
       this.playerRig.headlightBeams.visible = headlightBoost > 0.08 || this.standoffTimer > 0;
       this.playerRig.headlightBeams.scale.set(
         beamScale,
         beamScale,
-        THREE.MathUtils.lerp(0.32, 1.32, headlightBoost),
+        THREE.MathUtils.lerp(0.32, 0.98, headlightBoost),
       );
       const trafficLightsOn = headlightBoost > 0.14;
       const tBeamScale = THREE.MathUtils.lerp(0.35, 1.05, headlightBoost);
@@ -3791,25 +3792,25 @@ export class MostWantedEngine {
 
     // Universal AAA 3-Shot Pre-Race Cinematic Intro Sequence for EVERY Race & Blacklist Boss Battle!
     const eventTypeLabels: Record<RaceEvent['type'], string> = {
-      sprint: 'FAIRHAVEN SPRINT',
-      circuit: 'FAIRHAVEN CIRCUIT',
-      drag: 'FAIRHAVEN DRAG RUN',
+      sprint: 'ROCKPORT SPRINT',
+      circuit: 'ROCKPORT CIRCUIT',
+      drag: 'ROCKPORT DRAG RUN',
       speedtrap: 'SPEED TRAP RUN',
       tollbooth: 'TOLLBOOTH TIME TRIAL',
       knockout: 'LAP KNOCKOUT',
       drift: 'DRIFT SHOWDOWN',
       timeTrial: 'GOLD SECTOR TIME TRIAL',
-      endurance: 'FAIRHAVEN ENDURANCE',
+      endurance: 'ROCKPORT ENDURANCE',
       duel: '1V1 HEAD-TO-HEAD DUEL',
       bountyRun: 'POLICE BOUNTY RUN',
       takedown: 'POLICE TAKEDOWN BLAST',
     };
     const districtLabel =
       event.district === 'downtown'
-        ? 'Downtown Fairhaven'
+        ? 'Downtown Rockport'
         : event.district === 'camden'
           ? 'Camden Harbor & Docks'
-          : 'Midtown & Fairhaven Heights';
+          : 'Midtown & Rockport Heights';
 
     this.directorCut = null;
     this.timeScale = 1.0;
@@ -3831,7 +3832,7 @@ export class MostWantedEngine {
           alias: bossRival.alias,
           carLabel: `${spec.brand} ${spec.name}`,
           territory: event.isPrologueRazor
-            ? 'Fairhaven Docks Pink-Slip Run'
+            ? 'Rockport Docks Pink-Slip Run'
             : bossRival.territoryLabel,
           quote: event.isPrologueRazor
             ? 'Nice BMW M3 GTR. Pink-slip rules—winner takes the loser’s ride. Let’s see if your engine lasts the stretch.'
@@ -3872,22 +3873,22 @@ export class MostWantedEngine {
             event.type === 'drag'
               ? 'Watch the 3-light launch tree and hit [E] inside the green RPM shift window without blowing the engine.'
               : event.type === 'speedtrap'
-                ? 'Carry maximum exit velocity through every radar gantry across Fairhaven.'
+                ? 'Carry maximum exit velocity through every radar gantry across Rockport.'
                 : event.type === 'tollbooth'
-                  ? 'Beat the clock to every Fairhaven checkpoint—every second counts.'
+                  ? 'Beat the clock to every Rockport checkpoint—every second counts.'
                   : event.type === 'drift'
                     ? 'Pitch the tail wide, chain high-angle multipliers, and bank cleanly—wall hits wipe unbanked points.'
                     : event.type === 'timeTrial'
-                      ? 'Solo clock attack across Fairhaven sectors—keep every split green to beat Gold Target.'
+                      ? 'Solo clock attack across Rockport sectors—keep every split green to beat Gold Target.'
                       : event.type === 'endurance'
-                        ? 'Multi-district marathon across Fairhaven City—manage Nitrous and survive dense highway traffic.'
+                        ? 'Multi-district marathon across Rockport City—manage Nitrous and survive dense highway traffic.'
                           : event.type === 'duel'
-                            ? 'One-on-one street outrun—pull clear and break your rival on the Fairhaven asphalt.'
+                            ? 'One-on-one street outrun—pull clear and break your rival on the Rockport asphalt.'
                             : event.type === 'bountyRun'
-                              ? `Scramble units from ${(stationDef?.name ?? 'Fairhaven PD')}, rack up ${(event.targetBounty ?? 5000).toLocaleString()} Bounty, then evade or dock in a Safehouse!`
+                              ? `Scramble units from ${(stationDef?.name ?? 'Rockport PD')}, rack up ${(event.targetBounty ?? 5000).toLocaleString()} Bounty, then evade or dock in a Safehouse!`
                               : event.type === 'takedown'
-                                ? `Ram, shunt, or drop Pursuit Breakers onto ${event.targetTakedowns ?? 2} Fairhaven PD cruisers from ${(stationDef?.name ?? 'Fairhaven PD')}, then escape before time expires!`
-                                : 'Engines live on the Fairhaven grid. Claim the apex out of turn one.',
+                                ? `Ram, shunt, or drop Pursuit Breakers onto ${event.targetTakedowns ?? 2} Rockport PD cruisers from ${(stationDef?.name ?? 'Rockport PD')}, then escape before time expires!`
+                                : 'Engines live on the Rockport grid. Claim the apex out of turn one.',
           stakesLabel: `$${purse.toLocaleString()} PURSE · +${bounty.toLocaleString()} BOUNTY`,
           eventName: event.name,
           eventTypeLabel: eventTypeLabels[event.type],
@@ -3900,7 +3901,7 @@ export class MostWantedEngine {
     }
 
     if (isPursuitRace) {
-      // Launch immediately with precinct interceptors scrambling from the nearby Fairhaven Police Station!
+      // Launch immediately with precinct interceptors scrambling from the nearby Rockport Police Station!
       this.standoffTimer = 0;
       this.standoffRival = null;
       this.raceTimeRemaining = event.startTimeLimit ?? 180;
@@ -3937,7 +3938,7 @@ export class MostWantedEngine {
     this.showBanner(
       this.currentRace?.type === 'drag'
         ? 'DRAG RACE — SHIFT UP [E] IN GREEN RPM ZONE!'
-        : `${(this.currentRace?.name ?? 'FAIRHAVEN RACE').toUpperCase()} — GO!`,
+        : `${(this.currentRace?.name ?? 'ROCKPORT RACE').toUpperCase()} — GO!`,
       'amber',
       2.4,
     );
@@ -4211,7 +4212,7 @@ export class MostWantedEngine {
     if (this.isFinalEscape) {
       const startNode = NODE_BY_ID.rw_central;
       this.teleportTo(startNode.x, startNode.z, getOutgoingHeadingFromNode('rw_central'));
-      this.gpsTarget = { x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, label: 'OLD FAIRHAVEN BROKEN BRIDGE' };
+      this.gpsTarget = { x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, label: 'OLD ROCKPORT BROKEN BRIDGE' };
     } else if (mission.district === 'camden') {
       const n = NODE_BY_ID.pc_coast_e;
       this.teleportTo(n.x, n.z, getOutgoingHeadingFromNode('pc_coast_e'));
@@ -4240,12 +4241,12 @@ export class MostWantedEngine {
     this.world.setBridgeOpen(true);
     const startNode = NODE_BY_ID.rw_bridge_jct;
     this.teleportTo(startNode.x, startNode.z, getOutgoingHeadingFromNode('rw_bridge_jct'));
-    this.gpsTarget = { x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, label: 'OLD FAIRHAVEN BROKEN BRIDGE' };
+    this.gpsTarget = { x: BROKEN_BRIDGE_POS.x, z: BROKEN_BRIDGE_POS.z, label: 'OLD ROCKPORT BROKEN BRIDGE' };
     this.recomputeDynamicRoute();
     this.triggerPursuit(6);
     this.viewMode = 'playing';
     this.sound.unlock();
-    this.showBanner('MIA: CITY-WIDE HEAT 5+ LOCKDOWN! JUMP THE OLD FAIRHAVEN BROKEN BRIDGE!', 'red', 4.8);
+    this.showBanner('MIA: CITY-WIDE HEAT 5+ LOCKDOWN! JUMP THE OLD ROCKPORT BROKEN BRIDGE!', 'red', 4.8);
   }
 
   public triggerPursuit(initialHeat = 1) {
@@ -4304,7 +4305,7 @@ export class MostWantedEngine {
       cop.rig.group.rotation.set(0, cop.heading, 0);
     }
 
-    const msg = `FAIRHAVEN PD · ${station.name.toUpperCase()} DISPATCHING INTERCEPTORS!`;
+    const msg = `ROCKPORT PD · ${station.name.toUpperCase()} DISPATCHING INTERCEPTORS!`;
     this.broadcastRadio(msg);
     this.showBanner(msg, 'red', 3.4);
   }
@@ -4391,7 +4392,7 @@ export class MostWantedEngine {
     this.secondChevronWallMesh.visible = false;
     const anyBarrierVisible = this.raceSideBarriers.some((b) => b.visible);
     if (anyBarrierVisible) {
-      // Smoothly dissolve active chevron barriers so Fairhaven returns cleanly to open-world free roam
+      // Smoothly dissolve active chevron barriers so Rockport returns cleanly to open-world free roam
       this.raceBarrierDissolve = 1.0;
     } else {
       this.raceBarrierDissolve = 0;
@@ -4435,6 +4436,7 @@ export class MostWantedEngine {
     this.orbitKeyLeft = false;
     this.orbitKeyRight = false;
     this.freeLookDragging = false;
+    this.freeLookPendingDrag = false;
     this.freeLookPointerId = null;
   }
 
@@ -4452,14 +4454,11 @@ export class MostWantedEngine {
     if (this.viewMode !== 'playing') return;
     if (e.button !== 0 && e.button !== 2) return;
     this.sound.unlock();
-    if (this.freeLookBlend < 0.08) {
-      this.syncFreeLookFromCamera();
-    }
-    this.freeLookDragging = true;
+    this.freeLookDragging = false;
+    this.freeLookPendingDrag = true;
     this.freeLookPointerId = e.pointerId;
     this.freeLookLastX = e.clientX;
     this.freeLookLastY = e.clientY;
-    this.freeLookHoldTimer = 0.45;
     try {
       this.renderer.domElement.setPointerCapture(e.pointerId);
     } catch {
@@ -4468,10 +4467,16 @@ export class MostWantedEngine {
   };
 
   private handleCanvasPointerMove = (e: PointerEvent) => {
-    if (!this.freeLookDragging || this.viewMode !== 'playing') return;
+    if ((!this.freeLookDragging && !this.freeLookPendingDrag) || this.viewMode !== 'playing') return;
     if (this.freeLookPointerId !== null && e.pointerId !== this.freeLookPointerId) return;
     const dx = e.clientX - this.freeLookLastX;
     const dy = e.clientY - this.freeLookLastY;
+    if (this.freeLookPendingDrag) {
+      if (Math.hypot(e.clientX - this.freeLookLastX, e.clientY - this.freeLookLastY) < 5) return;
+      if (this.freeLookBlend < 0.08) this.syncFreeLookFromCamera();
+      this.freeLookPendingDrag = false;
+      this.freeLookDragging = true;
+    }
     this.freeLookLastX = e.clientX;
     this.freeLookLastY = e.clientY;
     this.freeLookYaw -= dx * 0.0068;
@@ -4482,6 +4487,7 @@ export class MostWantedEngine {
   private handleCanvasPointerUp = (e: PointerEvent) => {
     if (this.freeLookPointerId !== null && e.pointerId !== this.freeLookPointerId) return;
     this.freeLookDragging = false;
+    this.freeLookPendingDrag = false;
     if (this.freeLookPointerId !== null) {
       try {
         this.renderer.domElement.releasePointerCapture(this.freeLookPointerId);
@@ -4883,7 +4889,7 @@ export class MostWantedEngine {
       return;
     }
 
-    // Collect nearest active Fairhaven PD vehicles (pursuit units, accident response cruisers, nearby patrols)
+    // Collect nearest active Rockport PD vehicles (pursuit units, accident response cruisers, nearby patrols)
     const candidates: Array<{ x: number; y: number; z: number; heading: number; distSq: number; priority: number }> = [];
     for (const cop of this.policeUnits) {
       if (cop.disabled) continue;
@@ -5014,7 +5020,7 @@ export class MostWantedEngine {
     this.airflowMesh.instanceMatrix.needsUpdate = true;
   }
 
-  // Strictly constrains any vehicle to the curved Fairhaven road corridors (soft guardrail sliding +
+  // Strictly constrains any vehicle to the curved Rockport road corridors (soft guardrail sliding +
   // solid tunnel/basement roofs), while cleanly permitting drive-in Safehouse Garages & Covered Hiding Sheds!
   private constrainToRoadCorridor(
     x: number,
@@ -5154,7 +5160,7 @@ export class MostWantedEngine {
         this.showBanner(
           this.currentRace?.type === 'drag'
             ? 'DRAG RACE — SHIFT UP [E] IN GREEN RPM ZONE!'
-            : `${(this.currentRace?.name ?? 'FAIRHAVEN RACE').toUpperCase()} — GO!`,
+            : `${(this.currentRace?.name ?? 'ROCKPORT RACE').toUpperCase()} — GO!`,
           'amber',
           2.4,
         );
@@ -5934,7 +5940,7 @@ export class MostWantedEngine {
           focusZ: this.pz,
           focusHeading: this.pHeading,
           label: 'AIRBORNE STUNT CAM',
-          subtitle: predictedAirDist >= 55 ? 'MEGA SKYLINE LAUNCH' : 'FAIRHAVEN BIG AIR JUMP',
+          subtitle: predictedAirDist >= 55 ? 'MEGA ROCKPORT SKYLINE LAUNCH' : 'ROCKPORT BIG AIR JUMP',
           letterbox: true,
           priority: 'normal',
         });
@@ -5993,7 +5999,7 @@ export class MostWantedEngine {
             this.showBanner(
               clean4Wheel
                 ? `CLEAN 4-WHEEL LANDING · ${jumpDist}M (${landedAirSec.toFixed(1)}S) · +50% BONUS!`
-                : `FAIRHAVEN STUNT JUMP · ${jumpDist}M (${landedAirSec.toFixed(1)}S) · +NITRO`,
+                : `ROCKPORT STUNT JUMP · ${jumpDist}M (${landedAirSec.toFixed(1)}S) · +NITRO`,
               clean4Wheel ? 'emerald' : 'amber',
               2.4,
             );
@@ -6017,7 +6023,7 @@ export class MostWantedEngine {
           focusZ: this.pz,
           focusHeading: this.pHeading,
           label: 'BRIDGE GAP LAUNCH',
-          subtitle: 'FAIRHAVEN BAY ESCAPE JUMP',
+          subtitle: 'ROCKPORT BAY ESCAPE JUMP',
           letterbox: true,
           priority: 'high',
         });
@@ -6215,9 +6221,9 @@ export class MostWantedEngine {
     // Update continuous audio synthesis
     const speedMph = Math.abs(this.pSpeed) * 2.237;
     if (speedMph > 115 && this.pursuitStage === 'none' && !this.currentRace && Math.random() < simDt * 0.05) {
-      // Speeding in Free Roam naturally attracts Fairhaven PD
+      // Speeding in Free Roam naturally attracts Rockport PD
       this.triggerPursuit(Math.max(1, this.activeCar.heatLevel));
-      this.showBanner('FAIRHAVEN PD SPOTTED YOU SPEEDING!', 'red', 2.4);
+      this.showBanner('ROCKPORT PD SPOTTED YOU SPEEDING!', 'red', 2.4);
     }
 
     this.sound.updateContinuous({
@@ -6291,7 +6297,7 @@ export class MostWantedEngine {
           label: 'PURSUIT BREAKER',
           subtitle:
             knockedOut > 0
-              ? `${knockedOut} FAIRHAVEN PD UNIT${knockedOut > 1 ? 'S' : ''} DISABLED`
+              ? `${knockedOut} ROCKPORT PD UNIT${knockedOut > 1 ? 'S' : ''} DISABLED`
               : 'STRUCTURE COLLAPSED · PURSUIT DISRUPTED',
           letterbox: true,
           priority: 'high',
@@ -6312,7 +6318,7 @@ export class MostWantedEngine {
     const speedMph = Math.round(Math.abs(this.pSpeed) * 2.237);
     const diffCfg = getDifficultyConfig(this.difficulty);
 
-    // 1. Fairhaven Speed Trap Radar Gantries
+    // 1. Rockport Speed Trap Radar Gantries
     for (const trap of this.world.speedTrapGates) {
       if (trap.cooldownSec > 0) {
         trap.cooldownSec = Math.max(0, trap.cooldownSec - dt);
@@ -6351,7 +6357,7 @@ export class MostWantedEngine {
       }
     }
 
-    // 2. Fairhaven Drift Zones
+    // 2. Rockport Drift Zones
     let insideZone: (typeof this.world.driftZones)[number] | null = null;
     for (const dz of this.world.driftZones) {
       if (dz.cooldownSec > 0) {
@@ -6592,12 +6598,12 @@ export class MostWantedEngine {
           if (prop.kind !== 'cone') {
             this.showBanner('SMASHED! +NITROUS', 'amber', 1.1);
           }
-          // Cruising Fairhaven PD patrols react immediately to reckless property destruction!
+          // Cruising Rockport PD patrols react immediately to reckless property destruction!
           if (!this.currentRace && !this.isFinalEscape) {
             for (const cop of this.patrolCops) {
               if (Math.hypot(this.px - cop.x, this.pz - cop.z) < 85) {
                 this.triggerPursuit(Math.max(1, this.activeCar.heatLevel));
-                this.showBanner('DESTRUCTION OF PROPERTY — FAIRHAVEN PD PURSUIT!', 'red', 2.8);
+                this.showBanner('DESTRUCTION OF PROPERTY — ROCKPORT PD PURSUIT!', 'red', 2.8);
                 break;
               }
             }
@@ -6606,7 +6612,7 @@ export class MostWantedEngine {
       }
     }
 
-    // Animate & detect smashable NFS-style Fairhaven Billboard Jumps!
+    // Animate & detect smashable NFS-style Rockport Billboard Jumps!
     for (const bb of this.world.billboardJumps) {
       if (bb.smashed) {
         if (bb.smashTimer < 3.5) {
@@ -6911,7 +6917,7 @@ export class MostWantedEngine {
       const speedMph = Math.abs(this.pSpeed) * 2.237;
       const recklessDrift = d < 32 && Math.abs(this.pDriftSlip) > 0.18 && speedMph > 45;
       if ((d < 25 && speedMph > 72) || recklessDrift || d < 4.4) {
-        // Swing the spotting Fairhaven PD interceptor into a U-turn with erupting siren lightbar & tire smoke!
+        // Swing the spotting Rockport PD interceptor into a U-turn with erupting siren lightbar & tire smoke!
         const copGroundY = this.customTrack ? 0 : getRockportGroundHeight(cop.x, cop.z);
         cop.heading = Math.atan2(this.px - cop.x, this.pz - cop.z);
         cop.rig.group.rotation.y = cop.heading;
@@ -6935,12 +6941,12 @@ export class MostWantedEngine {
           letterbox: true,
           priority: 'high',
         });
-        this.showBanner('FAIRHAVEN PD SPOTTED YOU — PURSUIT INITIATED!', 'red', 2.8);
+        this.showBanner('ROCKPORT PD SPOTTED YOU — PURSUIT INITIATED!', 'red', 2.8);
         break;
       }
     }
 
-    // Fairhaven Police Station automatic high-speed dispatch trigger!
+    // Rockport Police Station automatic high-speed dispatch trigger!
     if (this.stationDispatchCooldown > 0) {
       this.stationDispatchCooldown = Math.max(0, this.stationDispatchCooldown - dt);
     }
@@ -7637,7 +7643,7 @@ export class MostWantedEngine {
           false,
           ev.type === 'bountyRun'
             ? `Time expired! Collected ${Math.round(this.pursuitBounty).toLocaleString()} / ${(ev.targetBounty ?? 5000).toLocaleString()} Bounty.`
-            : `Time expired! Disabled ${this.copsDisabled} / ${ev.targetTakedowns ?? 2} Fairhaven PD cruisers.`,
+            : `Time expired! Disabled ${this.copsDisabled} / ${ev.targetTakedowns ?? 2} Rockport PD cruisers.`,
         );
         return;
       }
@@ -7651,7 +7657,7 @@ export class MostWantedEngine {
         this.racePursuitPhase = 'evade';
         this.sound.playChime('victory');
         this.showBanner(
-          'OBJECTIVE MET! EVADE FAIRHAVEN PD OR SLIP INTO A SAFEHOUSE TO BANK & WIN!',
+          'OBJECTIVE MET! EVADE ROCKPORT PD OR SLIP INTO A SAFEHOUSE TO BANK & WIN!',
           'emerald',
           4.2,
         );
@@ -8853,11 +8859,11 @@ export class MostWantedEngine {
         metObjective,
         metObjective
           ? activeRace.type === 'bountyRun'
-            ? `Banked ${result.bountyEarned.toLocaleString()} Police Bounty and escaped Fairhaven PD!`
-            : `Blasted ${result.copsDisabled} Fairhaven PD cruisers and escaped cleanly!`
+            ? `Banked ${result.bountyEarned.toLocaleString()} Police Bounty and escaped Rockport PD!`
+            : `Blasted ${result.copsDisabled} Rockport PD cruisers and escaped cleanly!`
           : escaped
-            ? 'Escaped Fairhaven PD before completing the pursuit objective!'
-            : 'Busted by Fairhaven PD during pursuit event!',
+            ? 'Escaped Rockport PD before completing the pursuit objective!'
+            : 'Busted by Rockport PD during pursuit event!',
       );
       return;
     }
@@ -8883,7 +8889,7 @@ export class MostWantedEngine {
         bountyEarned: result.bountyEarned,
         isChallenge: true,
         challengeId: challenge.id,
-        reason: met ? undefined : escaped ? 'Escaped before completing challenge objective.' : 'Busted by Fairhaven PD.',
+        reason: met ? undefined : escaped ? 'Escaped before completing challenge objective.' : 'Busted by Rockport PD.',
       });
       return;
     }
@@ -9037,7 +9043,7 @@ export class MostWantedEngine {
             ? 'LOSE LINE OF SIGHT TO ENTER SAFEHOUSE'
             : 'DRIVE IN TO ENTER SAFEHOUSE & SAVE',
           subText: lockedByPursuit
-            ? 'Fairhaven PD has visual lock — break pursuit line-of-sight first'
+            ? 'Rockport PD has visual lock — break pursuit line-of-sight first'
             : `${sh.districtName} · Auto-repair, full N2O refill & Garage access`,
         };
       }
@@ -9137,7 +9143,7 @@ export class MostWantedEngine {
               : 'SLOW TO A STOP TO DIM SPOTLIGHTS & HIDE',
             subText:
               this.pursuitStage === 'none'
-                ? 'Car repaired, N2O refilled & Fairhaven progress auto-saved'
+                ? 'Car repaired, N2O refilled & Rockport progress auto-saved'
                 : 'Overhead helicopter & street patrols lose lock while parked under cover',
           };
         }
@@ -9173,7 +9179,7 @@ export class MostWantedEngine {
   private findNearbyPrompt(): HudSnapshot['nearbyPrompt'] {
     if (this.currentRace || this.isFinalEscape || this.pursuitStage === 'pursuit') return null;
 
-    // Check all 4 Fairhaven Safehouse Garages first when parked inside or right outside the bay!
+    // Check all 4 Rockport Safehouse Garages first when parked inside or right outside the bay!
     for (const sh of this.world.safehouses) {
       if (Math.hypot(this.px - sh.x, this.pz - sh.z) < 17) {
         return {
@@ -9234,10 +9240,10 @@ export class MostWantedEngine {
         const wave = Math.sin(pulsePeak * Math.PI);
         _colorTmp.copy(this.garageBaseRingColor).lerp(this.garageRingAccentColor, wave);
         this.garageRingMat.color.copy(_colorTmp);
-        this.garageKeyLight.intensity = 28 + wave * 16;
+        this.garageKeyLight.intensity = 6 + wave * 2;
       } else {
         this.garageRingMat.color.copy(this.garageBaseRingColor);
-        this.garageKeyLight.intensity = 28;
+        this.garageKeyLight.intensity = 6;
       }
 
       if (this.garageWheelShowcase > 0.005) {
@@ -9248,7 +9254,7 @@ export class MostWantedEngine {
       }
       if (this.playerRig.underglowMat) {
         const ugWave = this.garageUnderglowPulse > 0 ? Math.sin(this.garageUnderglowPulse * Math.PI) : 0;
-        this.playerRig.underglowMat.opacity = 0.78 + ugWave * 0.22;
+        this.playerRig.underglowMat.opacity = 0.18 + ugWave * 0.08;
       }
 
       const dist = window.innerWidth < 768 ? 6.6 : 5.75;
@@ -9260,10 +9266,9 @@ export class MostWantedEngine {
       this.playerRig.group.rotation.set(0, this.pHeading, 0);
       this.playerRig.frontLeftWheel.rotation.y = 0.26;
       this.playerRig.frontRightWheel.rotation.y = 0.26;
-      this.playerRig.brakeLights.emissiveIntensity = 1.65;
+      this.playerRig.brakeLights.emissiveIntensity = 0.9;
       this.playerRig.reverseLights.emissiveIntensity = 0.06;
-      this.playerRig.headlightBeams.visible = true;
-      this.playerRig.headlightBeams.scale.set(0.75, 0.75, 0.56);
+      this.playerRig.headlightBeams.visible = false;
       this.headlightGlowMesh.visible = false;
 
       const targetTitleFov = 42;
@@ -10067,7 +10072,7 @@ export class MostWantedEngine {
       let cutRoll = cut.tiltRad;
 
       if (cut.kind === 'police_spot') {
-        // Dramatic low-angle sweep framing the spotting Fairhaven PD Interceptor erupting into pursuit!
+        // Dramatic low-angle sweep framing the spotting Rockport PD Interceptor erupting into pursuit!
         const cFwdX = Math.sin(cut.focusHeading);
         const cFwdZ = Math.cos(cut.focusHeading);
         const cRightX = Math.cos(cut.focusHeading);
@@ -10082,7 +10087,7 @@ export class MostWantedEngine {
         cutFov = THREE.MathUtils.lerp(38, 46, p);
         cutRoll = THREE.MathUtils.degToRad(-4.5 * (1 - p));
       } else if (cut.kind === 'jump') {
-        // Smooth orbiting Airborne Stunt Cam framing the mid-air car against the Fairhaven skyline!
+        // Smooth orbiting Airborne Stunt Cam framing the mid-air car against the Rockport skyline!
         const ang = cut.orbitAngle + p * 0.95;
         const radius = 8.4;
         targetCamX = this.px + Math.sin(this.pHeading + Math.PI * 0.5 + ang) * radius;
@@ -10352,7 +10357,7 @@ export class MostWantedEngine {
                 ? 7.8
                 : isDrift
                   ? 6.3
-                  : 6.2;
+                  : 10.2;
     const speedStretch = isLockedToCar
       ? 0
       : speedRatio * 0.65 +
@@ -10371,10 +10376,10 @@ export class MostWantedEngine {
             : isCinematic
               ? 1.65 + Math.sin(this.cinematicAngle * 0.7) * 0.22
               : isFar
-                ? 2.85
+                ? 3.35
                 : isDrift
                   ? 2.2
-                  : 2.35;
+                  : 3.55;
     const lookDist = isBumper
       ? 28.0
       : isHood
@@ -10386,10 +10391,10 @@ export class MostWantedEngine {
             : isCinematic
               ? 8.0
               : isFar
-                ? 9.5
+                ? 11.5
                 : isDrift
                   ? 8.5
-                  : 8.0;
+                : 14.0;
     const lookHeight = isBumper
       ? 0.62
       : isHood
@@ -10401,10 +10406,10 @@ export class MostWantedEngine {
             : isCinematic
               ? 1.05
               : isFar
-                ? 1.2
+                ? 1.3
                 : isDrift
                   ? 1.12
-                  : 1.1;
+                : 0.9;
 
     // Rotate local offset by heading quaternion (exact local-to-world chase transform)
     _camOffset.set(isWheel ? -1.72 : 0, height, backDist);
@@ -10701,7 +10706,7 @@ export class MostWantedEngine {
         z: RAILWAY_STATION_POS.z,
         heading: 0,
         kind: 'station',
-        label: 'Fairhaven Metro Hub',
+        label: 'Rockport Metro Hub',
       });
       for (const trap of this.world.speedTrapGates) {
         minimap.push({
@@ -10937,11 +10942,11 @@ export class MostWantedEngine {
       } else if (this.activeShortcutId !== null) {
         currentZoneLabel = 'Metro Alley Shortcut';
       } else if (this.inTunnel) {
-        currentZoneLabel = 'Fairhaven Tunnel Corridor';
+        currentZoneLabel = 'Rockport Tunnel Corridor';
       } else if (this.world.industrialEdgeIds.has(roadProjNow.edgeId) && roadProjNow.dist < roadProjNow.edgeHalfWidth + 14) {
-        currentZoneLabel = 'Industrial Docks & Freight Yard';
+        currentZoneLabel = 'Point Camden Freight Terminal';
       } else if (liveDistrict === 'downtown') {
-        currentZoneLabel = this.py > 2.2 ? 'Downtown Financial Overpass' : 'Downtown & Financial High-Rises';
+        currentZoneLabel = this.py > 2.2 ? 'Downtown Rockport Overpass' : 'Downtown Rockport High-Rises';
       } else if (liveDistrict === 'camden') {
         currentZoneLabel = getBiomeDisplayName(liveBiome);
       } else {
@@ -11149,7 +11154,7 @@ export class MostWantedEngine {
         this.director.updateGarageShutter(rawDt);
       }
     } else if (this.viewMode === 'promo') {
-      // Live 3D Commercial Promo Rolling Shots across Fairhaven City!
+      // Live 3D Commercial Promo Rolling Shots across Rockport City!
       if (this.promoShotIndex < 4) {
         const cruiseSpeed = this.promoShotIndex === 1 ? 38 : this.promoShotIndex === 2 ? 26 : 32;
         const proj = projectOntoRoadNetwork(this.px, this.pz, false);
@@ -11372,7 +11377,7 @@ export class MostWantedEngine {
       this.playerRig.group.rotation.order = 'YXZ';
       this.playerRig.group.rotation.set(pitchRad, this.pHeading, rollRad);
 
-      // Headlights cutting vividly through Fairhaven street haze & wet-asphalt reflections
+      // Headlights cutting vividly through Rockport street haze & wet-asphalt reflections
       this.playerRig.headlightBeams.visible = true;
       this.playerRig.headlightBeams.scale.set(1.22, 1.18, 1.24);
 

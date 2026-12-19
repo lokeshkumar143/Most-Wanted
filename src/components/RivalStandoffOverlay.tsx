@@ -23,7 +23,7 @@ export const RivalStandoffOverlay: React.FC<RivalStandoffOverlayProps> = ({
     shot === 1
       ? 'STARTING GRID · EXHAUST & BRAKES HOT'
       : shot === 2
-        ? 'HEAD-TO-HEAD · FAIRHAVEN STREET SHOWDOWN'
+        ? 'HEAD-TO-HEAD · ROCKPORT STREET SHOWDOWN'
         : 'LAUNCH SEQUENCE · FULL THROTTLE';
 
   const hasSeries = Boolean(standoff.seriesTotal && standoff.seriesTotal > 1);
@@ -33,7 +33,7 @@ export const RivalStandoffOverlay: React.FC<RivalStandoffOverlayProps> = ({
       : `BOSS SERIES · RACE ${standoff.seriesLeg ?? 1} OF ${standoff.seriesTotal}`
     : isBoss
       ? `BLACKLIST #${String(standoff.rivalRank).padStart(2, '0')}`
-      : standoff.eventTypeLabel || 'FAIRHAVEN EVENT';
+      : standoff.eventTypeLabel || 'ROCKPORT EVENT';
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between select-none">

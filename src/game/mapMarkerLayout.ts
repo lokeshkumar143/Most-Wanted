@@ -1,4 +1,4 @@
-// Deterministic screen-space marker layout & collision registry for the Fairhaven tactical map.
+// Deterministic screen-space marker layout & collision registry for the Rockport tactical map.
 // Guarantees zero overlapping badges among START, FINISH, numbered checkpoints, corner badges,
 // POIs, street labels, rival tags, and hover Preview tooltips at every zoom level.
 //

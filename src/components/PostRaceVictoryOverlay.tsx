@@ -125,7 +125,7 @@ export const PostRaceVictoryOverlay: React.FC<PostRaceVictoryOverlayProps> = ({
       <header className="w-full h-[9vh] min-h-[54px] max-h-[82px] bg-[#06070A] border-b border-white/10 px-6 sm:px-10 flex items-center justify-between gap-4 pointer-events-auto">
         <div className="flex items-center gap-3 min-w-0 font-mono-num text-[10px] sm:text-[11px] uppercase tracking-[0.2em]">
           <span className={result.won ? 'text-[#F59E0B] font-bold' : 'text-[#E62E2D] font-bold'}>
-            {result.isBossEvent ? 'BLACKLIST BOSS SHOWDOWN' : 'FAIRHAVEN STREET SERIES'}
+            {result.isBossEvent ? 'BLACKLIST BOSS SHOWDOWN' : 'ROCKPORT STREET SERIES'}
           </span>
           <span className="text-white/25" aria-hidden="true">
             ·
@@ -136,7 +136,7 @@ export const PostRaceVictoryOverlay: React.FC<PostRaceVictoryOverlayProps> = ({
               <span className="text-white/25" aria-hidden="true">
                 ·
               </span>
-              <span className="text-[#38F2FF] font-bold shrink-0">
+              <span className="text-[#F59E0B] font-bold shrink-0">
                 LEG {result.seriesLeg}/{result.seriesTotal}
               </span>
             </>
@@ -151,7 +151,7 @@ export const PostRaceVictoryOverlay: React.FC<PostRaceVictoryOverlayProps> = ({
                 ? 'text-[#F59E0B] font-bold'
                 : inPowerSlide
                   ? 'text-[#E62E2D] font-bold'
-                  : 'text-[#38F2FF] font-bold'
+                  : 'text-[#F59E0B] font-bold'
             }
           >
             {inSlowMo
@@ -238,7 +238,7 @@ export const PostRaceVictoryOverlay: React.FC<PostRaceVictoryOverlayProps> = ({
 
             <div className="px-2.5 py-2 bg-[#07090D] border border-white/10">
               <div className="text-[9px] uppercase tracking-[0.14em] text-[#8A909E]">TOP SPEED</div>
-              <div className="mt-0.5 text-sm font-bold text-[#38F2FF]">{topSpeedText}</div>
+              <div className="mt-0.5 text-sm font-bold text-[#F59E0B]">{topSpeedText}</div>
             </div>
 
             <div className="px-2.5 py-2 bg-[#07090D] border border-white/10">
@@ -263,7 +263,7 @@ export const PostRaceVictoryOverlay: React.FC<PostRaceVictoryOverlayProps> = ({
           )}
 
           {secondaryNote && (
-            <div className="mt-2.5 pt-2.5 border-t border-white/10 font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#38F2FF]">
+            <div className="mt-2.5 pt-2.5 border-t border-white/10 font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#F59E0B]">
               {secondaryNote}
             </div>
           )}

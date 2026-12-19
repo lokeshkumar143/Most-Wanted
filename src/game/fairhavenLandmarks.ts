@@ -182,9 +182,9 @@ function findClearRoadsidePlot(
 }
 
 /**
- * Builds the complete hyper-detailed Fairhaven City landmarks & interactive world spots:
+ * Builds the complete hyper-detailed Rockport City landmarks & interactive world spots:
  * - Midtown Times Square Digital Plaza & Stepped Art Deco Skyscrapers with glowing lobbies
- * - Civic Center (City Hall + Fountain), General Hospital (ER Bay + Helipad), Fairhaven PD HQ
+ * - Civic Center (City Hall + Fountain), General Hospital (ER Bay + Helipad), Rockport PD HQ
  * - 2 Accessible 4-Story Concrete Multi-Level Parking Garages with Rooftop Billboard Jumps
  * - Historic NYC Brownstone District with fire escapes, corner stores & rooftop water towers
  * - 6 Interactive 24/7 Gas Stations & Drive-Through Auto Service Bays (N2O refill + repair)
@@ -279,7 +279,7 @@ export function buildFairhavenMetropolisLandmarks(
       nodeId: 'dt_center',
       side: 1 as const,
       height: 158,
-      title: 'FAIRHAVEN TOWER',
+      title: 'ROCKPORT TOWER',
       sub: 'FINANCIAL PLAZA · MIDTOWN',
       accent: '#f59e0b',
     },
@@ -296,7 +296,7 @@ export function buildFairhavenMetropolisLandmarks(
       side: 1 as const,
       height: 124,
       title: 'MIDTOWN EXCHANGE',
-      sub: 'TIMES PLAZA · FAIRHAVEN',
+      sub: 'TIMES PLAZA · ROCKPORT',
       accent: '#38bdf8',
     },
   ];
@@ -374,7 +374,7 @@ export function buildFairhavenMetropolisLandmarks(
     g.add(tsBoard1);
 
     const tsTex2 = getBillboardTexture(
-      i === 0 ? 'FAIRHAVEN GRAND' : i === 1 ? 'NITROUS 24/7' : 'METRO EXPRESS',
+      i === 0 ? 'ROCKPORT GRAND' : i === 1 ? 'NITROUS 24/7' : 'METRO EXPRESS',
       'MIDTOWN · LIVE LED',
       i === 0 ? '#00f0ff' : '#f59e0b',
       maxAniso,
@@ -397,7 +397,7 @@ export function buildFairhavenMetropolisLandmarks(
   // =========================================================================
   // 2. CIVIC CENTER: CITY HALL & COURTHOUSE + FOUNTAIN, GENERAL HOSPITAL & FPD HQ
   // =========================================================================
-  // 2A. Fairhaven City Hall & Courthouse with stone steps and plaza fountain
+  // 2A. Rockport City Hall & Courthouse with stone steps and plaza fountain
   {
     const plot = findClearRoadsidePlot('dt_south_stadium', 32, 54, 1, isPointInRockportWater);
     if (plot) {
@@ -466,7 +466,7 @@ export function buildFairhavenMetropolisLandmarks(
       waterJet.rotation.x = Math.PI;
       g.add(fountainRim, fountainWater, fountainSpire, waterJet);
 
-      const signTex = createFacadeSignTexture('FAIRHAVEN CITY HALL', 'CIVIC CENTER & COURTHOUSE', '#181c24', '#f59e0b', maxAniso);
+      const signTex = createFacadeSignTexture('ROCKPORT CITY HALL', 'CIVIC CENTER & COURTHOUSE', '#181c24', '#f59e0b', maxAniso);
       const signBoard = new THREE.Mesh(new THREE.BoxGeometry(16, 3.4, 0.4), new THREE.MeshBasicMaterial({ map: signTex }));
       signBoard.position.set(0, 21.4, 5.2);
       g.add(signBoard);
@@ -475,9 +475,9 @@ export function buildFairhavenMetropolisLandmarks(
     }
   }
 
-  // 2B. All 3 Fairhaven Police Stations (Central PD HQ, Harbor Precinct, Hillside Patrol Station)
+  // 2B. All 3 Rockport Police Stations (Central PD HQ, Harbor Precinct, Hillside Patrol Station)
   // Built with blue/white precinct signage, illuminated dispatch bays, rooftop comms tower,
-  // and parked Fairhaven PD patrol interceptors ready to scramble.
+  // and parked Rockport PD patrol interceptors ready to scramble.
   {
     const whiteTrimMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
@@ -637,9 +637,9 @@ export function buildFairhavenMetropolisLandmarks(
         g.add(col);
       }
 
-      // High-Contrast Illuminated FAIRHAVEN PD Facade Sign
+      // High-Contrast Illuminated ROCKPORT PD Facade Sign
       const pdTex = createFacadeSignTexture(
-        `FAIRHAVEN PD · ${station.shortName.toUpperCase()}`,
+        `ROCKPORT PD · ${station.shortName.toUpperCase()}`,
         `${station.precinctCode} · RAPID DISPATCH`,
         '#091529',
         '#38bdf8',
@@ -658,7 +658,7 @@ export function buildFairhavenMetropolisLandmarks(
       const mastBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.85, 8, 8), blueLightbarMat);
       mastBeacon.position.set(upperW * 0.32, baseH + upperH + mastH + 0.6, -5);
 
-      // 3 Parked Fairhaven PD Patrol Interceptors angled in the forecourt dispatch bays
+      // 3 Parked Rockport PD Patrol Interceptors angled in the forecourt dispatch bays
       const cruiserSlots: Array<{ x: number; z: number; yaw: number }> = [
         { x: bayOffsets[0], z: baseD * 0.5 + 3.2, yaw: 0.14 },
         { x: bayOffsets[1], z: baseD * 0.5 + 3.2, yaw: -0.14 },
@@ -695,7 +695,7 @@ export function buildFairhavenMetropolisLandmarks(
     }
   }
 
-  // 2C. Fairhaven General Hospital with Illuminated Emergency Bay & Rooftop Helipad
+  // 2C. Rockport General Hospital with Illuminated Emergency Bay & Rooftop Helipad
   {
     const plot = findClearRoadsidePlot('dt_east_hwy', 30, 52, 1, isPointInRockportWater);
     if (plot) {
@@ -727,7 +727,7 @@ export function buildFairhavenMetropolisLandmarks(
       const crossH = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.4, 0.6), redGlowMat);
       crossH.position.set(0, 26.5, 8.3);
 
-      const erTex = createFacadeSignTexture('FAIRHAVEN GENERAL', 'EMERGENCY · TRAUMA CENTER 24H', '#111827', '#ef4444', maxAniso);
+      const erTex = createFacadeSignTexture('ROCKPORT GENERAL', 'EMERGENCY · TRAUMA CENTER 24H', '#111827', '#ef4444', maxAniso);
       const erSign = new THREE.Mesh(new THREE.BoxGeometry(16, 3.2, 0.4), new THREE.MeshBasicMaterial({ map: erTex }));
       erSign.position.set(0, 8.6, 18.4);
 
@@ -986,8 +986,8 @@ export function buildFairhavenMetropolisLandmarks(
   // =========================================================================
   const stationSpecs = [
     { id: 'gas_downtown_west', nodeId: 'dt_west_hwy', name: 'Apex 24/7 Midtown Service', side: 1 as const },
-    { id: 'gas_downtown_south', nodeId: 'dt_se_corner', name: 'Fairhaven South Fuel & Repair', side: 1 as const },
-    { id: 'gas_hillside_safe', nodeId: 'rw_safehouse', name: 'Hillside Express Pit Bay', side: -1 as const },
+    { id: 'gas_downtown_south', nodeId: 'dt_se_corner', name: 'Rockport South Fuel & Repair', side: 1 as const },
+    { id: 'gas_hillside_safe', nodeId: 'rw_safehouse', name: 'Rosewood Express Pit Bay', side: -1 as const },
     { id: 'gas_east_exp', nodeId: 'rw_east_hwy', name: 'I-95 Beltway 24/7 Service', side: 1 as const },
     { id: 'gas_coastal_pier', nodeId: 'gp_pier', name: 'Bayfront Turbo Fuel & Repair', side: -1 as const },
     { id: 'gas_harbor_docks', nodeId: 'pc_docks_mid', name: 'Harbor Port 24/7 Auto Bay', side: 1 as const },
@@ -1168,7 +1168,7 @@ export function buildFairhavenMetropolisLandmarks(
     root.add(cg);
   }
 
-  // 6B. Waterfront Wooden/Concrete Piers, Marina Yachts & 2 Massive Docked Cargo Ships in Fairhaven Bay
+  // 6B. Waterfront Wooden/Concrete Piers, Marina Yachts & 2 Massive Docked Cargo Ships in Rockport Bay
   {
     const pierSeeds = [
       { x: 4350, z: 1850, yaw: -Math.PI * 0.5, isCargo: true },
@@ -1443,7 +1443,7 @@ export function buildFairhavenMetropolisLandmarks(
     const interchangeGantries: Array<{ nodeId: string; top: string; bot: string }> = [
       { nodeId: 'rw_east_hwy', top: 'INTERSTATE 95 SOUTH', bot: 'DOWNTOWN · GRAND CENTRAL  EXIT 9' },
       { nodeId: 'pc_north_jct', top: 'BAY BRIDGE · DOCKS', bot: 'CONTAINER PORT · HARBOR LOOP' },
-      { nodeId: 'gp_west_jct', top: 'FAIRHAVEN BAY BRIDGE', bot: 'COASTAL HWY · MIDTOWN TUNNEL' },
+      { nodeId: 'gp_west_jct', top: 'ROCKPORT BAY BRIDGE', bot: 'COASTAL HWY · MIDTOWN TUNNEL' },
       { nodeId: 'dt_north_entry', top: 'MIDTOWN FINANCIAL CORE', bot: 'CITY HALL · FPD HEADQUARTERS' },
     ];
 

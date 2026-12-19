@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Compass,
   Crosshair,
   Flag,
   Home,
@@ -38,7 +37,6 @@ import {
   BODY_SHOP_POS,
   BROKEN_BRIDGE_POS,
   DEALERSHIP_POS,
-  FAIRHAVEN_BILLBOARD_CONFIGS,
   FAIRHAVEN_HIDING_SHEDS,
   FAIRHAVEN_SAFEHOUSES,
   getCarSpec,
@@ -61,7 +59,6 @@ import {
   computeExactRoadRoute,
   EDGE_POLYLINES,
   extractOrderedRouteStreets,
-  FAIRHAVEN_DRIFT_ZONES,
   FAIRHAVEN_SPEED_TRAPS,
   getBiomeAt,
   getStreetNameForEdge,
@@ -104,7 +101,6 @@ interface WorldMapModalProps {
   onClose: () => void;
   onLaunchEvent: (ev: RaceEvent) => void;
   onChallengeBoss?: (rival: BlacklistRival) => void;
-  onTeleport: (x: number, z: number, label: string) => void;
   onSetGps: (x: number, z: number, label: string) => void;
   onClearGps?: () => void;
   onOpenSafehouseTab: (tab: 'garage' | 'dealership' | 'performance' | 'body' | 'blacklist') => void;
@@ -181,7 +177,6 @@ export function WorldMapModal({
   onClose,
   onLaunchEvent,
   onChallengeBoss,
-  onTeleport,
   onSetGps,
   onClearGps,
   onOpenSafehouseTab,
@@ -206,16 +201,18 @@ export function WorldMapModal({
         (e) =>
           !e.isBossEvent &&
           !e.isPrologueRazor &&
+          ALL_RACE_CATEGORIES.includes(e.type) &&
           e.unlockRank >= Math.max(1, career.currentTargetRank - 2),
       ),
     [career.currentTargetRank],
   );
   const [eventTypeFilter, setEventTypeFilter] = useState<'all' | RaceEvent['type']>('all');
   const filteredEvents = useMemo(
-    () =>
-      eventTypeFilter === 'all'
+    () => {
+      return eventTypeFilter === 'all'
         ? availableEvents
-        : availableEvents.filter((e) => e.type === eventTypeFilter),
+        : availableEvents.filter((e) => e.type === eventTypeFilter);
+    },
     [availableEvents, eventTypeFilter],
   );
 
@@ -236,12 +233,98 @@ export function WorldMapModal({
   const [navPlaying, setNavPlaying] = useState(true);
   const [navFollowTarget, setNavFollowTarget] = useState<'route' | 'car'>('route');
 
-  // Cached real-world Fairhaven cartography + live Day / Golden Hour / Night theme palette synced to city clock
+  // Cached real-world Rockport cartography + live Day / Golden Hour / Night theme palette synced to city clock
   const cartography = useMemo(() => getFairhavenCartographyData(), []);
   const liveTimeOfDay = hud?.weather?.timeOfDay ?? 13.5;
   const quantizedTimeOfDay = Math.round(liveTimeOfDay * 60) / 60;
   const mapPalette = useMemo(
-    () => resolveMapThemePalette(mapThemeMode, quantizedTimeOfDay),
+    () => {
+      const live = resolveMapThemePalette(mapThemeMode, quantizedTimeOfDay);
+      // MW 2005's map reads as a dark monochrome street atlas; reserve color for
+      // events, the player arrow, and the active GPS route.
+      return {
+        ...live,
+        oceanBg: '#07111B',
+        landBase: '#181C22',
+        districtHillside: '#1A1E24',
+        districtDowntown: '#20242A',
+        districtCoastal: '#1B2026',
+        districtDocks: '#22262C',
+        waterfrontApron: '#292E34',
+        waterfrontBorder: '#3A4149',
+        waterDeep: '#07111B',
+        waterMid: '#0B1924',
+        waterShallow: '#10212C',
+        waterShoreline: '#42515E',
+        riverCore: '#091722',
+        pierFill: '#262D34',
+        pierBorder: '#49525C',
+        parkFill: '#202722',
+        parkAltFill: '#1B231F',
+        parkBorder: '#343E38',
+        contourMajor: 'rgba(190, 198, 205, 0.12)',
+        contourMinor: 'rgba(190, 198, 205, 0.06)',
+        contourShade: 'rgba(0, 0, 0, 0.16)',
+        gridLine: 'rgba(190, 198, 205, 0.035)',
+        blockFill: '#252A30',
+        blockBorder: '#353B42',
+        towerRoof: '#343A40',
+        towerWall: '#272D33',
+        towerShade: '#1B2026',
+        towerRim: 'rgba(210, 216, 221, 0.18)',
+        civicRoof: '#383E44',
+        civicWall: '#292F35',
+        civicShade: '#1D2228',
+        civicRim: 'rgba(190, 198, 205, 0.18)',
+        warehouseRoof: '#30363C',
+        warehouseWall: '#242A30',
+        warehouseShade: '#191E24',
+        warehouseRim: 'rgba(190, 198, 205, 0.14)',
+        residentialRoof: '#2D3339',
+        residentialWall: '#22282E',
+        residentialShade: '#171C22',
+        residentialRim: 'rgba(190, 198, 205, 0.12)',
+        localCasing: '#11161C',
+        localDeck: '#626A72',
+        localCenterline: 'rgba(235, 238, 240, 0.22)',
+        avenueCasing: '#11161C',
+        avenueDeck: '#9299A0',
+        avenueCenterline: 'rgba(245, 246, 247, 0.42)',
+        industrialDeck: '#737A81',
+        highwayCasing: '#11161C',
+        highwayBorder: '#515961',
+        highwayDeck: '#B5BBC0',
+        highwayMedian: '#4D555D',
+        highwayHighlight: '#E6E9EB',
+        shortcutCasing: '#10151B',
+        shortcutDeck: '#7B838A',
+        bridgeTruss: '#78818A',
+        bridgeDeck: '#92999F',
+        bridgeHighwayDeck: '#B5BBC0',
+        tunnelDeck: 'rgba(93, 103, 112, 0.84)',
+        tunnelDash: '#AEB5BA',
+        tunnelPortalStroke: '#7B858D',
+        basementStroke: '#A0A7AD',
+        railCore: '#737B83',
+        junctionFill: '#31373E',
+        routeColor: '#D92D20',
+        routeGlow: 'rgba(217, 45, 32, 0.22)',
+        routeCasing: '#2A1717',
+        routeCore: '#F04438',
+        labelHalo: 'rgba(7, 11, 18, 0.94)',
+        districtText: '#E4E7EA',
+        districtSubText: '#9AA2AA',
+        waterLabelText: '#8294A1',
+        highwayLabelText: '#E4E7EA',
+        bridgeLabelText: '#C2C8CD',
+        tunnelLabelText: '#B2BAC1',
+        streetLabelText: '#D1D5D9',
+        landmarkLabelText: '#F3F4F5',
+        playerGlow: 'rgba(245, 158, 11, 0.22)',
+        playerStroke: '#F59E0B',
+        playerFill: '#F8FAFC',
+      };
+    },
     [mapThemeMode, quantizedTimeOfDay],
   );
 
@@ -271,11 +354,11 @@ export function WorldMapModal({
   const allStreets = useMemo(() => {
     const biomeLabel = (b: string) =>
       b === 'rosewood'
-        ? 'Hillside Switchbacks'
+        ? 'Rosewood'
         : b === 'graypoint'
-          ? 'Coastal Highway'
+          ? 'Gray Point'
           : b === 'camden'
-            ? 'Industrial Docks'
+            ? 'Point Camden'
             : 'Downtown High-Rises';
 
     const byName = new Map<
@@ -345,7 +428,7 @@ export function WorldMapModal({
     [allStreets, selectedStreetName],
   );
 
-  // Interactive Route Tracing mode (road-snapped Dijkstra on Fairhaven, freeform on uploaded map images)
+  // Interactive Route Tracing mode (road-snapped Dijkstra on Rockport, freeform on uploaded map images)
   const [traceMode, setTraceMode] = useState(false);
   const [tracePoints, setTracePoints] = useState<Array<{ x: number; z: number }>>([]);
   const [traceLoop, setTraceLoop] = useState(true);
@@ -522,8 +605,8 @@ export function WorldMapModal({
           id: sh.id,
           name: sh.name,
           subtitle: unlocked
-            ? `${sh.subtitle} · Fast Travel Ready`
-            : `${sh.subtitle} · Drive inside once to unlock Fast Travel`,
+            ? `${sh.subtitle} · GPS destination`
+            : `${sh.subtitle} · Visit to unlock garage access`,
           category: 'safehouse',
           district: sh.districtName,
           x: sh.x,
@@ -560,7 +643,7 @@ export function WorldMapModal({
     () => [
       {
         id: 'dealership',
-        name: 'Fairhaven Car Lot',
+        name: 'Rockport Car Lot',
         subtitle: 'Vehicle Showroom & Purchases',
         category: 'shop',
         district: 'Downtown High-Rises',
@@ -576,12 +659,12 @@ export function WorldMapModal({
         name: 'Coastal Performance Lab',
         subtitle: 'Engine, Turbo, Nitrous & Tires',
         category: 'shop',
-        district: 'Coastal Highway',
+        district: 'Gray Point',
         x: PERF_SHOP_POS.x,
         z: PERF_SHOP_POS.z,
         roadX: PERF_SHOP_POS.x,
         roadZ: PERF_SHOP_POS.z,
-        color: '#ff007f',
+        color: '#F59E0B',
         tab: 'performance',
       },
       {
@@ -589,7 +672,7 @@ export function WorldMapModal({
         name: 'Freight Yard Body Shop',
         subtitle: 'Paint, Vinyls, Rims & Heat Reduction',
         category: 'shop',
-        district: 'Industrial Docks',
+        district: 'Point Camden',
         x: BODY_SHOP_POS.x,
         z: BODY_SHOP_POS.z,
         roadX: BODY_SHOP_POS.x,
@@ -671,32 +754,25 @@ export function WorldMapModal({
     [],
   );
 
-  const driftZonePlaces: SelectedPlace[] = useMemo(
-    () =>
-      FAIRHAVEN_DRIFT_ZONES.map((dz) => ({
-        id: dz.id,
-        name: dz.name,
-        subtitle: `Drift Zone · Target ${dz.targetScore.toLocaleString()} PTS · +$${dz.cashReward.toLocaleString()}`,
-        category: 'driftzone',
-        district: dz.districtLabel,
-        x: dz.x,
-        z: dz.z,
-        roadX: dz.x,
-        roadZ: dz.z,
-        color: '#F59E0B',
-      })),
-    [],
-  );
-
   const billboardPlaces: SelectedPlace[] = useMemo(() => {
-    return FAIRHAVEN_BILLBOARD_CONFIGS
+    const specs: Array<{ id: string; nodeId: string; name: string; district: string }> = [
+      { id: 'bb_grand_ave', nodeId: 'dt_skyline_w', name: 'Grand Ave Construction Jump', district: 'Downtown High-Rises' },
+      { id: 'bb_beltway_east', nodeId: 'dt_se_corner', name: 'I-95 Beltway Overpass Jump', district: 'Interstate 95 Beltway' },
+      { id: 'bb_harbor_crane', nodeId: 'pc_harbor_w', name: 'Harborfront Freight Jump', district: 'Point Camden' },
+      { id: 'bb_coastal_bay', nodeId: 'pc_coast_e', name: 'Bayfront Promenade Jump', district: 'Gray Point' },
+      { id: 'bb_observatory', nodeId: 'rw_north_ring', name: 'Observatory Overlook Jump', district: 'Observatory Hills' },
+      { id: 'bb_canyon_ridge', nodeId: 'gp_cliff_loop', name: 'Canyon Switchback Jump', district: 'Canyon Switchbacks' },
+      { id: 'bb_midtown_deck', nodeId: 'rw_east_hwy', name: 'Midtown Parking Deck Jump', district: 'Observatory Hills' },
+      { id: 'bb_stadium_plaza', nodeId: 'dt_south_stadium', name: 'Financial Plaza Jump', district: 'Downtown High-Rises' },
+    ];
+    return specs
       .filter((s) => !!NODE_BY_ID[s.nodeId])
       .map((s) => {
         const n = NODE_BY_ID[s.nodeId];
         return {
           id: s.id,
-          name: s.label,
-          subtitle: 'Smashable Fairhaven Billboard Jump · +$3,500 · +2,500 BTY',
+          name: s.name,
+          subtitle: 'Smashable Rockport Billboard Jump · +$3,500 · +2,500 BTY',
           category: 'billboard' as const,
           district: s.district,
           x: n.x,
@@ -711,15 +787,15 @@ export function WorldMapModal({
   const brokenBridgePlace: SelectedPlace = useMemo(
     () => ({
       id: 'old_broken_bridge',
-      name: 'Old Fairhaven Bridge',
+      name: 'Old Rockport Bridge',
       subtitle: 'Final Escape Jump · Opens After Defeating Razor',
       category: 'bridge',
-      district: 'Hillside Switchbacks',
+      district: 'Rosewood',
       x: BROKEN_BRIDGE_POS.x,
       z: BROKEN_BRIDGE_POS.z,
       roadX: NODE_BY_ID.rw_west_jct.x,
       roadZ: NODE_BY_ID.rw_west_jct.z,
-      color: '#ff007f',
+      color: '#F59E0B',
     }),
     [],
   );
@@ -727,49 +803,49 @@ export function WorldMapModal({
   const districts = useMemo(
     () => [
       {
-        name: 'Hillside Switchbacks',
+        name: 'Rosewood',
         sub: 'Safehouse & Skyline Terrace',
         x: NODE_BY_ID.rw_safehouse.x,
         z: NODE_BY_ID.rw_safehouse.z,
       },
       {
-        name: 'Metro Rail Viaduct',
-        sub: 'Fairhaven Metro & Overpasses',
+        name: 'Downtown Rockport',
+        sub: 'Metro Rail & Overpasses',
         x: NODE_BY_ID.rw_ne_loop.x,
         z: NODE_BY_ID.rw_ne_loop.z,
       },
       {
-        name: 'Coastal Cliffside',
+        name: 'Gray Point',
         sub: 'Oceanfront Sweep & Lighthouse',
         x: NODE_BY_ID.gp_lighthouse_ne.x,
         z: NODE_BY_ID.gp_lighthouse_ne.z,
       },
       {
-        name: 'Summit Tunnel Bore',
-        sub: 'Hillside Canyon Tunnel',
+        name: 'Rosewood Ridge',
+        sub: 'Canyon Tunnel & Observatory',
         x: NODE_BY_ID.gp_canyon_n.x,
         z: NODE_BY_ID.gp_canyon_n.z,
       },
       {
-        name: 'Bayfront Causeway',
+        name: 'Camden Beach',
         sub: 'Suspension Bridge & Promenade',
         x: NODE_BY_ID.pc_beach_e.x,
         z: NODE_BY_ID.pc_beach_e.z,
       },
       {
-        name: 'Industrial Docks',
+        name: 'Point Camden',
         sub: 'Freight Yard & Harbor Tunnel',
         x: NODE_BY_ID.pc_port_se.x,
         z: NODE_BY_ID.pc_port_se.z,
       },
       {
-        name: 'Downtown Financial',
+        name: 'Downtown Rockport',
         sub: 'High-Rise Towers & Chicanes',
         x: NODE_BY_ID.dt_center.x,
         z: NODE_BY_ID.dt_center.z,
       },
       {
-        name: 'South Harbor Marina',
+        name: 'Point Camden Harbor',
         sub: 'Expressway & Underground Vault',
         x: NODE_BY_ID.dt_south_stadium.x,
         z: NODE_BY_ID.dt_south_stadium.z,
@@ -1011,7 +1087,6 @@ export function WorldMapModal({
     policeStationPlaces,
     landmarkPlaces,
     speedTrapPlaces,
-    driftZonePlaces,
     brokenBridgePlace,
     liveAccidents,
     career,
@@ -1058,7 +1133,6 @@ export function WorldMapModal({
     policeStationPlaces,
     landmarkPlaces,
     speedTrapPlaces,
-    driftZonePlaces,
     brokenBridgePlace,
     liveAccidents,
     career,
@@ -1325,8 +1399,7 @@ export function WorldMapModal({
         policeStationPlaces,
         landmarkPlaces,
         speedTrapPlaces,
-        driftZonePlaces,
-        brokenBridgePlace,
+            brokenBridgePlace,
         liveAccidents,
         career,
         hud,
@@ -1438,8 +1511,8 @@ export function WorldMapModal({
 
       // Determine active projection:
       // - 'top2d' (or customTrack in 'top2d'/'street'): Crisp orthographic 2D cartography
-      // - 'street' (Fairhaven): 45° Tilted 2.5D Perspective Urban View (North-Up, drag & zoom)
-      // - 'nav3d' (Fairhaven): 45° Tilted 2.5D Forward GPS Navigation (Heading-Up, turn-by-turn)
+      // - 'street' (Rockport): 45° Tilted 2.5D Perspective Urban View (North-Up, drag & zoom)
+      // - 'nav3d' (Rockport): 45° Tilted 2.5D Forward GPS Navigation (Heading-Up, turn-by-turn)
       const isTilted25D = !customTrack && (cameraView === 'street' || cameraView === 'nav3d');
       let pxPerMeter = basePxPerMeter * camZoom;
       let perspParams: Perspective25DParams | null = null;
@@ -1631,12 +1704,12 @@ export function WorldMapModal({
         ];
       };
 
-      // Synchronized coastal ocean backdrop (seamlessly matches Fairhaven's live Day / Golden Hour / Night palette)
+      // Synchronized coastal ocean backdrop (seamlessly matches Rockport's live Day / Golden Hour / Night palette)
       ctx.fillStyle = customTrack ? '#070B12' : mapPalette.oceanBg;
       ctx.fillRect(0, 0, w, h);
 
       // ────────────────────────────────────────────────────────────────────────
-      // LAYER 1: FULL-COLOR BASE CARTOGRAPHY (Uploaded Custom Map OR Day/Sunset/Night Fairhaven City)
+      // LAYER 1: FULL-COLOR BASE CARTOGRAPHY (Uploaded Custom Map OR Day/Sunset/Night Rockport City)
       // ────────────────────────────────────────────────────────────────────────
       if (customTrack) {
         ctx.save();
@@ -1701,7 +1774,7 @@ export function WorldMapModal({
         }
         ctx.restore();
       } else {
-        // 1A. Fairhaven Landmass Base Plate + Natural District Land Tones
+        // 1A. Rockport Landmass Base Plate + Natural District Land Tones
         const landCorners = [
           { x: -halfWorld, z: -halfWorld },
           { x: halfWorld, z: -halfWorld },
@@ -1818,7 +1891,7 @@ export function WorldMapModal({
           ctx.lineWidth = 1.1;
           ctx.stroke();
         }
-        // Primary Fairhaven Bay & East Ocean (Sapphire Day / Deep Teal Sunset / Midnight Navy Night)
+        // Primary Rockport Bay & East Ocean (Sapphire Day / Deep Teal Sunset / Midnight Navy Night)
         if (tracePolygon(cartography.coastPolygon)) {
           ctx.fillStyle = mapPalette.waterMid;
           ctx.fill();
@@ -1880,7 +1953,7 @@ export function WorldMapModal({
           ctx.fill();
         }
 
-        // Fairhaven River Channel (bridges visibly span across this river & bay water)
+        // Rockport River Channel (bridges visibly span across this river & bay water)
         if (tracePolyline(cartography.riverPoints, false)) {
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
@@ -1896,7 +1969,7 @@ export function WorldMapModal({
           ctx.stroke();
         }
 
-        // Concrete Harbor Shipping Piers jutting out into Fairhaven Bay & Harbor
+        // Concrete Harbor Shipping Piers jutting out into Rockport Bay & Harbor
         for (const pier of cartography.harborPiers) {
           const corners = makeRectCorners(pier.x, pier.z, pier.w, pier.d, pier.rot);
           if (tracePolygon(corners)) {
@@ -2034,7 +2107,7 @@ export function WorldMapModal({
           }
         }
 
-        // 2D. Active Metro & Freight Rail Tracks (all 3 Fairhaven metro rail loops as crisp light dashed loops)
+        // 2D. Active Metro & Freight Rail Tracks (all 3 Rockport metro rail loops as crisp light dashed loops)
         ctx.save();
         ctx.lineCap = 'butt';
         ctx.lineJoin = 'round';
@@ -2335,7 +2408,7 @@ export function WorldMapModal({
           }
         }
         ctx.restore();
-        // Crisp framed square outline enclosing the 10 x 10 km Fairhaven map area
+        // Crisp framed square outline enclosing the 10 x 10 km Rockport map area
         if (
           tracePolygon([
             { x: -halfWorld, z: -halfWorld },
@@ -2479,7 +2552,7 @@ export function WorldMapModal({
         ctx.restore();
       }
 
-      // Live custom-trace draft polyline when Trace Route mode is enabled (road-following Dijkstra on Fairhaven!)
+      // Live custom-trace draft polyline when Trace Route mode is enabled (road-following Dijkstra on Rockport!)
       if (traceMode && tracePoints.length > 0) {
         const draftPts =
           tracedRoadRoute && tracedRoadRoute.routePoints.length >= 2
@@ -2497,7 +2570,7 @@ export function WorldMapModal({
           ctx.lineJoin = 'round';
           ctx.stroke();
 
-          ctx.strokeStyle = '#ff007f';
+          ctx.strokeStyle = '#F59E0B';
           ctx.lineWidth = Math.max(4.4, 42 * pxPerMeter);
           ctx.setLineDash([8, 5]);
           ctx.stroke();
@@ -2610,11 +2683,11 @@ export function WorldMapModal({
         const districtAlpha = Math.max(0, Math.min(1, 1 - (effectiveZoom - 1.45) / 0.85));
         if (districtAlpha > 0.06) {
           const districtLabels: Array<{ name: string; sub: string; u: number; v: number; isWater?: boolean }> = [
-            { name: 'HILLSIDE', sub: 'SWITCHBACKS & OBSERVATORY', u: 0.25, v: 0.21 },
-            { name: 'COASTAL HWY', sub: 'CANYON & BAY CLIFFS', u: 0.74, v: 0.22 },
-            { name: 'DOWNTOWN', sub: 'FINANCIAL HIGH-RISES', u: 0.27, v: 0.76 },
-            { name: 'FREIGHT DOCKS', sub: 'CONTAINER YARD', u: 0.78, v: 0.72 },
-            { name: 'FAIRHAVEN BAY', sub: 'HARBOR CHANNEL', u: 0.94, v: 0.44, isWater: true },
+            { name: 'ROSEWOOD', sub: 'HILLS & SUBURBS', u: 0.25, v: 0.21 },
+            { name: 'GRAY POINT', sub: 'COASTAL HIGHWAY', u: 0.74, v: 0.22 },
+            { name: 'DOWNTOWN ROCKPORT', sub: 'CITY CENTER', u: 0.27, v: 0.76 },
+            { name: 'POINT CAMDEN', sub: 'DOCKS & INDUSTRIAL', u: 0.78, v: 0.72 },
+            { name: 'ROCKPORT BAY', sub: 'HARBOR CHANNEL', u: 0.94, v: 0.44, isWater: true },
           ];
           ctx.save();
           ctx.textAlign = 'center';
@@ -2627,16 +2700,6 @@ export function WorldMapModal({
             ctx.font = dl.isWater
               ? 'italic 700 10.5px ui-sans-serif, system-ui, sans-serif'
               : '800 12px ui-sans-serif, system-ui, sans-serif';
-            const tw = Math.max(ctx.measureText(dl.name).width, 76);
-            const box: ScreenBox = {
-              x0: sp.sx - tw * 0.5 - 6,
-              y0: sp.sy - 10,
-              x1: sp.sx + tw * 0.5 + 6,
-              y1: sp.sy + 20,
-            };
-            if (!canPlaceBox(placedBoxes, box)) continue;
-            placedBoxes.push(box);
-
             ctx.globalAlpha = districtAlpha;
             ctx.lineWidth = 3.4;
             ctx.strokeStyle = mapPalette.labelHalo;
@@ -2768,7 +2831,7 @@ export function WorldMapModal({
           ctx.restore();
         }
 
-        // 5E. Grand Central Railway Station, Fairhaven PD Precinct, Fairhaven General Hospital & Live Moving Trains
+        // 5E. Grand Central Railway Station, Rockport PD Precinct, Rockport General Hospital & Live Moving Trains
         {
           // Distinct civic POI badges for Station, Police Precinct & General Hospital
           for (const slm of cartography.specialLandmarks) {
@@ -2891,7 +2954,7 @@ export function WorldMapModal({
           return false;
         };
 
-        // 5G-0. Fairhaven Police Stations (Distinct Blue/White Police Shield Pins · FAIRHAVEN PD)
+        // 5G-0. Rockport Police Stations (Distinct Blue/White Police Shield Pins · ROCKPORT PD)
         for (const pd of policeStationPlaces) {
           const { sx, sy, visible } = screenOf(pd.x, pd.z);
           if (!visible || sx < -32 || sx > w + 32 || sy < -32 || sy > h + 32) continue;
@@ -2938,8 +3001,8 @@ export function WorldMapModal({
           ctx.fillText('PD', 0, 1.5);
           ctx.restore();
 
-          // FAIRHAVEN PD Label
-          const pdLabel = effectiveZoom >= 1.45 || isSel ? `FAIRHAVEN PD · ${pd.name.replace('Fairhaven ', '').toUpperCase()}` : 'FAIRHAVEN PD';
+          // ROCKPORT PD Label
+          const pdLabel = effectiveZoom >= 1.45 || isSel ? `ROCKPORT PD · ${pd.name.replace('Rockport ', '').toUpperCase()}` : 'ROCKPORT PD';
           ctx.save();
           ctx.font = '800 8.5px ui-monospace, SFMono-Regular, monospace';
           const tw = ctx.measureText(pdLabel).width;
@@ -3119,7 +3182,7 @@ export function WorldMapModal({
           ctx.arc(0, 0, 2.9, 0, Math.PI * 2);
           ctx.fill();
 
-          const shortName = sh.name.replace('Fairhaven ', '');
+          const shortName = sh.name.replace('Rockport ', '');
           ctx.font = '800 9px ui-sans-serif, system-ui, sans-serif';
           const tw = ctx.measureText(shortName).width;
           const lblBox: ScreenBox = {
@@ -3169,7 +3232,7 @@ export function WorldMapModal({
           }
         }
 
-        // 5I. Fairhaven Speed Traps (Crimson Radar Diamonds)
+        // 5I. Rockport Speed Traps (Crimson Radar Diamonds)
         for (const stPlace of speedTrapPlaces) {
           const { sx, sy, visible } = screenOf(stPlace.x, stPlace.z);
           if (!visible || sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
@@ -3208,54 +3271,6 @@ export function WorldMapModal({
                 ? isLightMap ? '#047857' : '#6EE7B7'
                 : isLightMap ? '#B91C1C' : '#FCA5A5';
               ctx.fillText(stPlace.name, sx, sy - 12);
-            }
-            ctx.restore();
-          }
-        }
-
-        // 5J. Fairhaven Drift Zones (Amber Dashed Rings)
-        for (const dz of driftZonePlaces) {
-          const { sx, sy, visible } = screenOf(dz.x, dz.z);
-          if (!visible || sx < -28 || sx > w + 28 || sy < -28 || sy > h + 28) continue;
-          const isSel = selectedPlace?.id === dz.id;
-          if (!isSel && overlapsRouteMarker(sx, sy, 8, 3)) continue;
-          const cleared = (career.driftZonesCleared ?? []).includes(dz.id);
-          ctx.save();
-          ctx.translate(sx, sy);
-          ctx.beginPath();
-          ctx.arc(0, 0, isSel ? 8.5 : 6.4, 0, Math.PI * 2);
-          ctx.fillStyle = cleared ? 'rgba(16, 185, 129, 0.22)' : 'rgba(245, 158, 11, 0.22)';
-          ctx.fill();
-          ctx.strokeStyle = isSel ? '#2563EB' : cleared ? '#059669' : '#D97706';
-          ctx.lineWidth = isSel ? 2.1 : 1.6;
-          ctx.setLineDash([3.2, 2.4]);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.beginPath();
-          ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
-          ctx.fillStyle = cleared ? '#059669' : '#D97706';
-          ctx.fill();
-          ctx.restore();
-          if (effectiveZoom >= 1.8 || isSel) {
-            ctx.save();
-            ctx.font = '700 8.5px ui-sans-serif, system-ui, sans-serif';
-            const tw = ctx.measureText(dz.name).width;
-            const box: ScreenBox = {
-              x0: sx - tw * 0.5 - 4,
-              y0: sy - 21,
-              x1: sx + tw * 0.5 + 4,
-              y1: sy - 8,
-            };
-            if (isSel || canPlaceBox(placedBoxes, box)) {
-              placedBoxes.push(box);
-              ctx.lineWidth = 3;
-              ctx.strokeStyle = mapPalette.labelHalo;
-              ctx.textAlign = 'center';
-              ctx.strokeText(dz.name, sx, sy - 13);
-              ctx.fillStyle = cleared
-                ? isLightMap ? '#047857' : '#6EE7B7'
-                : isLightMap ? '#B45309' : '#FCD34D';
-              ctx.fillText(dz.name, sx, sy - 13);
             }
             ctx.restore();
           }
@@ -3498,7 +3513,7 @@ export function WorldMapModal({
         }
       }
 
-      // Active GPS Target Pin (in Fairhaven Free Roam)
+      // Active GPS Target Pin (in Rockport Free Roam)
       if (!customTrack && hud?.gpsTarget && !hud.race) {
         const { sx, sy, visible } = screenOf(hud.gpsTarget.x, hud.gpsTarget.z);
         if (visible) {
@@ -3726,7 +3741,7 @@ export function WorldMapModal({
         if (hp.visible && hp.sx >= 10 && hp.sx <= w - 10 && hp.sy >= 10 && hp.sy <= h - 10) {
           const distLabel = `${(routeHover.distM / 1000).toFixed(2)} km`;
           const titleLine = `Preview · ${distLabel}`;
-          const subLine = routeHover.streetName || 'Fairhaven Route';
+          const subLine = routeHover.streetName || 'Rockport Route';
           ctx.save();
           ctx.font = '800 9.5px ui-sans-serif, system-ui, sans-serif';
           const tw1 = ctx.measureText(titleLine).width;
@@ -3753,7 +3768,7 @@ export function WorldMapModal({
           ctx.beginPath();
           ctx.arc(hp.sx, hp.sy, 4.5, 0, Math.PI * 2);
           ctx.fillStyle = '#FFFFFF';
-          ctx.strokeStyle = '#00F0FF';
+          ctx.strokeStyle = '#F59E0B';
           ctx.lineWidth = 2;
           ctx.fill();
           ctx.stroke();
@@ -3769,7 +3784,7 @@ export function WorldMapModal({
             const x0 = placedTip.sx - boxW * 0.5;
             const y0 = placedTip.sy - boxH * 0.5;
             ctx.fillStyle = 'rgba(7, 13, 25, 0.96)';
-            ctx.strokeStyle = '#00F0FF';
+            ctx.strokeStyle = '#F59E0B';
             ctx.lineWidth = 1.3;
             ctx.beginPath();
             ctx.roundRect(x0, y0, boxW, boxH, 6);
@@ -3779,7 +3794,7 @@ export function WorldMapModal({
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.font = '800 9.5px ui-sans-serif, system-ui, sans-serif';
-            ctx.fillStyle = '#67F6FF';
+            ctx.fillStyle = '#FCD34D';
             ctx.fillText(titleLine, placedTip.sx, y0 + 11);
             ctx.font = '600 8.5px ui-monospace, SFMono-Regular, monospace';
             ctx.fillStyle = '#E2E8F0';
@@ -3883,7 +3898,7 @@ export function WorldMapModal({
       return;
     }
 
-    // Hover hit test on active Blacklist Boss Gate, events, shops, landmarks, speed traps & drift zones
+    // Hover hit test on active Blacklist Boss Gate, events, shops, landmarks & speed traps
     if (activeBossRival && activeBossEvent && activeBossProg) {
       const bPt = (activeBossEvent.routePoints ?? activeBossEvent.waypoints)[0];
       if (bPt) {
@@ -3908,7 +3923,7 @@ export function WorldMapModal({
     for (const pd of policeStationPlaces) {
       const s = tf.worldToScreen(pd.x, pd.z);
       if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 16) {
-        setHoveredLabel(`FAIRHAVEN PD · ${pd.name}`);
+        setHoveredLabel(`ROCKPORT PD · ${pd.name}`);
         return;
       }
     }
@@ -3947,25 +3962,18 @@ export function WorldMapModal({
         return;
       }
     }
-    for (const dz of driftZonePlaces) {
-      const s = tf.worldToScreen(dz.x, dz.z);
-      if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 13) {
-        setHoveredLabel(`Drift Zone · ${dz.name}`);
-        return;
-      }
-    }
-    // Live Street Name Hover Readout over any Fairhaven street, highway, bridge, or tunnel!
+    // Live Street Name Hover Readout over any Rockport street, highway, bridge, or tunnel!
     const wHover = tf.screenToWorld(lx, ly);
     const roadHit = projectOntoRoadNetwork(wHover.x, wHover.z, true);
     if (roadHit.dist < Math.max(95, 220 / camZoom)) {
       const b = getBiomeAt(wHover.x, wHover.z);
       const bName =
         b === 'rosewood'
-          ? 'Hillside Switchbacks'
+          ? 'Rosewood'
           : b === 'graypoint'
-            ? 'Coastal Highway'
+            ? 'Gray Point'
             : b === 'camden'
-              ? 'Industrial Docks'
+              ? 'Point Camden'
               : 'Downtown High-Rises';
       const streetLabel = getStreetNameForEdge(roadHit.edgeId);
       setHoveredLabel(`${streetLabel} · ${bName}`);
@@ -3984,7 +3992,7 @@ export function WorldMapModal({
     const tf = getMapTransform(canvasSize.w, canvasSize.h);
     const worldPt = tf.screenToWorld(lx, ly);
 
-    // 1. Trace Route mode: snap to nearest open Fairhaven road (never closed escape bridge!) and connect via Dijkstra
+    // 1. Trace Route mode: snap to nearest open Rockport road (never closed escape bridge!) and connect via Dijkstra
     if (traceMode) {
       if (!customTrack?.imageUrl) {
         const snap = projectOntoRoadNetwork(worldPt.x, worldPt.z, false);
@@ -4027,7 +4035,7 @@ export function WorldMapModal({
       }
     }
 
-    // 2.4 Hit test Fairhaven Police Stations
+    // 2.4 Hit test Rockport Police Stations
     for (const pd of policeStationPlaces) {
       const s = tf.worldToScreen(pd.x, pd.z);
       if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 16) {
@@ -4065,8 +4073,8 @@ export function WorldMapModal({
       }
     }
 
-    // 4. Hit test Landmarks, Speed Traps, Drift Zones & Old Bridge
-    for (const lm of [...speedTrapPlaces, ...driftZonePlaces, ...landmarkPlaces, brokenBridgePlace]) {
+    // 4. Hit test Landmarks, Speed Traps & Old Bridge
+    for (const lm of [...speedTrapPlaces, ...landmarkPlaces, brokenBridgePlace]) {
       const s = tf.worldToScreen(lm.x, lm.z);
       if (s.visible && Math.hypot(s.sx - lx, s.sy - ly) <= 13) {
         setSelectedPlace(lm);
@@ -4178,24 +4186,24 @@ export function WorldMapModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#03050a]/88"
+      className="fixed inset-0 z-50 flex items-center justify-center p-1 sm:p-3 bg-black/90"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="relative w-[min(97vw,1360px)] h-[min(94vh,880px)] rounded-2xl bg-[#070b12] border border-[#00f0ff]/45 shadow-[0_0_55px_rgba(0,240,255,0.16)] flex flex-col overflow-hidden">
+      <div className="relative w-[min(99vw,1440px)] h-[min(98vh,940px)] rounded-none bg-[#0B0C0E] border border-white/20 shadow-[0_0_55px_rgba(0,0,0,0.65)] flex flex-col overflow-hidden">
         {/* TOP MODAL HEADER */}
         <header className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 bg-[#0a101b] border-b border-slate-800/90">
           <div className="flex items-center gap-3 min-w-0">
             <GameEmblem size={32} />
             <div className="min-w-0">
               <h2 className="font-display italic font-extrabold text-lg sm:text-xl tracking-wide text-white uppercase leading-none truncate">
-                Redline <span className="text-[#ff2e4c]">·</span> Fairhaven City Map
+                ROCKPORT <span className="text-[#F59E0B]">/</span> WORLD MAP
               </h2>
               <p className="text-[11px] font-mono-num text-slate-400 mt-0.5 truncate">
                 {customTrack
                   ? `Custom Track · ${customTrack.name} · ${activeRouteLengthKm} km`
-                  : `${hud?.districtName ?? 'Hillside Switchbacks'} · ${hud?.streetName ?? 'Fairhaven Blvd'} · 10 × 10 km`}
+                  : `${hud?.districtName ?? 'Rosewood'} · ${hud?.streetName ?? 'Rockport Blvd'} · 10 × 10 km`}
               </p>
             </div>
           </div>
@@ -4216,10 +4224,10 @@ export function WorldMapModal({
             {onUploadMap && (
               <button
                 onClick={() => fileInputRef.current?.click()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#140a1a] border border-[#ff007f]/65 hover:border-[#ff007f] transition-colors cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-none text-xs font-semibold text-white bg-[#140a1a] border border-[#F59E0B]/65 hover:border-[#F59E0B] transition-colors cursor-pointer whitespace-nowrap"
                 title="Upload a custom map image (PNG/JPG) or route file (GPX, KML, GeoJSON, JSON)"
               >
-                <Upload className="w-3.5 h-3.5 text-[#ff007f]" />
+                <Upload className="w-3.5 h-3.5 text-[#F59E0B]" />
                 <span>Upload Map</span>
               </button>
             )}
@@ -4231,16 +4239,16 @@ export function WorldMapModal({
                   setTracePoints([]);
                   onResetCustomMap();
                 }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-200 bg-[#0d1422] border border-slate-700 hover:border-slate-500 transition-colors cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-none text-xs font-semibold text-slate-200 bg-[#0d1422] border border-slate-700 hover:border-slate-500 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-slate-300" />
-                <span>Fairhaven</span>
+                <span>Rockport</span>
               </button>
             )}
 
             <button
               onClick={onClose}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold text-[#050810] bg-[#00f0ff] hover:bg-[#5ef7ff] transition-colors cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-none text-xs font-bold text-[#050810] bg-[#F59E0B] hover:bg-[#FCD34D] transition-colors cursor-pointer whitespace-nowrap"
             >
               <span>{closeLabel}</span>
               <X className="w-3.5 h-3.5" />
@@ -4250,18 +4258,18 @@ export function WorldMapModal({
 
         {/* UPLOAD ERROR BAR (if file could not be parsed) */}
         {uploadError && (
-          <div className="shrink-0 flex items-center gap-2 px-4 py-2 bg-[#230b14] border-b border-[#ff007f]/50 text-xs text-rose-200">
-            <AlertTriangle className="w-4 h-4 text-[#ff007f] shrink-0" />
+          <div className="shrink-0 flex items-center gap-2 px-4 py-2 bg-[#230b14] border-b border-[#F59E0B]/50 text-xs text-rose-200">
+            <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0" />
             <span className="truncate">{uploadError}</span>
           </div>
         )}
 
         {/* RESPONSIVE SPLIT BODY: Interactive Map Left/Top + Scrollable Sidebar Right/Bottom */}
-        <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col min-[700px]:flex-row overflow-hidden">
           {/* LEFT / TOP INTERACTIVE 2D & NAV MAP CANVAS STAGE */}
           <div
             ref={mapStageRef}
-            className="relative h-[48%] min-h-[260px] shrink-0 md:h-auto md:flex-1 md:min-w-0 md:min-h-0 bg-[#05080f] overflow-hidden select-none"
+            className="relative h-[48%] min-h-[260px] shrink-0 min-[700px]:h-auto min-[700px]:flex-1 min-[700px]:min-w-0 min-[700px]:min-h-0 bg-[#0B0C0E] overflow-hidden select-none"
           >
             <canvas
               ref={canvasRef}
@@ -4291,15 +4299,15 @@ export function WorldMapModal({
               {/* ROW 1: VIEW TABS + THEME TOGGLE + ZOOM/FIT/LOCATE/RESET */}
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
-                  <div className="flex items-center rounded-lg bg-[#090d16]/92 backdrop-blur-md border border-slate-700/75 p-0.5">
+                  <div className="flex items-center rounded-none bg-[#090d16]/92 backdrop-blur-md border border-slate-700/75 p-0.5">
                     <button
                       onClick={() => {
                         setCameraView('top2d');
                         if (camZoom > 2.2) setCamZoom(1.04);
                       }}
-                      className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      className={`px-2 py-1 rounded-none text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                         cameraView === 'top2d'
-                          ? 'bg-[#00f0ff] text-[#050810]'
+                          ? 'bg-[#F59E0B] text-[#050810]'
                           : 'text-slate-300 hover:text-white'
                       }`}
                     >
@@ -4318,9 +4326,9 @@ export function WorldMapModal({
                         }
                         setCamZoom(2.55);
                       }}
-                      className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      className={`px-2 py-1 rounded-none text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                         cameraView === 'street'
-                          ? 'bg-[#00f0ff] text-[#050810]'
+                          ? 'bg-[#F59E0B] text-[#050810]'
                           : 'text-slate-300 hover:text-white'
                       }`}
                     >
@@ -4331,9 +4339,9 @@ export function WorldMapModal({
                         setTraceMode(false);
                         setCameraView('nav3d');
                       }}
-                      className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      className={`px-2 py-1 rounded-none text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                         cameraView === 'nav3d'
-                          ? 'bg-[#00f0ff] text-[#050810]'
+                          ? 'bg-[#F59E0B] text-[#050810]'
                           : 'text-slate-300 hover:text-white'
                       }`}
                     >
@@ -4343,23 +4351,23 @@ export function WorldMapModal({
 
                   {!customTrack && (
                     <div
-                      className="flex items-center rounded-lg bg-[#090d16]/92 backdrop-blur-md border border-slate-700/75 p-0.5"
+                      className="flex items-center rounded-none bg-[#090d16]/92 backdrop-blur-md border border-slate-700/75 p-0.5"
                       title={`Map Theme · Live Clock ${hud?.weather?.clockText ?? '13:30'} (${mapPalette.phase})`}
                     >
                       <button
                         onClick={() => setMapThemeMode('auto')}
-                        className={`flex items-center gap-1 px-1.5 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        className={`flex items-center gap-1 px-1.5 py-1 rounded-none text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                           mapThemeMode === 'auto'
                             ? 'bg-[#F59E0B] text-[#050810]'
                             : 'text-slate-300 hover:text-white'
                         }`}
-                        title={`Auto-sync map colors with Fairhaven clock (${hud?.weather?.clockText ?? '13:30'})`}
+                        title={`Auto-sync map colors with Rockport clock (${hud?.weather?.clockText ?? '13:30'})`}
                       >
                         <span>Auto</span>
                       </button>
                       <button
                         onClick={() => setMapThemeMode('day')}
-                        className={`flex items-center gap-1 px-1.5 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        className={`flex items-center gap-1 px-1.5 py-1 rounded-none text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                           mapThemeMode === 'day'
                             ? 'bg-[#F59E0B] text-[#050810]'
                             : 'text-slate-300 hover:text-white'
@@ -4371,7 +4379,7 @@ export function WorldMapModal({
                       </button>
                       <button
                         onClick={() => setMapThemeMode('night')}
-                        className={`flex items-center gap-1 px-1.5 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        className={`flex items-center gap-1 px-1.5 py-1 rounded-none text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                           mapThemeMode === 'night'
                             ? 'bg-[#2563EB] text-white'
                             : 'text-slate-300 hover:text-white'
@@ -4386,38 +4394,38 @@ export function WorldMapModal({
                 </div>
 
                 {/* ZOOM, FIT, LOCATE CAR & RESET CLUSTER */}
-                <div className="flex items-center gap-0.5 rounded-lg bg-[#070b14]/94 border border-slate-700/80 p-0.5 pointer-events-auto">
+                <div className="flex items-center gap-0.5 rounded-none bg-[#070b14]/94 border border-slate-700/80 p-0.5 pointer-events-auto">
                   <button
                     onClick={() => setCamZoom((z) => Math.min(5, z * 1.3))}
-                    className="p-1 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
+                    className="p-1 rounded-none text-slate-200 hover:text-[#F59E0B] hover:bg-slate-800/80 cursor-pointer"
                     title="Zoom In"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => setCamZoom((z) => Math.max(0.85, z / 1.3))}
-                    className="p-1 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
+                    className="p-1 rounded-none text-slate-200 hover:text-[#F59E0B] hover:bg-slate-800/80 cursor-pointer"
                     title="Zoom Out"
                   >
                     <Minus className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={fitRouteInView}
-                    className="px-1.5 py-1 rounded text-[10.5px] font-bold text-[#67f6ff] hover:bg-slate-800/80 cursor-pointer whitespace-nowrap"
+                    className="px-1.5 py-1 rounded-none text-[10.5px] font-bold text-[#FCD34D] hover:bg-slate-800/80 cursor-pointer whitespace-nowrap"
                     title="Fit active route to view"
                   >
                     Fit
                   </button>
                   <button
                     onClick={centerOnCar}
-                    className="p-1 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
+                    className="p-1 rounded-none text-slate-200 hover:text-[#F59E0B] hover:bg-slate-800/80 cursor-pointer"
                     title="Locate Player Car"
                   >
                     <Crosshair className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={resetFullMap}
-                    className="p-1 rounded text-slate-200 hover:text-[#00f0ff] hover:bg-slate-800/80 cursor-pointer"
+                    className="p-1 rounded-none text-slate-200 hover:text-[#F59E0B] hover:bg-slate-800/80 cursor-pointer"
                     title="Reset Full Map"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
@@ -4434,10 +4442,10 @@ export function WorldMapModal({
                       setTraceMode((v) => !v);
                       setTracePoints([]);
                     }}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-none text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       traceMode
-                        ? 'bg-[#ff007f] text-white border-[#ff70b8]'
-                        : 'bg-[#070b14]/94 text-slate-200 border-slate-700/80 hover:border-[#ff007f]/70'
+                        ? 'bg-[#F59E0B] text-white border-[#FCD34D]'
+                        : 'bg-[#070b14]/94 text-slate-200 border-slate-700/80 hover:border-[#F59E0B]/70'
                     }`}
                   >
                     <Pencil className="w-3 h-3" />
@@ -4446,17 +4454,17 @@ export function WorldMapModal({
                 )}
 
                 {primaryAnalysis && !traceMode && (
-                  <div className="flex items-center gap-1 rounded-lg bg-[#070b14]/94 border border-slate-700/80 p-0.5">
+                  <div className="flex items-center gap-1 rounded-none bg-[#070b14]/94 border border-slate-700/80 p-0.5">
                     <button
                       onClick={() => setNavPlaying((p) => !p)}
-                      className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold text-cyan-300 hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+                      className="flex items-center gap-1 px-2 py-0.5 rounded-none text-[10.5px] font-bold text-amber-300 hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {navPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
                       <span>{navPlaying ? 'Pause' : 'Play'}</span>
                     </button>
                     <button
                       onClick={() => setNavFollowTarget((t) => (t === 'route' ? 'car' : 'route'))}
-                      className="px-2 py-0.5 rounded-md text-[10.5px] font-bold text-slate-300 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+                      className="px-2 py-0.5 rounded-none text-[10.5px] font-bold text-slate-300 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {navFollowTarget === 'route' ? 'Follow Preview' : 'Follow Car'}
                     </button>
@@ -4466,13 +4474,13 @@ export function WorldMapModal({
 
               {/* FORWARD-NAV TURN GUIDANCE HUD BANNER (NEXT TURN ARROW + DISTANCE + STREET NAME) */}
               {cameraView === 'nav3d' && navGuidance && (
-                <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#070c16]/95 border border-[#00f0ff]/45 pointer-events-auto self-start">
+                <div className="flex items-center gap-2.5 px-3 py-2 rounded-none bg-[#070c16]/95 border border-[#F59E0B]/45 pointer-events-auto self-start">
                   <TurnDirectionIcon guidance={navGuidance} size={26} />
                   <div className="leading-tight min-w-0">
                     <div className="text-xs font-bold text-white uppercase tracking-wide">
                       {navGuidance.label}
                     </div>
-                    <div className="text-[11px] font-mono-num tabular-nums text-cyan-300">
+                    <div className="text-[11px] font-mono-num tabular-nums text-amber-300">
                       {Math.round(navGuidance.distanceM)} m · {navProgressPct}% route
                     </div>
                     {navStreetName && (
@@ -4487,22 +4495,22 @@ export function WorldMapModal({
 
             {/* INTERACTIVE ROUTE TRACE TOOLBAR (BOTTOM-CENTER) */}
             {traceMode && (
-              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[#0a0f1d]/96 border border-[#ff007f]/75 max-w-[94%]">
-                <span className="text-[11px] font-mono-num tabular-nums text-pink-200 whitespace-nowrap">
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2 px-3 py-2 rounded-none bg-[#0a0f1d]/96 border border-[#F59E0B]/75 max-w-[94%]">
+                <span className="text-[11px] font-mono-num tabular-nums text-amber-200 whitespace-nowrap">
                   {tracedRoadRoute && tracedRoadRoute.totalLengthM > 0
                     ? `Road-snapped · ${tracePoints.length} anchors · ${(tracedRoadRoute.totalLengthM / 1000).toFixed(2)} km`
                     : `Click roads to trace (${tracePoints.length} pts · Esc exits)`}
                 </span>
                 <button
                   onClick={() => setTraceLoop((l) => !l)}
-                  className="px-2 py-1 rounded text-[11px] font-bold bg-slate-800 text-cyan-300 hover:bg-slate-700 cursor-pointer whitespace-nowrap"
+                  className="px-2 py-1 rounded-none text-[11px] font-bold bg-slate-800 text-amber-300 hover:bg-slate-700 cursor-pointer whitespace-nowrap"
                 >
                   {traceLoop ? 'Circuit Loop' : 'Point Sprint'}
                 </button>
                 <button
                   onClick={() => setTracePoints((pts) => pts.slice(0, -1))}
                   disabled={tracePoints.length === 0}
-                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-slate-800 text-slate-200 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1 px-2 py-1 rounded-none text-[11px] font-semibold bg-slate-800 text-slate-200 disabled:opacity-40 cursor-pointer whitespace-nowrap"
                 >
                   <Undo2 className="w-3 h-3" />
                   <span>Undo</span>
@@ -4510,7 +4518,7 @@ export function WorldMapModal({
                 <button
                   onClick={() => setTracePoints([])}
                   disabled={tracePoints.length === 0}
-                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-slate-800 text-slate-200 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1 px-2 py-1 rounded-none text-[11px] font-semibold bg-slate-800 text-slate-200 disabled:opacity-40 cursor-pointer whitespace-nowrap"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>Clear</span>
@@ -4518,7 +4526,7 @@ export function WorldMapModal({
                 <button
                   onClick={handleApplyTracedRoute}
                   disabled={tracePoints.length < 2}
-                  className="px-3 py-1 rounded text-[11px] font-bold bg-[#00f0ff] text-[#050810] hover:bg-[#5ef7ff] disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                  className="px-3 py-1 rounded-none text-[11px] font-bold bg-[#F59E0B] text-[#050810] hover:bg-[#FCD34D] disabled:opacity-40 cursor-pointer whitespace-nowrap"
                 >
                   Save Custom Track
                 </button>
@@ -4533,7 +4541,7 @@ export function WorldMapModal({
                     <>
                       <button
                         onClick={() => setShowStreetNames((v) => !v)}
-                        className={`px-2 py-1 rounded-md text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
+                        className={`px-2 py-1 rounded-none text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
                           showStreetNames
                             ? 'bg-[#091c2a]/95 text-sky-300 border-sky-400/60'
                             : 'bg-[#070b14]/90 text-slate-400 border-slate-700/80'
@@ -4543,7 +4551,7 @@ export function WorldMapModal({
                       </button>
                       <button
                         onClick={() => setShowSignals((v) => !v)}
-                        className={`px-2 py-1 rounded-md text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
+                        className={`px-2 py-1 rounded-none text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
                           showSignals
                             ? 'bg-[#081f17]/95 text-emerald-300 border-emerald-500/60'
                             : 'bg-[#070b14]/90 text-slate-400 border-slate-700/80'
@@ -4555,9 +4563,9 @@ export function WorldMapModal({
                   )}
                   <button
                     onClick={() => setShowBrakingZones((v) => !v)}
-                    className={`px-2 py-1 rounded-md text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
+                    className={`px-2 py-1 rounded-none text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
                       showBrakingZones
-                        ? 'bg-[#200816]/95 text-[#ff70b8] border-[#ff007f]/65'
+                        ? 'bg-[#200816]/95 text-[#FCD34D] border-[#F59E0B]/65'
                         : 'bg-[#070b14]/90 text-slate-400 border-slate-700/80'
                     }`}
                   >
@@ -4565,9 +4573,9 @@ export function WorldMapModal({
                   </button>
                   <button
                     onClick={() => setShowCornerMarkers((v) => !v)}
-                    className={`px-2 py-1 rounded-md text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
+                    className={`px-2 py-1 rounded-none text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
                       showCornerMarkers
-                        ? 'bg-[#1a0a1e]/95 text-fuchsia-300 border-fuchsia-500/60'
+                        ? 'bg-[#1a0a1e]/95 text-amber-300 border-amber-500/60'
                         : 'bg-[#070b14]/90 text-slate-400 border-slate-700/80'
                     }`}
                   >
@@ -4575,9 +4583,9 @@ export function WorldMapModal({
                   </button>
                   <button
                     onClick={() => setShowCheckpoints((v) => !v)}
-                    className={`px-2 py-1 rounded-md text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
+                    className={`px-2 py-1 rounded-none text-[10px] font-mono-num font-bold border cursor-pointer whitespace-nowrap ${
                       showCheckpoints
-                        ? 'bg-[#061822]/95 text-[#67f6ff] border-[#00f0ff]/60'
+                        ? 'bg-[#061822]/95 text-[#FCD34D] border-[#F59E0B]/60'
                         : 'bg-[#070b14]/90 text-slate-400 border-slate-700/80'
                     }`}
                   >
@@ -4586,7 +4594,7 @@ export function WorldMapModal({
                 </div>
 
                 {/* ONE-LINE STREET STRIP DIRECTLY BELOW LEGEND CHIPS */}
-                <div className="px-2.5 py-1 rounded-md bg-[#070b14]/94 border border-slate-700/90 text-[11px] font-mono-num text-cyan-200 truncate w-full">
+                <div className="px-2.5 py-1 rounded-none bg-[#070b14]/94 border border-slate-700/90 text-[11px] font-mono-num text-amber-200 truncate w-full">
                   {hoveredLabel ?? routeStripFallback}
                 </div>
               </div>
@@ -4594,14 +4602,14 @@ export function WorldMapModal({
           </div>
 
           {/* RIGHT / BOTTOM SCROLLABLE SIDEBAR — ALWAYS FITS VIEWPORT & SCROLLS SMOOTHLY */}
-          <aside className="w-full md:w-[348px] lg:w-[380px] shrink-0 flex-1 md:flex-none flex flex-col min-h-0 bg-[#080d16] border-t md:border-t-0 md:border-l border-slate-800/90">
+          <aside className="w-full min-[700px]:w-[300px] lg:w-[380px] shrink-0 flex-1 min-[700px]:flex-none flex flex-col min-h-0 bg-[#101113] border-t min-[700px]:border-t-0 min-[700px]:border-l border-white/15">
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 pb-8 space-y-4">
               {/* CUSTOM UPLOADED TRACK PANEL */}
               {customTrack && (
-                <section className="rounded-xl bg-[#0e1424] border border-[#ff007f]/55 p-3.5 space-y-3">
+                <section className="rounded-none bg-[#0e1424] border border-[#F59E0B]/55 p-3.5 space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-[10px] font-mono-num font-bold tracking-wider uppercase text-[#ff70b8]">
+                      <div className="text-[10px] font-mono-num font-bold tracking-wider uppercase text-[#FCD34D]">
                         Active Custom Track · 3D Synced
                       </div>
                       <h3 className="text-base font-bold text-white truncate mt-0.5">
@@ -4612,36 +4620,36 @@ export function WorldMapModal({
                   </div>
 
                   <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono-num tabular-nums">
-                    <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
+                    <div className="rounded-none bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
                       <div className="text-[9px] uppercase tracking-wider text-slate-400">Length</div>
                       <div className="text-xs font-bold text-white">
                         {activeRouteLengthKm} km · {customTrack.isLoop ? 'Circuit' : 'Sprint'}
                       </div>
                     </div>
-                    <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
+                    <div className="rounded-none bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
                       <div className="text-[9px] uppercase tracking-wider text-slate-400">
                         {customTrack.isLoop ? 'Span vs Loop' : 'Direct vs Route'}
                       </div>
-                      <div className="text-xs font-bold text-cyan-300">
+                      <div className="text-xs font-bold text-amber-300">
                         {activeDirectDistanceKm} / {activeRouteLengthKm} km
                       </div>
                     </div>
-                    <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
+                    <div className="rounded-none bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
                       <div className="text-[9px] uppercase tracking-wider text-slate-400">Sharp Turns</div>
                       <div className="text-xs font-bold text-amber-300">
                         {primaryAnalysis?.corners.length ?? 0} corners
                       </div>
                     </div>
-                    <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
+                    <div className="rounded-none bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
                       <div className="text-[9px] uppercase tracking-wider text-slate-400">Checkpoints</div>
-                      <div className="text-xs font-bold text-[#67f6ff]">
+                      <div className="text-xs font-bold text-[#FCD34D]">
                         {primaryAnalysis?.checkpoints.length ?? 0} gates
                       </div>
                     </div>
                   </div>
 
                   {orderedRouteStreets.length > 0 && (
-                    <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 p-2 space-y-1">
+                    <div className="rounded-none bg-[#080e1a] border border-slate-800/90 p-2 space-y-1">
                       <div className="text-[9px] font-mono-num font-bold uppercase tracking-wider text-slate-400 px-1">
                         Route Streets ({orderedRouteStreets.length})
                       </div>
@@ -4652,7 +4660,7 @@ export function WorldMapModal({
                             className="flex items-center justify-between gap-2 px-1.5 py-0.5 text-[11px] text-slate-300"
                           >
                             <span className="truncate">
-                              <span className="text-[9px] font-mono-num text-cyan-400 mr-1.5">{idx + 1}.</span>
+                              <span className="text-[9px] font-mono-num text-amber-400 mr-1.5">{idx + 1}.</span>
                               {st.streetName}
                             </span>
                             <span className="text-[10px] font-mono-num tabular-nums text-slate-400 shrink-0">
@@ -4668,7 +4676,7 @@ export function WorldMapModal({
                     {onDriveCustomTrack && (
                       <button
                         onClick={onDriveCustomTrack}
-                        className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#00f0ff] hover:bg-[#5ef7ff] text-[#050810] cursor-pointer whitespace-nowrap"
+                        className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-none text-xs font-bold bg-[#F59E0B] hover:bg-[#FCD34D] text-[#050810] cursor-pointer whitespace-nowrap"
                       >
                         <Navigation className="w-3.5 h-3.5" />
                         <span>Drive Track</span>
@@ -4676,7 +4684,7 @@ export function WorldMapModal({
                     )}
                     <button
                       onClick={() => onLaunchEvent(buildRaceEventFromCustomTrack(customTrack))}
-                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#ff007f] hover:bg-[#ff2b95] text-white cursor-pointer whitespace-nowrap"
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-none text-xs font-bold bg-[#F59E0B] hover:bg-[#d97706] text-white cursor-pointer whitespace-nowrap"
                     >
                       <Flag className="w-3.5 h-3.5" />
                       <span>Race AI</span>
@@ -4691,7 +4699,7 @@ export function WorldMapModal({
                           setTraceMode(true);
                           setTracePoints([]);
                         }}
-                        className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#131b2e] hover:bg-[#1a2540] text-cyan-300 border border-cyan-500/35 cursor-pointer whitespace-nowrap"
+                        className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-none text-xs font-semibold bg-[#131b2e] hover:bg-[#1a2540] text-amber-300 border border-amber-500/35 cursor-pointer whitespace-nowrap"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                         <span>Trace Custom Path</span>
@@ -4700,7 +4708,7 @@ export function WorldMapModal({
                     {onResetCustomMap && (
                       <button
                         onClick={onResetCustomMap}
-                        className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#111827] hover:bg-slate-800 text-slate-300 border border-slate-700 cursor-pointer whitespace-nowrap"
+                        className="px-2.5 py-1.5 rounded-none text-xs font-semibold bg-[#111827] hover:bg-slate-800 text-slate-300 border border-slate-700 cursor-pointer whitespace-nowrap"
                       >
                         Restore City
                       </button>
@@ -4711,10 +4719,10 @@ export function WorldMapModal({
 
               {/* ACTIVE GPS TARGET CARD */}
               {!customTrack && hud?.gpsTarget && !hud.race && (
-                <section className="rounded-xl bg-[#0b1623] border border-[#00f0ff]/45 p-3.5 space-y-2.5">
+                <section className="rounded-none bg-[#0b1623] border border-[#F59E0B]/45 p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#00f0ff]">
+                      <div className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#F59E0B]">
                         Active GPS Route
                       </div>
                       <div className="text-sm font-bold text-white truncate mt-0.5">
@@ -4722,14 +4730,14 @@ export function WorldMapModal({
                       </div>
                       {activeGpsInfo && (
                         <div className="text-xs font-mono-num tabular-nums text-slate-400 mt-0.5">
-                          {(activeGpsInfo.totalLengthM / 1000).toFixed(2)} km via Fairhaven streets
+                          {(activeGpsInfo.totalLengthM / 1000).toFixed(2)} km via Rockport streets
                         </div>
                       )}
                     </div>
                     {onClearGps && (
                       <button
                         onClick={onClearGps}
-                        className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 cursor-pointer whitespace-nowrap"
+                        className="px-2.5 py-1.5 rounded-none text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 cursor-pointer whitespace-nowrap"
                       >
                         Clear
                       </button>
@@ -4738,13 +4746,13 @@ export function WorldMapModal({
                   {primaryRouteData?.mode === 'gps' && primaryAnalysis && (
                     <>
                       <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono-num tabular-nums">
-                        <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 px-2.5 py-1">
+                        <div className="rounded-none bg-[#080e1a] border border-slate-800/90 px-2.5 py-1">
                           <div className="text-[9px] uppercase text-slate-400">Direct vs Route</div>
-                          <div className="text-xs font-bold text-cyan-300">
+                          <div className="text-xs font-bold text-amber-300">
                             {activeDirectDistanceKm} / {activeRouteLengthKm} km
                           </div>
                         </div>
-                        <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 px-2.5 py-1">
+                        <div className="rounded-none bg-[#080e1a] border border-slate-800/90 px-2.5 py-1">
                           <div className="text-[9px] uppercase text-slate-400">Turns · Gates</div>
                           <div className="text-xs font-bold text-amber-300">
                             {primaryAnalysis.corners.length} turns · {primaryAnalysis.checkpoints.length} CPs
@@ -4752,7 +4760,7 @@ export function WorldMapModal({
                         </div>
                       </div>
                       {orderedRouteStreets.length > 0 && (
-                        <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 p-2 max-h-28 overflow-y-auto space-y-0.5">
+                        <div className="rounded-none bg-[#080e1a] border border-slate-800/90 p-2 max-h-28 overflow-y-auto space-y-0.5">
                           {orderedRouteStreets.map((st, idx) => (
                             <button
                               key={`gps_${st.streetName}_${idx}`}
@@ -4762,10 +4770,10 @@ export function WorldMapModal({
                                 setCamCenter({ x: st.centerX, z: st.centerZ });
                                 setCamZoom((z) => Math.max(z, 2.2));
                               }}
-                              className="w-full flex items-center justify-between gap-2 px-1.5 py-0.5 rounded text-left text-[11px] text-slate-300 hover:bg-slate-800/70 hover:text-white cursor-pointer"
+                              className="w-full flex items-center justify-between gap-2 px-1.5 py-0.5 rounded-none text-left text-[11px] text-slate-300 hover:bg-slate-800/70 hover:text-white cursor-pointer"
                             >
                               <span className="truncate">
-                                <span className="text-[9px] font-mono-num text-cyan-400 mr-1.5">{idx + 1}.</span>
+                                <span className="text-[9px] font-mono-num text-amber-400 mr-1.5">{idx + 1}.</span>
                                 {st.streetName}
                               </span>
                               <span className="text-[10px] font-mono-num tabular-nums text-slate-400 shrink-0">
@@ -4782,7 +4790,7 @@ export function WorldMapModal({
 
               {/* SELECTED PLACE (SAFEHOUSE / COOLDOWN SHED / SHOP / LANDMARK / BRIDGE) */}
               {!customTrack && selectedPlace && (
-                <section className="rounded-xl bg-[#0e1523] border border-slate-700/90 p-3.5 space-y-2.5">
+                <section className="rounded-none bg-[#0e1523] border border-slate-700/90 p-3.5 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 text-[10px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
@@ -4817,42 +4825,22 @@ export function WorldMapModal({
                     </button>
                   </div>
 
-                  {isInActivePursuit && (
-                    <div className="px-2.5 py-1.5 rounded-lg bg-[#220a10] border border-[#E62E2D]/60 text-[10px] font-mono-num font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
-                      <AlertTriangle className="w-3.5 h-3.5 text-[#E62E2D] shrink-0" />
-                      <span>Fast Travel disabled during active police pursuit</span>
-                    </div>
-                  )}
-
                   {selectedPlace.category === 'safehouse' && !selectedPlace.unlocked && (
-                    <div className="px-2.5 py-1.5 rounded-lg bg-[#1d1609] border border-amber-500/45 text-[10px] font-mono-num text-amber-200 flex items-center gap-1.5">
+                    <div className="px-2.5 py-1.5 rounded-none bg-[#1d1609] border border-amber-500/45 text-[10px] font-mono-num text-amber-200 flex items-center gap-1.5">
                       <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span>Drive into this Safehouse Garage once to unlock Fast Travel</span>
+                      <span>Visit this garage in the city to unlock its workshop</span>
                     </div>
                   )}
 
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 gap-2">
                     <button
                       onClick={() =>
                         onSetGps(selectedPlace.roadX, selectedPlace.roadZ, selectedPlace.name)
                       }
-                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#00f0ff] hover:bg-[#5ef7ff] text-[#050810] cursor-pointer whitespace-nowrap"
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-none text-xs font-bold bg-[#F59E0B] hover:bg-[#FCD34D] text-[#050810] cursor-pointer whitespace-nowrap"
                     >
                       <Route className="w-3.5 h-3.5" />
                       <span>Set GPS Route</span>
-                    </button>
-                    <button
-                      disabled={
-                        isInActivePursuit ||
-                        (selectedPlace.category === 'safehouse' && !selectedPlace.unlocked)
-                      }
-                      onClick={() =>
-                        onTeleport(selectedPlace.roadX, selectedPlace.roadZ, selectedPlace.name)
-                      }
-                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#162033] hover:bg-[#1e2c45] text-white border border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
-                    >
-                      <Compass className="w-3.5 h-3.5 text-cyan-300" />
-                      <span>Fast Travel</span>
                     </button>
                   </div>
 
@@ -4861,7 +4849,7 @@ export function WorldMapModal({
                       <button
                         disabled={isInActivePursuit}
                         onClick={() => onOpenSafehouseTab(selectedPlace.tab!)}
-                        className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-300 bg-[#081f17] border border-emerald-500/45 hover:border-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                        className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-none text-xs font-semibold text-emerald-300 bg-[#081f17] border border-emerald-500/45 hover:border-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                       >
                         {selectedPlace.category === 'safehouse' ? (
                           <Home className="w-3.5 h-3.5" />
@@ -4880,10 +4868,10 @@ export function WorldMapModal({
 
               {/* SELECTED RACE EVENT DETAILS */}
               {!customTrack && selectedEvent && (
-                <section className="rounded-xl bg-[#0d1524] border border-[#00f0ff]/40 p-3.5 space-y-2.5">
+                <section className="rounded-none bg-[#0d1524] border border-[#F59E0B]/40 p-3.5 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#00f0ff]">
+                      <div className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-[#F59E0B]">
                         {selectedEvent.type} · {selectedEvent.district}
                       </div>
                       <h3 className="text-base font-bold text-white truncate mt-0.5">
@@ -4897,29 +4885,29 @@ export function WorldMapModal({
 
                   {/* ROUTE TELEMETRY STATS GRID (LENGTH, SHARP TURNS, CHECKPOINTS, DIRECT VS ROUTE) */}
                   <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono-num tabular-nums">
-                    <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
+                    <div className="rounded-none bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
                       <div className="text-[9px] uppercase tracking-wider text-slate-400">Route Length</div>
                       <div className="text-xs font-bold text-white">
                         {activeRouteLengthKm} km · {selectedEvent.laps}L
                       </div>
                     </div>
-                    <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
+                    <div className="rounded-none bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
                       <div className="text-[9px] uppercase tracking-wider text-slate-400">
                         {primaryAnalysis?.isLoop ? 'Span vs Loop' : 'Direct vs Route'}
                       </div>
-                      <div className="text-xs font-bold text-cyan-300">
+                      <div className="text-xs font-bold text-amber-300">
                         {activeDirectDistanceKm} / {activeRouteLengthKm} km
                       </div>
                     </div>
-                    <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
+                    <div className="rounded-none bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
                       <div className="text-[9px] uppercase tracking-wider text-slate-400">Sharp Turns</div>
                       <div className="text-xs font-bold text-amber-300">
                         {primaryAnalysis?.corners.length ?? 0} corners
                       </div>
                     </div>
-                    <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
+                    <div className="rounded-none bg-[#080e1a] border border-slate-800/90 px-2.5 py-1.5">
                       <div className="text-[9px] uppercase tracking-wider text-slate-400">Checkpoints</div>
-                      <div className="text-xs font-bold text-[#67f6ff]">
+                      <div className="text-xs font-bold text-[#FCD34D]">
                         {primaryAnalysis?.checkpoints.length ?? 0} gates · +{selectedEvent.bountyReward.toLocaleString()} BTY
                       </div>
                     </div>
@@ -4927,7 +4915,7 @@ export function WorldMapModal({
 
                   {/* ORDERED LIST OF STREETS ALONG THE ROUTE */}
                   {orderedRouteStreets.length > 0 && (
-                    <div className="rounded-lg bg-[#080e1a] border border-slate-800/90 p-2 space-y-1">
+                    <div className="rounded-none bg-[#080e1a] border border-slate-800/90 p-2 space-y-1">
                       <div className="flex items-center justify-between text-[9px] font-mono-num font-bold uppercase tracking-wider text-slate-400 px-1">
                         <span>Route Streets ({orderedRouteStreets.length})</span>
                         <span>Order 1 → {orderedRouteStreets.length}</span>
@@ -4942,14 +4930,14 @@ export function WorldMapModal({
                               setCamCenter({ x: st.centerX, z: st.centerZ });
                               setCamZoom((z) => Math.max(z, 2.2));
                             }}
-                            className={`w-full flex items-center justify-between gap-2 px-1.5 py-1 rounded text-left text-[11px] transition-colors cursor-pointer ${
+                            className={`w-full flex items-center justify-between gap-2 px-1.5 py-1 rounded-none text-left text-[11px] transition-colors cursor-pointer ${
                               selectedStreetName === st.streetName
                                 ? 'bg-amber-500/20 text-amber-200'
                                 : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
                             }`}
                           >
                             <span className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-[9px] font-mono-num tabular-nums text-cyan-400 w-4 shrink-0">
+                              <span className="text-[9px] font-mono-num tabular-nums text-amber-400 w-4 shrink-0">
                                 {idx + 1}.
                               </span>
                               <span className="truncate font-medium">{st.streetName}</span>
@@ -4974,7 +4962,7 @@ export function WorldMapModal({
                             ? onChallengeBoss(activeBossRival)
                             : onLaunchEvent(selectedEvent)
                         }
-                        className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#E62E2D] hover:bg-[#f03c3b] disabled:bg-slate-800 disabled:text-slate-400 disabled:cursor-not-allowed text-white cursor-pointer whitespace-nowrap"
+                        className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-none text-xs font-bold bg-[#E62E2D] hover:bg-[#f03c3b] disabled:bg-slate-800 disabled:text-slate-400 disabled:cursor-not-allowed text-white cursor-pointer whitespace-nowrap"
                       >
                         {activeBossProg.canChallenge ? (
                           <Swords className="w-3.5 h-3.5" />
@@ -4990,7 +4978,7 @@ export function WorldMapModal({
                     ) : (
                       <button
                         onClick={() => onLaunchEvent(selectedEvent)}
-                        className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#ff2e4c] hover:bg-[#ff4763] text-white cursor-pointer whitespace-nowrap"
+                        className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-none text-xs font-bold bg-[#F59E0B] hover:bg-[#ff4763] text-white cursor-pointer whitespace-nowrap"
                       >
                         <Flag className="w-3.5 h-3.5" />
                         <span>Start Race</span>
@@ -5001,7 +4989,7 @@ export function WorldMapModal({
                         const sp = (selectedEvent.routePoints ?? selectedEvent.waypoints)[0];
                         if (sp) onSetGps(sp.x, sp.z, selectedEvent.name);
                       }}
-                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#141f33] hover:bg-[#1c2b45] text-[#67f6ff] border border-[#00f0ff]/35 cursor-pointer whitespace-nowrap"
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-none text-xs font-bold bg-[#141f33] hover:bg-[#1c2b45] text-[#FCD34D] border border-[#F59E0B]/35 cursor-pointer whitespace-nowrap"
                     >
                       <MapPin className="w-3.5 h-3.5" />
                       <span>Set GPS</span>
@@ -5012,22 +5000,22 @@ export function WorldMapModal({
 
               {/* SIDEBAR NAVIGATION TABS: ROUTES | ALL STREETS | PLACES */}
               {!customTrack && (
-                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0c121e] border border-slate-800/90">
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-none bg-[#0c121e] border border-slate-800/90">
                   <button
                     onClick={() => setSidebarTab('routes')}
-                    className={`py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`py-1.5 rounded-none text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       sidebarTab === 'routes'
-                        ? 'bg-[#00f0ff] text-[#050810]'
+                        ? 'bg-[#F59E0B] text-[#050810]'
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    Routes ({availableEvents.length})
+                    Events ({availableEvents.length})
                   </button>
                   <button
                     onClick={() => setSidebarTab('streets')}
-                    className={`py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`py-1.5 rounded-none text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       sidebarTab === 'streets'
-                        ? 'bg-[#00f0ff] text-[#050810]'
+                        ? 'bg-[#F59E0B] text-[#050810]'
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
@@ -5035,9 +5023,9 @@ export function WorldMapModal({
                   </button>
                   <button
                     onClick={() => setSidebarTab('places')}
-                    className={`py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`py-1.5 rounded-none text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       sidebarTab === 'places'
-                        ? 'bg-[#00f0ff] text-[#050810]'
+                        ? 'bg-[#F59E0B] text-[#050810]'
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
@@ -5048,7 +5036,7 @@ export function WorldMapModal({
 
               {/* SELECTED STREET INSPECTOR CARD */}
               {!customTrack && selectedStreetInfo && (
-                <section className="rounded-xl bg-[#18140a] border border-amber-400/55 p-3.5 space-y-2.5">
+                <section className="rounded-none bg-[#18140a] border border-amber-400/55 p-3.5 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-[10px] font-mono-num font-bold uppercase tracking-wider text-amber-300">
@@ -5075,7 +5063,7 @@ export function WorldMapModal({
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 gap-2">
                     <button
                       onClick={() =>
                         onSetGps(
@@ -5084,23 +5072,10 @@ export function WorldMapModal({
                           selectedStreetInfo.streetName,
                         )
                       }
-                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#00f0ff] hover:bg-[#5ef7ff] text-[#050810] cursor-pointer whitespace-nowrap"
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-none text-xs font-bold bg-[#F59E0B] hover:bg-[#FCD34D] text-[#050810] cursor-pointer whitespace-nowrap"
                     >
                       <Route className="w-3.5 h-3.5" />
                       <span>Set GPS</span>
-                    </button>
-                    <button
-                      onClick={() =>
-                        onTeleport(
-                          selectedStreetInfo.centerX,
-                          selectedStreetInfo.centerZ,
-                          selectedStreetInfo.streetName,
-                        )
-                      }
-                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#162033] hover:bg-[#1e2c45] text-white border border-slate-700 cursor-pointer whitespace-nowrap"
-                    >
-                      <Compass className="w-3.5 h-3.5 text-amber-300" />
-                      <span>Fast Travel</span>
                     </button>
                   </div>
                 </section>
@@ -5111,7 +5086,7 @@ export function WorldMapModal({
                 <section className="space-y-3">
                   {activeBossRival && activeBossProg && activeBossEvent && (
                     <div
-                      className={`rounded-xl p-3 border space-y-2 ${
+                      className={`rounded-none p-3 border space-y-2 ${
                         activeBossProg.canChallenge
                           ? 'bg-[#1f0a0e] border-[#E62E2D]/80'
                           : 'bg-[#120d12] border-[#E62E2D]/35'
@@ -5208,7 +5183,7 @@ export function WorldMapModal({
                                 ? onChallengeBoss(activeBossRival)
                                 : onLaunchEvent(activeBossEvent)
                             }
-                            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-[#E62E2D] hover:bg-[#f03c3b] text-white cursor-pointer whitespace-nowrap"
+                            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-none text-[11px] font-bold bg-[#E62E2D] hover:bg-[#f03c3b] text-white cursor-pointer whitespace-nowrap"
                           >
                             <Swords className="w-3.5 h-3.5" />
                             <span>Launch Showdown</span>
@@ -5225,7 +5200,7 @@ export function WorldMapModal({
                                 setCamZoom((z) => Math.max(z, 1.8));
                               }
                             }}
-                            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 cursor-pointer whitespace-nowrap"
+                            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-none text-[11px] font-bold bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-slate-200 cursor-pointer whitespace-nowrap"
                           >
                             <Crosshair className="w-3.5 h-3.5 text-[#E62E2D]" />
                             <span>Preview Gate</span>
@@ -5243,7 +5218,7 @@ export function WorldMapModal({
                               );
                             }
                           }}
-                          className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-[#141f33] hover:bg-[#1c2b45] text-[#67f6ff] border border-[#00f0ff]/35 cursor-pointer whitespace-nowrap"
+                          className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-none text-[11px] font-bold bg-[#141f33] hover:bg-[#1c2b45] text-[#FCD34D] border border-[#F59E0B]/35 cursor-pointer whitespace-nowrap"
                         >
                           <MapPin className="w-3.5 h-3.5" />
                           <span>GPS to Gate</span>
@@ -5255,15 +5230,15 @@ export function WorldMapModal({
                   <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
-                      Street Race Routes ({filteredEvents.length})
+                      Rockport Race Events ({filteredEvents.length})
                     </h4>
                     <select
                       aria-label="Filter race category"
                       value={eventTypeFilter}
                       onChange={(e) => setEventTypeFilter(e.target.value as 'all' | RaceEvent['type'])}
-                      className="bg-[#0c121e] border border-slate-700/90 text-[10px] font-mono-num font-bold uppercase text-slate-200 px-2 py-1 rounded cursor-pointer"
+                      className="bg-[#0c121e] border border-slate-700/90 text-[10px] font-mono-num font-bold uppercase text-slate-200 px-2 py-1 rounded-none cursor-pointer"
                     >
-                      <option value="all">ALL 10 MODES</option>
+                      <option value="all">ALL RACE TYPES</option>
                       {ALL_RACE_CATEGORIES.map((cat) => (
                         <option key={cat} value={cat}>
                           {RACE_CATEGORY_LABELS[cat].short}
@@ -5283,9 +5258,9 @@ export function WorldMapModal({
                             setSelectedEvent(ev);
                             setSelectedPlace(null);
                           }}
-                          className={`w-full text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                          className={`w-full text-left px-3 py-2 rounded-none border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                             isSel
-                              ? 'bg-[#0e1e30] border-[#00f0ff]/75 text-white'
+                              ? 'bg-[#0e1e30] border-[#F59E0B]/75 text-white'
                               : 'bg-[#0c121e] border-slate-800/90 hover:border-slate-700 text-slate-300'
                           }`}
                         >
@@ -5295,7 +5270,7 @@ export function WorldMapModal({
                                 className="w-2 h-2 rounded-full shrink-0"
                                 style={{
                                   backgroundColor: isSel
-                                    ? '#00f0ff'
+                                    ? '#F59E0B'
                                     : isDone
                                       ? '#10b981'
                                       : catMeta?.accent ?? '#f59e0b',
@@ -5328,7 +5303,7 @@ export function WorldMapModal({
                       value={streetQuery}
                       onChange={(e) => setStreetQuery(e.target.value)}
                       placeholder="Search any street, highway, bridge..."
-                      className="w-full pl-8 pr-3 py-2 rounded-lg bg-[#0c121e] border border-slate-700/90 focus:border-[#00f0ff] outline-none text-xs text-white placeholder:text-slate-500"
+                      className="w-full pl-8 pr-3 py-2 rounded-none bg-[#0c121e] border border-slate-700/90 focus:border-[#F59E0B] outline-none text-xs text-white placeholder:text-slate-500"
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -5343,7 +5318,7 @@ export function WorldMapModal({
                             setCamCenter({ x: st.centerX, z: st.centerZ });
                             setCamZoom(2.8);
                           }}
-                          className={`w-full text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                          className={`w-full text-left px-3 py-2 rounded-none border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                             isSel
                               ? 'bg-[#1a1509] border-amber-400/80 text-white'
                               : 'bg-[#0c121e] border-slate-800/90 hover:border-slate-600 text-slate-200'
@@ -5356,9 +5331,9 @@ export function WorldMapModal({
                             </div>
                           </div>
                           <span
-                            className={`text-[9px] font-mono-num font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                            className={`text-[9px] font-mono-num font-bold uppercase px-1.5 py-0.5 rounded-none shrink-0 ${
                               st.isTunnel
-                                ? 'bg-cyan-950 text-cyan-300 border border-cyan-500/40'
+                                ? 'bg-cyan-950 text-amber-300 border border-amber-500/40'
                                 : st.isBridge
                                   ? 'bg-sky-950 text-sky-300 border border-sky-500/40'
                                   : st.isHighway
@@ -5384,11 +5359,11 @@ export function WorldMapModal({
               {/* TAB 3: POLICE STATIONS, SAFEHOUSES, COVERED SHEDS, SHOPS, LANDMARKS & DISTRICTS */}
               {!customTrack && sidebarTab === 'places' && (
                 <section className="space-y-3">
-                  {/* FAIRHAVEN POLICE STATIONS (3) */}
+                  {/* ROCKPORT POLICE STATIONS (3) */}
                   <div className="space-y-1.5" data-testid="places-police-stations">
                     <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
                       <Shield className="w-3.5 h-3.5 text-[#38BDF8]" />
-                      <span>Fairhaven Police Stations ({policeStationPlaces.length})</span>
+                      <span>Rockport Police Stations ({policeStationPlaces.length})</span>
                     </h4>
                     {policeStationPlaces.map((pd) => (
                       <button
@@ -5401,7 +5376,7 @@ export function WorldMapModal({
                           setCamCenter({ x: pd.x, z: pd.z });
                           setCamZoom(2.4);
                         }}
-                        className="w-full text-left px-3 py-2 rounded-lg bg-[#091529] hover:bg-[#0f2242] border border-sky-500/40 hover:border-sky-400 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                        className="w-full text-left px-3 py-2 rounded-none bg-[#091529] hover:bg-[#0f2242] border border-sky-500/40 hover:border-sky-400 transition-colors cursor-pointer flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
@@ -5438,7 +5413,7 @@ export function WorldMapModal({
                           setCamCenter({ x: sh.x, z: sh.z });
                           setCamZoom(2.6);
                         }}
-                        className="w-full text-left px-3 py-2 rounded-lg bg-[#081913] hover:bg-[#0d281f] border border-emerald-500/35 hover:border-emerald-400 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                        className="w-full text-left px-3 py-2 rounded-none bg-[#081913] hover:bg-[#0d281f] border border-emerald-500/35 hover:border-emerald-400 transition-colors cursor-pointer flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
@@ -5478,7 +5453,7 @@ export function WorldMapModal({
                           setCamCenter({ x: hs.x, z: hs.z });
                           setCamZoom(2.6);
                         }}
-                        className="w-full text-left px-3 py-2 rounded-lg bg-[#0c121e] hover:bg-[#171d2c] border border-slate-800 hover:border-amber-400/60 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                        className="w-full text-left px-3 py-2 rounded-none bg-[#0c121e] hover:bg-[#171d2c] border border-slate-800 hover:border-amber-400/60 transition-colors cursor-pointer flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-white truncate">{hs.name}</div>
@@ -5486,7 +5461,7 @@ export function WorldMapModal({
                             {hs.district} · Cooldown Shelter &amp; Auto-Save
                           </div>
                         </div>
-                        <span className="w-2.5 h-2.5 rounded-sm bg-[#F59E0B] shrink-0" />
+                        <span className="w-2.5 h-2.5 rounded-none bg-[#F59E0B] shrink-0" />
                       </button>
                     ))}
                   </div>
@@ -5505,14 +5480,14 @@ export function WorldMapModal({
                           setCamCenter({ x: sh.x, z: sh.z });
                           setCamZoom(2.6);
                         }}
-                        className="w-full text-left px-3 py-2 rounded-lg bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-[#00f0ff]/55 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                        className="w-full text-left px-3 py-2 rounded-none bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-[#F59E0B]/55 transition-colors cursor-pointer flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-white truncate">{sh.name}</div>
                           <div className="text-[10px] text-slate-400 truncate">{sh.district}</div>
                         </div>
                         <span
-                          className="w-2.5 h-2.5 rounded-sm shrink-0"
+                          className="w-2.5 h-2.5 rounded-none shrink-0"
                           style={{ backgroundColor: sh.color }}
                         />
                       </button>
@@ -5523,15 +5498,15 @@ export function WorldMapModal({
                         setCamCenter({ x: RAILWAY_STATION_POS.x, z: RAILWAY_STATION_POS.z });
                         setCamZoom(2.8);
                       }}
-                      className="w-full text-left px-3 py-2 rounded-lg bg-[#0c121e] hover:bg-[#1a160c] border border-slate-800 hover:border-amber-400/60 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                      className="w-full text-left px-3 py-2 rounded-none bg-[#0c121e] hover:bg-[#1a160c] border border-slate-800 hover:border-amber-400/60 transition-colors cursor-pointer flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-amber-200 truncate flex items-center gap-1.5">
                           <TrainFront className="w-3.5 h-3.5 text-amber-400" />
-                          <span>Fairhaven Metro Station</span>
+                          <span>Rockport Metro Station</span>
                         </div>
                         <div className="text-[10px] text-slate-400 truncate">
-                          Fairhaven Metro Rail Loop · Live Express Trains
+                          Rockport Metro Rail Loop · Live Express Trains
                         </div>
                       </div>
                     </button>
@@ -5539,13 +5514,10 @@ export function WorldMapModal({
 
                   <div className="space-y-1.5">
                     <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
-                      Speed Traps ({speedTrapPlaces.length}) &amp; Drift Zones ({driftZonePlaces.length})
+                      Speed Traps ({speedTrapPlaces.length})
                     </h4>
-                    {[...speedTrapPlaces, ...driftZonePlaces].map((zone) => {
-                      const cleared =
-                        zone.category === 'speedtrap'
-                          ? (career.speedTrapsCleared ?? []).includes(zone.id)
-                          : (career.driftZonesCleared ?? []).includes(zone.id);
+                    {speedTrapPlaces.map((zone) => {
+                      const cleared = (career.speedTrapsCleared ?? []).includes(zone.id);
                       return (
                         <button
                           key={zone.id}
@@ -5556,7 +5528,7 @@ export function WorldMapModal({
                             setCamCenter({ x: zone.x, z: zone.z });
                             setCamZoom(2.5);
                           }}
-                          className="w-full text-left px-3 py-2 rounded-lg bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-slate-600 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                          className="w-full text-left px-3 py-2 rounded-none bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-slate-600 transition-colors cursor-pointer flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0">
                             <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
@@ -5568,15 +5540,12 @@ export function WorldMapModal({
                               )}
                             </div>
                             <div className="text-[10px] text-slate-400 truncate">
-                              {zone.district} · {zone.category === 'speedtrap' ? 'Speed Trap' : 'Drift Zone'}
+                              {zone.district} · Speed Trap
                             </div>
                           </div>
                           <span
-                            className="w-2.5 h-2.5 shrink-0"
-                            style={{
-                              backgroundColor: cleared ? '#10B981' : zone.color,
-                              borderRadius: zone.category === 'driftzone' ? '9999px' : '2px',
-                            }}
+                            className="w-2.5 h-2.5 shrink-0 rounded-sm"
+                            style={{ backgroundColor: cleared ? '#10B981' : zone.color }}
                           />
                         </button>
                       );
@@ -5599,7 +5568,7 @@ export function WorldMapModal({
                             setCamCenter({ x: bb.x, z: bb.z });
                             setCamZoom(2.5);
                           }}
-                          className="w-full text-left px-3 py-2 rounded-lg bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-slate-600 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                          className="w-full text-left px-3 py-2 rounded-none bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-slate-600 transition-colors cursor-pointer flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0">
                             <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
@@ -5640,7 +5609,7 @@ export function WorldMapModal({
                           setCamCenter({ x: lm.x, z: lm.z });
                           setCamZoom(2.5);
                         }}
-                        className="w-full text-left px-3 py-2 rounded-lg bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-slate-600 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                        className="w-full text-left px-3 py-2 rounded-none bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-slate-600 transition-colors cursor-pointer flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-white truncate">{lm.name}</div>
@@ -5656,26 +5625,20 @@ export function WorldMapModal({
                 </section>
               )}
 
-              {/* FAST TRAVEL · DISTRICTS & TUNNELS (BLOCKED DURING ACTIVE PURSUIT) */}
+              {/* QUICK GPS DESTINATIONS */}
               {!customTrack && (
                 <section className="space-y-2 pt-2 border-t border-slate-800/80">
                   <div className="flex items-center justify-between gap-2">
                     <h4 className="text-[11px] font-mono-num font-bold uppercase tracking-wider text-slate-400">
-                      Fast Travel · Fairhaven Districts
+                      Quick GPS · Rockport Districts
                     </h4>
-                    {isInActivePursuit && (
-                      <span className="text-[9px] font-mono-num font-bold text-[#E62E2D] uppercase">
-                        PURSUIT LOCK
-                      </span>
-                    )}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     {districts.map((d) => (
                       <button
-                        key={d.name}
-                        disabled={isInActivePursuit}
-                        onClick={() => onTeleport(d.x, d.z, d.name)}
-                        className="text-left px-2.5 py-2 rounded-lg bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-[#00f0ff]/55 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                        key={`${d.name}-${d.sub}`}
+                        onClick={() => onSetGps(d.x, d.z, d.name)}
+                        className="text-left px-2.5 py-2 rounded-none bg-[#0c121e] hover:bg-[#131d30] border border-slate-800 hover:border-[#F59E0B]/55 transition-colors cursor-pointer"
                       >
                         <div className="text-xs font-bold text-white truncate">{d.name}</div>
                         <div className="text-[10px] text-slate-400 truncate mt-0.5">{d.sub}</div>
@@ -5692,15 +5655,15 @@ export function WorldMapModal({
                   Safehouse
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-[#F59E0B] inline-block" />
+                  <span className="w-2.5 h-2.5 rounded-none bg-[#F59E0B] inline-block" />
                   Cooldown Shed
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-0.5 bg-[#00f0ff] inline-block" />
+                  <span className="w-3 h-0.5 bg-[#F59E0B] inline-block" />
                   Route
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-0.5 bg-[#ff007f] inline-block" />
+                  <span className="w-3 h-0.5 bg-[#F59E0B] inline-block" />
                   Braking
                 </span>
                 <span className="flex items-center gap-1.5">
@@ -5708,15 +5671,11 @@ export function WorldMapModal({
                   Speed Trap
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#F59E0B] inline-block" />
-                  Drift Zone
-                </span>
-                <span className="flex items-center gap-1.5">
                   <span className="w-3 h-0.5 bg-amber-400 inline-block" />
                   Metro Rail
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#00f0ff] inline-block" />
+                  <span className="w-2 h-2 rounded-full bg-[#F59E0B] inline-block" />
                   Player Car
                 </span>
               </section>

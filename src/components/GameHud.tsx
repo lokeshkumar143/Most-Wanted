@@ -187,11 +187,14 @@ export function GameHud({
     [career, activeBlacklistTarget],
   );
 
-  // --- LIVE RECTANGULAR TACTICAL GPS MINIMAP DIMENSIONS ---
-  const mapWidth = 226;
-  const mapHeight = 148;
-  const canvasW = 226;
-  const canvasH = 148;
+  // --- HYBRID DIGITAL / ANALOG SPEEDOMETER & RPM ARC MATH ---
+  const rpmRatio = Math.min(1, Math.max(0, hud.rpm / 8200));
+
+  // --- ROCKPORT HEADING-UP CIRCULAR RADAR ---
+  const mapWidth = 176;
+  const mapHeight = 176;
+  const canvasW = 176;
+  const canvasH = 176;
   const mapCx = canvasW * 0.5;
   const mapCy = canvasH * 0.58;
 
@@ -594,12 +597,12 @@ export function GameHud({
       if (curAnalysis) {
         for (const corner of curAnalysis.corners) {
           if (corner.brakingSegment.length >= 2) {
-            strokeWorldPolyline(corner.brakingSegment, '#ff007f', 4.4, [5, 3]);
+            strokeWorldPolyline(corner.brakingSegment, '#F59E0B', 4.4, [5, 3]);
           }
           if (corner.apexSegment.length >= 2) {
             strokeWorldPolyline(
               corner.apexSegment,
-              corner.kind === 'chicane' ? '#e879f9' : '#ff007f',
+              corner.kind === 'chicane' ? '#e879f9' : '#F59E0B',
               4.4,
             );
           }
@@ -609,7 +612,7 @@ export function GameHud({
             ctx.arc(ax, ay, 3.4, 0, Math.PI * 2);
             ctx.fillStyle = '#06090f';
             ctx.fill();
-            ctx.strokeStyle = '#ff007f';
+            ctx.strokeStyle = '#F59E0B';
             ctx.lineWidth = 1.6;
             ctx.stroke();
 
@@ -654,7 +657,7 @@ export function GameHud({
             ctx.closePath();
             ctx.fillStyle = '#ffffff';
             ctx.fill();
-            ctx.strokeStyle = arr.isCornerExit ? '#ff007f' : '#38BDF8';
+            ctx.strokeStyle = arr.isCornerExit ? '#F59E0B' : '#38BDF8';
             ctx.lineWidth = 1;
             ctx.stroke();
             ctx.restore();
@@ -704,9 +707,9 @@ export function GameHud({
           ctx.lineTo(0, 2.2);
           ctx.lineTo(4.4, 4.6);
           ctx.closePath();
-          ctx.fillStyle = '#ff007f';
+          ctx.fillStyle = '#F59E0B';
           ctx.fill();
-          ctx.strokeStyle = '#00f0ff';
+          ctx.strokeStyle = '#F59E0B';
           ctx.lineWidth = 1.2;
           ctx.stroke();
           ctx.restore();
@@ -719,7 +722,7 @@ export function GameHud({
           ctx.fillStyle = 'rgba(255, 46, 76, 0.28)';
           ctx.fill();
           ctx.rotate(Math.PI / 4);
-          ctx.fillStyle = '#ff2e4c';
+          ctx.fillStyle = '#F59E0B';
           ctx.strokeStyle = '#fbbf24';
           ctx.lineWidth = 1.8;
           ctx.fillRect(-5.4, -5.4, 10.8, 10.8);
@@ -809,7 +812,7 @@ export function GameHud({
           ctx.translate(mx, my);
           ctx.rotate(Math.PI / 4);
           ctx.fillStyle = '#06090f';
-          ctx.strokeStyle = m.kind === 'bridge' ? '#ff007f' : '#00f0ff';
+          ctx.strokeStyle = m.kind === 'bridge' ? '#F59E0B' : '#F59E0B';
           ctx.lineWidth = 2.1;
           ctx.fillRect(-4.8, -4.8, 9.6, 9.6);
           ctx.strokeRect(-4.8, -4.8, 9.6, 9.6);
@@ -819,7 +822,7 @@ export function GameHud({
           ctx.arc(mx, my, 6, 0, Math.PI * 2);
           ctx.fillStyle = 'rgba(0, 240, 255, 0.24)';
           ctx.fill();
-          ctx.strokeStyle = '#00f0ff';
+          ctx.strokeStyle = '#F59E0B';
           ctx.lineWidth = 1.9;
           ctx.stroke();
           ctx.beginPath();
@@ -836,7 +839,7 @@ export function GameHud({
           ctx.closePath();
           ctx.fillStyle = '#facc15';
           ctx.fill();
-          ctx.strokeStyle = '#ff007f';
+          ctx.strokeStyle = '#F59E0B';
           ctx.lineWidth = 1.3;
           ctx.stroke();
           ctx.restore();
@@ -917,7 +920,7 @@ export function GameHud({
           ctx.fillRect(-2.4, -2.4, 4.8, 4.8);
           ctx.restore();
         } else if (m.kind === 'police_station') {
-          // Crisp Fairhaven PD Shield Pin on live GPS minimap
+          // Crisp Rockport PD Shield Pin on live GPS minimap
           ctx.save();
           ctx.translate(mx, my);
           ctx.beginPath();
@@ -974,7 +977,7 @@ export function GameHud({
           ctx.lineTo(0, 1.4);
           ctx.lineTo(-4.2, 3.4);
           ctx.closePath();
-          ctx.fillStyle = '#00f0ff';
+          ctx.fillStyle = '#F59E0B';
           ctx.fill();
           ctx.restore();
         } else if (m.kind === 'billboard') {
@@ -1059,7 +1062,7 @@ export function GameHud({
       bodyGrad.addColorStop(1, '#94a3b8');
       ctx.fillStyle = bodyGrad;
       ctx.fill();
-      ctx.strokeStyle = '#00f0ff';
+      ctx.strokeStyle = '#F59E0B';
       ctx.lineWidth = 1.35;
       ctx.stroke();
 
@@ -1239,7 +1242,7 @@ export function GameHud({
               <span className="font-mono-num text-[10px] uppercase tracking-[0.2em] text-[#8A909E]">
                 {hud.cinematicCut.kind === 'takedown'
                   ? `TAKEDOWN IMPACT CAM · ${Math.round((hud.timeScale ?? 0.35) * 100)}%`
-                  : `FAIRHAVEN LIVE CAM · ${Math.round((hud.timeScale ?? 0.35) * 100)}%`}
+                  : `ROCKPORT LIVE CAM · ${Math.round((hud.timeScale ?? 0.35) * 100)}%`}
               </span>
             </div>
           ) : (
@@ -1255,8 +1258,8 @@ export function GameHud({
               )}
             </div>
           ) : (
-            <div className="mb-24 self-center bg-[#090d15]/92 border-l-4 border-l-[#00f0ff] border-y border-r border-white/15 px-4 py-1.5 flex items-center gap-3">
-              <span className="font-display font-bold text-sm uppercase tracking-[0.14em] text-[#00f0ff]">
+            <div className="mb-24 self-center bg-[#090d15]/92 border-l-4 border-l-[#F59E0B] border-y border-r border-white/15 px-4 py-1.5 flex items-center gap-3">
+              <span className="font-display font-bold text-sm uppercase tracking-[0.14em] text-[#F59E0B]">
                 {hud.cinematicCut.label}
               </span>
               {hud.cinematicCut.subtitle && (
@@ -1288,9 +1291,9 @@ export function GameHud({
           <button
             onClick={onOpenMap}
             className="flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#f8fafc] hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
-            title="Open Fairhaven City Map (M / Tab)"
+            title="Open Rockport City Map (M / Tab)"
           >
-            <MapIcon className="w-3.5 h-3.5 text-[#00f0ff]" />
+            <MapIcon className="w-3.5 h-3.5 text-[#F59E0B]" />
             <span>Map</span>
           </button>
           {!hud.race && hud.pursuit.stage === 'none' && (
@@ -1308,15 +1311,15 @@ export function GameHud({
                 className="flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#cbd5e1] hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
                 title="Open Blacklist Rivals Dossier & Live Activity Feed"
               >
-                <Trophy className="w-3.5 h-3.5 text-[#ff2e4c]" />
+                <Trophy className="w-3.5 h-3.5 text-[#F59E0B]" />
                 <span className="hidden lg:inline">Blacklist</span>
               </button>
               <button
                 onClick={onTriggerPursuit}
-                className="flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-rose-300 hover:text-white hover:bg-[#ff2e4c]/20 transition-colors cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-rose-300 hover:text-white hover:bg-[#F59E0B]/20 transition-colors cursor-pointer whitespace-nowrap"
                 title="Start Police Pursuit (P)"
               >
-                <ShieldAlert className="w-3.5 h-3.5 text-[#ff2e4c]" />
+                <ShieldAlert className="w-3.5 h-3.5 text-[#F59E0B]" />
                 <span className="hidden lg:inline">Pursuit</span>
               </button>
             </>
@@ -1327,14 +1330,14 @@ export function GameHud({
               className="hidden xl:flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#cbd5e1] hover:text-white hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
               title="Upload Custom Map Image or Route File"
             >
-              <Upload className="w-3.5 h-3.5 text-[#ff007f]" />
+              <Upload className="w-3.5 h-3.5 text-[#F59E0B]" />
               <span>Upload</span>
             </button>
           )}
           {(hud.race || hud.pursuit.stage !== 'none') && !hud.race?.isPrologueSabotage && (
             <button
               onClick={onCancelActivity}
-              className="flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-rose-300 hover:bg-[#ff2e4c]/20 transition-colors cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-rose-300 hover:bg-[#F59E0B]/20 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Flag className="w-3.5 h-3.5" />
               <span>Exit</span>
@@ -1345,12 +1348,12 @@ export function GameHud({
             className="px-2.5 py-2 text-[#cbd5e1] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
           >
-            {muted ? <VolumeX className="w-3.5 h-3.5 text-[#ff2e4c]" /> : <Volume2 className="w-3.5 h-3.5" />}
+            {muted ? <VolumeX className="w-3.5 h-3.5 text-[#F59E0B]" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
         </div>
 
         {openingMission?.active && !hud.race && hud.pursuit.stage === 'none' && (
-          <div className="pointer-events-auto w-[275px] bg-[#080c15]/92 border border-white/14 rounded-lg px-3.5 py-2.5 shadow-lg">
+          <div className="pointer-events-auto w-[275px] bg-[#080c15]/92 border border-white/14 rounded-none px-3.5 py-2.5 shadow-lg">
             <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
               <div className="text-[11px] font-bold text-amber-400 truncate">
                 {career.driverCallsign} · First Shakedown
@@ -1390,13 +1393,13 @@ export function GameHud({
                 )}
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className={`truncate ${openingMission.waypointDone ? 'text-emerald-400 line-through' : 'text-cyan-300'}`}>
+                <span className={`truncate ${openingMission.waypointDone ? 'text-emerald-400 line-through' : 'text-amber-300'}`}>
                   Reach {openingMission.waypointLabel}
                 </span>
                 {openingMission.waypointDone ? (
                   <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 ) : (
-                  <span className="font-mono-num text-cyan-300 shrink-0">
+                  <span className="font-mono-num text-amber-300 shrink-0">
                     {formatDist(
                       Math.round(
                         Math.hypot(
@@ -1636,7 +1639,7 @@ export function GameHud({
           </div>
 
           {hud.freeLookActive && (
-            <div className="px-3 py-1 bg-[#090d15]/90 border border-[#00f0ff]/45 rounded-lg text-[10px] font-mono-num text-[#67f6ff] tracking-wide whitespace-nowrap">
+            <div className="px-3 py-1 bg-[#090d15]/90 border border-[#F59E0B]/45 rounded-none text-[10px] font-mono-num text-[#FCD34D] tracking-wide whitespace-nowrap">
               {hud.freeLookLocked
                 ? '360° ORBIT LOCKED · Drag / Q·E / Scroll · Press C or 360° to exit'
                 : '360° FREE-LOOK · Drag / Q·E / Scroll'}
@@ -1707,7 +1710,7 @@ export function GameHud({
               <div className="mt-1.5 flex items-center justify-between gap-4 text-[11px] font-mono-num text-[#8A909E]">
                 {hud.race.isFinalEscape ? (
                   <>
-                    <span className="text-[#E62E2D] font-bold">FINAL ESCAPE · OLD FAIRHAVEN BRIDGE</span>
+                    <span className="text-[#E62E2D] font-bold">FINAL ESCAPE · OLD ROCKPORT BRIDGE</span>
                     <span className="text-[#F59E0B]">{formatDist(hud.race.distanceToGoalM)}</span>
                   </>
                 ) : hud.race.isChallenge && hud.race.challengeObjectiveText ? (
@@ -1793,7 +1796,7 @@ export function GameHud({
                       {(hud.race.bountyTarget ?? 5000).toLocaleString()}
                     </span>
                     <span className="text-[#60A5FA] truncate">
-                      {hud.race.dispatchPrecinctName ?? 'FAIRHAVEN PD DISPATCH'}
+                      {hud.race.dispatchPrecinctName ?? 'ROCKPORT PD DISPATCH'}
                     </span>
                   </>
                 ) : hud.race.type === 'takedown' ? (
@@ -1802,7 +1805,7 @@ export function GameHud({
                       CRUISERS BLASTED {hud.race.takedownsDone ?? 0} / {hud.race.takedownsTarget ?? 2}
                     </span>
                     <span className="text-[#60A5FA] truncate">
-                      {hud.race.dispatchPrecinctName ?? 'FAIRHAVEN PD DISPATCH'}
+                      {hud.race.dispatchPrecinctName ?? 'ROCKPORT PD DISPATCH'}
                     </span>
                   </>
                 ) : (
@@ -1885,7 +1888,7 @@ export function GameHud({
                       }
                     >
                       {hud.race.pursuitEventPhase === 'evade'
-                        ? 'ALL CRUISERS BLASTED — EVADE FAIRHAVEN PD TO WIN!'
+                        ? 'ALL CRUISERS BLASTED — EVADE ROCKPORT PD TO WIN!'
                         : 'RAM, WALL-SHUNT, OR DROP PURSUIT BREAKERS ON PD CRUISERS'}
                     </span>
                   </div>
@@ -1988,7 +1991,7 @@ export function GameHud({
                             ? 'bg-[#10B981]'
                             : idx >= 8
                               ? 'bg-[#F59E0B]'
-                              : 'bg-[#38F2FF]';
+                              : 'bg-[#F59E0B]';
                       return (
                         <div
                           key={idx}
@@ -2077,7 +2080,7 @@ export function GameHud({
             <div className="w-full glass-panel-dense corner-brackets border-[#E62E2D]/50 chamfer-4 px-4 py-2.5">
               <div className="flex items-center justify-between gap-3 text-xs font-mono-num">
                 <div className="flex items-center gap-2">
-                  <span className="font-display italic font-extrabold text-base text-[#ff2e4c] tracking-wide">
+                  <span className="font-display italic font-extrabold text-base text-[#F59E0B] tracking-wide">
                     HEAT {hud.pursuit.heatLevel}
                   </span>
                   <span className="text-white/25">/</span>
@@ -2116,7 +2119,7 @@ export function GameHud({
                   />
                 ) : hud.pursuit.bustedProgress > 0.02 ? (
                   <div
-                    className="h-full bg-[#ff2e4c]"
+                    className="h-full bg-[#F59E0B]"
                     style={{ width: `${Math.round(hud.pursuit.bustedProgress * 100)}%` }}
                   />
                 ) : (
@@ -2135,7 +2138,7 @@ export function GameHud({
             </div>
           )}
 
-          {/* Active Fairhaven Drift Zone Live Telemetry Bar */}
+          {/* Active Rockport Drift Zone Live Telemetry Bar */}
           {hud.activeDriftZoneLabel && (
             <div className="w-full max-w-[380px] glass-panel chamfer-4 border-[#F59E0B]/55 px-4 py-2">
               <div className="flex items-center justify-between gap-3 text-[11px] font-mono-num">
@@ -2168,9 +2171,9 @@ export function GameHud({
           {/* Crisp Motorsport Event Notification Banner */}
           {hud.bannerText && (
             <div
-              className={`px-4 py-1.5 rounded-lg font-display italic font-bold text-sm sm:text-base tracking-wider uppercase border ${
+              className={`px-4 py-1.5 rounded-none font-display italic font-bold text-sm sm:text-base tracking-wider uppercase border ${
                 hud.bannerTone === 'red'
-                  ? 'bg-[#220a10]/95 border-[#ff2e4c]/70 text-rose-100'
+                  ? 'bg-[#220a10]/95 border-[#F59E0B]/70 text-rose-100'
                   : hud.bannerTone === 'cyan'
                     ? 'bg-[#081b26]/95 border-sky-400/65 text-sky-100'
                     : hud.bannerTone === 'emerald'
@@ -2188,7 +2191,7 @@ export function GameHud({
               key={saveToast.id}
               className="mt-1 flex items-center gap-2.5 px-3.5 py-2 bg-[#0B0C0E]/95 border border-[#10B981]/60 border-l-4 border-l-[#10B981] chamfer-4 shadow-[0_8px_28px_rgba(0,0,0,0.55)]"
             >
-              <span className="w-5 h-5 rounded-sm bg-[#10B981] text-[#05150f] flex items-center justify-center shrink-0">
+              <span className="w-5 h-5 rounded-none bg-[#10B981] text-[#05150f] flex items-center justify-center shrink-0">
                 <Check className="w-3.5 h-3.5 stroke-[3]" />
               </span>
               <div className="min-w-0 text-left">
@@ -2237,8 +2240,8 @@ export function GameHud({
         <div className="flex flex-col items-end gap-2 shrink-0">
           <div className="pointer-events-auto flex items-center gap-1.5">
             {/* Camera View Toggle Bar: Chase | Hood | Cinematic + 360° */}
-            <div className="flex items-center bg-[#090d15]/92 border border-white/14 rounded-lg overflow-hidden divide-x divide-white/10 shadow-lg">
-              <div className="hidden sm:flex items-center px-2 py-1.5 text-[#00f0ff]">
+            <div className="flex items-center bg-[#090d15]/92 border border-white/14 rounded-none overflow-hidden divide-x divide-white/10 shadow-lg">
+              <div className="hidden sm:flex items-center px-2 py-1.5 text-[#F59E0B]">
                 <Camera className="w-3.5 h-3.5" />
               </div>
               {CAMERA_TOGGLE_OPTIONS.map((opt) => {
@@ -2251,7 +2254,7 @@ export function GameHud({
                     }
                     className={`px-2.5 py-1.5 text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap ${
                       isActive
-                        ? 'bg-[#00f0ff] text-black'
+                        ? 'bg-[#F59E0B] text-black'
                         : 'text-[#cbd5e1] hover:text-white hover:bg-white/10'
                     }`}
                     title={`Switch to ${opt.label} Camera (C)`}
@@ -2280,7 +2283,7 @@ export function GameHud({
             {onOpenPause && (
               <button
                 onClick={onOpenPause}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-[#090d15]/92 border border-white/14 hover:border-amber-400 rounded-lg text-[11px] font-black uppercase tracking-wider text-white transition-colors cursor-pointer shadow-lg"
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-[#090d15]/92 border border-white/14 hover:border-amber-400 rounded-none text-[11px] font-black uppercase tracking-wider text-white transition-colors cursor-pointer shadow-lg"
                 title="Pause Menu (Esc)"
               >
                 <Pause className="w-3.5 h-3.5 text-amber-400" />
@@ -2292,12 +2295,12 @@ export function GameHud({
           {/* Live Drift / Speed Score Multiplier Pod + Signal Indicator */}
           <div className="flex items-start gap-2">
             {hud.nearbySignal && (
-              <div className="flex flex-col items-center gap-1 px-1.5 py-1.5 bg-[#090d15]/92 border border-white/15 rounded-lg">
+              <div className="flex flex-col items-center gap-1 px-1.5 py-1.5 bg-[#090d15]/92 border border-white/15 rounded-none">
                 <span
                   className="w-2 h-2 rounded-full"
                   style={{
-                    backgroundColor: hud.nearbySignal === 'red' ? '#ff2e4c' : '#26141a',
-                    boxShadow: hud.nearbySignal === 'red' ? '0 0 7px #ff2e4c' : 'none',
+                    backgroundColor: hud.nearbySignal === 'red' ? '#F59E0B' : '#26141a',
+                    boxShadow: hud.nearbySignal === 'red' ? '0 0 7px #F59E0B' : 'none',
                   }}
                 />
                 <span
@@ -2332,7 +2335,7 @@ export function GameHud({
                         hud.drifting
                           ? 'text-amber-400'
                           : hud.driftScore > 0
-                            ? 'text-cyan-400'
+                            ? 'text-amber-400'
                             : 'text-slate-500'
                       }`}
                     />
@@ -2345,12 +2348,12 @@ export function GameHud({
                           : 'SCORE'}
                   </span>
                   <span
-                    className={`px-1.5 py-0.5 text-[10px] font-mono-num font-black rounded-sm ${
+                    className={`px-1.5 py-0.5 text-[10px] font-mono-num font-black rounded-none ${
                       hud.driftMultiplier >= 3
                         ? 'bg-rose-500 text-white'
                         : hud.driftMultiplier > 1
                           ? 'bg-amber-400 text-black'
-                          : 'bg-white/10 text-cyan-300'
+                          : 'bg-white/10 text-amber-300'
                     }`}
                   >
                     ×{hud.driftMultiplier.toFixed(1)}
@@ -2386,9 +2389,9 @@ export function GameHud({
         </div>
       </div>
 
-      {/* BOTTOM ROW: Live Circular GPS Minimap (Left) | Contextual Prompt (Center) | Hybrid Analog/Digital Speedometer (Right) */}
+      {/* BOTTOM ROW: Rockport Radar (Left) | Context Prompt (Center) | Speedometer (Right) */}
       <div className="flex items-end justify-between gap-4">
-        {/* BOTTOM-LEFT: SLEEK RECTANGULAR CYAN-LABELED GPS RADAR + TURN STRIP + HEAT STRIP */}
+        {/* BOTTOM-LEFT: CIRCULAR ROCKPORT RADAR + TURN STRIP + HEAT READOUT */}
         <div className="flex flex-col items-start gap-1.5 pointer-events-auto">
           {/* Live Directional Turn Indicator Strip (when Race or GPS Route is Active) */}
           {upcomingTurn && (
@@ -2425,15 +2428,15 @@ export function GameHud({
             </div>
           )}
 
-          {/* Electric-Cyan GPS Header Tag sitting flush above the tactical map */}
+          {/* Amber GPS Header Tag above the circular tactical map */}
           <div className="flex items-center justify-between px-0.5" style={{ width: mapWidth }}>
             <span
-              className="font-display font-bold text-[13px] tracking-[0.22em] text-[#22F2FF] leading-none"
-              style={{ textShadow: '0 0 10px rgba(34, 242, 255, 0.78)' }}
+              className="shrink-0 font-display font-bold text-[13px] tracking-[0.22em] text-[#F59E0B] leading-none"
+              style={{ textShadow: '0 0 8px rgba(245, 158, 11, 0.42)' }}
             >
               GPS
             </span>
-            <span className="font-mono-num text-[9px] font-bold tracking-[0.14em] text-[#CBD5E1]/80 uppercase">
+            <span className="min-w-0 flex-1 text-right truncate font-mono-num text-[9px] font-bold tracking-[0.14em] text-[#CBD5E1]/80 uppercase">
               {customTrack
                 ? customTrack.name
                 : hud.gpsTarget && !hud.race
@@ -2445,17 +2448,17 @@ export function GameHud({
             </span>
           </div>
 
-          {/* Sleek Rectangular Obsidian GPS Radar Frame */}
-          <div className="relative" style={{ width: mapWidth, height: mapHeight }}>
+          {/* Circular Obsidian Radar Frame */}
+          <div className="relative rounded-full overflow-hidden border border-[#F59E0B]/65 shadow-[0_0_0_3px_rgba(0,0,0,0.8),0_0_16px_rgba(245,158,11,0.12)]" style={{ width: mapWidth, height: mapHeight }}>
             <button
               onClick={onOpenMap}
-              title="Open Fairhaven City Map (M / Tab)"
-              className="relative w-full h-full overflow-hidden bg-[#090c12]/94 border border-[#22F2FF]/35 hover:border-[#22F2FF]/80 transition-colors cursor-pointer shadow-[0_14px_34px_rgba(0,0,0,0.82),0_0_18px_rgba(34,242,255,0.12)]"
+              title="Open Rockport City Map (M / Tab)"
+              className="relative w-full h-full overflow-hidden bg-[#090c12]/94 rounded-full transition-colors cursor-pointer"
             >
               <div className="absolute inset-0 flex items-center justify-center overflow-hidden pointer-events-none">
                 <canvas
                   ref={minimapCanvasRef}
-                  className="block shrink-0 pointer-events-none"
+                  className="block shrink-0 pointer-events-none rounded-full"
                   style={{
                     width: canvasW,
                     height: canvasH,
@@ -2467,14 +2470,14 @@ export function GameHud({
                 className="absolute inset-0 pointer-events-none"
                 style={{
                   boxShadow:
-                    'inset 0 0 18px rgba(5, 8, 14, 0.85), inset 0 0 0 1px rgba(34, 242, 255, 0.16)',
+                    'inset 0 0 18px rgba(5, 8, 14, 0.72), inset 0 0 0 1px rgba(245, 158, 11, 0.24)',
                 }}
               />
 
-              {/* Crisp Bottom-Center Cyan Cardinal Compass Marker */}
+              {/* Crisp Bottom-Center Amber Cardinal Compass Marker */}
               <div
-                className="absolute bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-0.2 bg-[#070a10]/85 text-[9px] font-mono-num font-bold tracking-[0.16em] text-[#22F2FF]"
-                style={{ textShadow: '0 0 6px rgba(34, 242, 255, 0.7)' }}
+                className="absolute bottom-2 left-1/2 -translate-x-1/2 px-1.5 py-0.2 bg-[#070a10]/85 text-[9px] font-mono-num font-bold tracking-[0.16em] text-[#F59E0B]"
+                style={{ textShadow: '0 0 6px rgba(245, 158, 11, 0.55)' }}
               >
                 {compassLabel}
               </div>

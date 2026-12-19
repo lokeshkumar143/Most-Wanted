@@ -133,7 +133,7 @@ export function StoryBeatModal({
       {/* 2.39:1 Bottom Cinema Letterbox Bar + Hold-to-Skip */}
       <div className="h-[max(7vh,48px)] w-full bg-[#0B0C0E] border-t border-white/10 px-6 flex items-center justify-between shrink-0">
         <span className="font-mono-num text-[10px] uppercase tracking-[0.18em] text-[#8A909E]">
-          FAIRHAVEN CAREER BRIEFING
+          ROCKPORT CAREER BRIEFING
         </span>
         {onSkipToFreeRoam && (
           <HoldToSkipRing onSkip={onSkipToFreeRoam} label="SKIP PROLOGUE" />
@@ -199,7 +199,7 @@ export function StarterCarPickerModal({
       <header className="pointer-events-auto h-12 glass-strip px-6 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <span className="font-mono-num text-[10px] uppercase tracking-[0.22em] text-[#E62E2D]">
-            ACT 3 · FAIRHAVEN CAR LOT
+            ACT 3 · ROCKPORT CAR LOT
           </span>
           <span className="text-white/15">|</span>
           <span className="font-display font-bold text-base uppercase tracking-[0.08em] text-[#F4F5F7]">
@@ -687,7 +687,7 @@ export function PursuitSummaryModal({
                 evaded ? 'text-[#10B981]' : 'text-[#E62E2D]'
               }`}
             >
-              FAIRHAVEN POLICE DEPARTMENT
+              ROCKPORT POLICE DEPARTMENT
             </div>
             <h2 className="mt-1 font-display font-bold text-4xl uppercase tracking-[0.04em] text-[#F4F5F7]">
               {evaded ? 'PURSUIT EVADED' : 'BUSTED'}
@@ -761,7 +761,7 @@ export function PursuitSummaryModal({
             onClick={onContinue}
             className="px-6 py-2.5 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.14em] chamfer-4 cursor-pointer"
           >
-            RETURN TO FAIRHAVEN
+            RETURN TO ROCKPORT
           </button>
         </div>
       </div>
@@ -811,7 +811,7 @@ export function PauseModal({
         <div className="flex items-center justify-between pb-4 border-b border-white/10">
           <div>
             <div className="font-mono-num text-[10px] uppercase tracking-[0.22em] text-[#E62E2D]">
-              SESSION PAUSED · FAIRHAVEN
+              SESSION PAUSED · ROCKPORT
             </div>
             <h2 className="font-display font-bold text-3xl uppercase tracking-[0.06em] text-[#F4F5F7]">
               REDLINE
@@ -889,7 +889,7 @@ export function PauseModal({
                   <Music className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
                   <div className="min-w-0">
                     <div className="text-[11px] font-bold text-[#F4F5F7] truncate">
-                      {nowPlaying ? nowPlaying.title : 'Nine Thou (Fairhaven Mix)'}
+                      {nowPlaying ? nowPlaying.title : 'Nine Thou (Rockport Mix)'}
                     </div>
                     <div className="font-mono-num text-[9px] uppercase tracking-[0.14em] text-[#8A909E] truncate">
                       {nowPlaying ? nowPlaying.artist : 'Styles of Beyond'}

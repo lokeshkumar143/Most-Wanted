@@ -180,16 +180,6 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
     }),
     [playerCarStats],
   );
-  const districtPursuitEvents = useMemo(() => {
-    const dist = selectedRival.district;
-    const bountyEv =
-      RACE_EVENTS.find((e) => e.type === 'bountyRun' && e.district === dist) ??
-      RACE_EVENTS.find((e) => e.type === 'bountyRun');
-    const takedownEv =
-      RACE_EVENTS.find((e) => e.type === 'takedown' && e.district === dist) ??
-      RACE_EVENTS.find((e) => e.type === 'takedown');
-    return { bountyEv, takedownEv };
-  }, [selectedRival.district]);
   const selectedIntel = getRivalIntel(selectedRival.rank);
   const selectedSheet = getRivalRapSheet(selectedRival.rank);
   const rivalProgress = useMemo(
@@ -379,7 +369,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
     [selectedRival.bossEvents],
   );
 
-  // Pre-compute exact route distance & telemetry for every qualifying race + boss leg of this rival
+  // Pre-compute route distance & telemetry for suggested events and boss legs
   const eventTelemetryMap = useMemo(() => {
     const map: Record<string, ReturnType<typeof getEventRouteTelemetry>> = {};
     for (const q of rivalProgress.qualifyingRaces) {
@@ -488,13 +478,13 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   onUiConfirm?.();
                   setInsideRival(false);
                 }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-white/15 hover:border-[#E62E2D] text-[#F4F5F7] font-mono-num text-[10px] font-bold uppercase tracking-[0.14em] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-white/15 hover:border-[#F59E0B] text-[#F4F5F7] font-mono-num text-[10px] font-bold uppercase tracking-[0.14em] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                <ArrowLeft className="w-3.5 h-3.5 text-[#E62E2D]" />
+                <ArrowLeft className="w-3.5 h-3.5 text-[#F59E0B]" />
                 <span>Blacklist 15</span>
               </button>
               <div className="flex items-center gap-2 min-w-0">
-                <span className="font-display font-bold text-base uppercase tracking-[0.08em] text-[#E62E2D] tabular-nums shrink-0">
+                <span className="font-display font-bold text-base uppercase tracking-[0.08em] text-[#F59E0B] tabular-nums shrink-0">
                   {rankFormatted}
                 </span>
                 <span className="font-display font-bold text-base uppercase tracking-[0.08em] text-[#F4F5F7] truncate">
@@ -560,8 +550,8 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
           <aside className="lg:col-span-4 xl:col-span-4 min-h-0 flex flex-col border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0B0D13] overflow-hidden">
             {/* Locked Future Rival Banner if applicable */}
             {isLocked && (
-              <div className="px-4 py-2 bg-[#E62E2D]/15 border-b border-[#E62E2D]/40 flex items-center gap-2 shrink-0">
-                <Lock className="w-3.5 h-3.5 text-[#E62E2D] shrink-0" />
+              <div className="px-4 py-2 bg-[#F59E0B]/15 border-b border-[#F59E0B]/40 flex items-center gap-2 shrink-0">
+                <Lock className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
                 <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.12em] text-[#F4F5F7]">
                   Defeat {currentTargetFormatted} ({activeTargetRival.name}) to unlock races
                 </span>
@@ -588,7 +578,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                       className="w-full h-full flex flex-col items-center justify-between p-2"
                       style={{
                         background:
-                          'linear-gradient(155deg, rgba(230,46,45,0.18) 0%, rgba(11,13,19,0.96) 62%, rgba(56,242,255,0.10) 100%)',
+                          'linear-gradient(155deg, rgba(245,158,11,0.18) 0%, rgba(11,13,19,0.96) 62%, rgba(245,158,11,0.10) 100%)',
                       }}
                     >
                       <div className="w-full flex items-center justify-between">
@@ -599,7 +589,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                       </div>
                       <CarSilhouetteSvg
                         specId={selectedSpec.id}
-                        accentColor={isDefeated ? '#10B981' : '#E62E2D'}
+                        accentColor={isDefeated ? '#10B981' : '#F59E0B'}
                         className="h-8 w-full"
                       />
                       <span className="font-mono-num text-[8px] uppercase tracking-[0.14em] text-[#CBD5E1] truncate w-full text-center">
@@ -608,7 +598,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                     </div>
                   )}
                   <div className="absolute bottom-1 left-1.5 right-1.5 flex items-center justify-between">
-                    <span className="font-display font-bold text-lg leading-none text-[#E62E2D] tabular-nums drop-shadow">
+                    <span className="font-display font-bold text-lg leading-none text-[#F59E0B] tabular-nums drop-shadow">
                       {rankFormatted}
                     </span>
                     <BrandLogo brand={selectedSpec.brand} size={15} />
@@ -681,16 +671,16 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
 
             {/* SCROLLABLE RACES LIST (SELECT ANY RACE TO VIEW FULL ROUTE & DISTANCE ON MAP) */}
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {/* 01. Qualifying Races */}
+              {/* 01. Race Wins */}
               <section className="space-y-2">
                 <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.16em]">
-                  <h3 className="text-[#F4F5F7] font-bold">01. Qualifying Races</h3>
+                  <h3 className="text-[#F4F5F7] font-bold">01. Race Wins</h3>
                   <span
                     className={`tabular-nums font-bold ${
                       rivalProgress.qualifyingMet ? 'text-[#10B981]' : 'text-[#F59E0B]'
                     }`}
                   >
-                    {rivalProgress.qualifyingDone} / {rivalProgress.qualifyingRequired} Done
+                    {rivalProgress.qualifyingDone} / {rivalProgress.qualifyingRequired} Wins
                   </span>
                 </div>
 
@@ -710,11 +700,11 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                           onUiHover?.();
                           setSelectedEventId(ev.id);
                         }}
-                        className={`w-full text-left p-3 border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#38F2FF] ${
+                        className={`w-full text-left p-3 border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F59E0B] ${
                           isSel
-                            ? 'bg-[#38F2FF]/[0.10] border-[#38F2FF]'
+                            ? 'bg-[#F59E0B]/[0.10] border-[#F59E0B]'
                             : done
-                              ? 'bg-[#10B981]/[0.06] border-[#10B981]/35 hover:border-[#38F2FF]/60'
+                              ? 'bg-[#10B981]/[0.06] border-[#10B981]/35 hover:border-[#F59E0B]/60'
                               : 'bg-white/[0.025] border-white/12 hover:border-white/30 hover:bg-white/[0.05]'
                         }`}
                       >
@@ -729,7 +719,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                             <span className="text-white/25">·</span>
                             <span className="text-[#8A909E] truncate">{item.districtLabel}</span>
                           </div>
-                          <span className="text-[#38F2FF] font-bold tabular-nums shrink-0">
+                          <span className="text-[#F59E0B] font-bold tabular-nums shrink-0">
                             {tm.totalRaceDistanceKm.toFixed(2)} km
                           </span>
                         </div>
@@ -745,7 +735,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                           <span
                             className={`font-bold uppercase ${
                               isSel
-                                ? 'text-[#38F2FF]'
+                                ? 'text-[#F59E0B]'
                                 : done
                                   ? 'text-[#10B981]'
                                   : isLocked
@@ -776,7 +766,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   </h3>
                   <span
                     className={`font-bold ${
-                      canLaunchShowdown ? 'text-[#10B981]' : 'text-[#E62E2D]'
+                      canLaunchShowdown ? 'text-[#10B981]' : 'text-[#F59E0B]'
                     }`}
                   >
                     {canLaunchShowdown ? 'Unlocked' : 'Locked'}
@@ -796,17 +786,17 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                           onUiHover?.();
                           setSelectedEventId(ev.id);
                         }}
-                        className={`w-full text-left px-3 py-2.5 border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#38F2FF] ${
+                        className={`w-full text-left px-3 py-2.5 border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F59E0B] ${
                           isSel
-                            ? 'bg-[#E62E2D]/16 border-[#E62E2D]'
+                            ? 'bg-[#F59E0B]/16 border-[#F59E0B]'
                             : 'bg-white/[0.02] border-white/10 hover:border-white/30'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 font-mono-num text-[10px]">
-                          <span className="text-[#E62E2D] font-bold uppercase tracking-[0.12em]">
+                          <span className="text-[#F59E0B] font-bold uppercase tracking-[0.12em]">
                             Boss Leg {legIdx + 1} · {ev.type.replace('_', ' ')}
                           </span>
-                          <span className="text-[#38F2FF] font-bold tabular-nums shrink-0">
+                          <span className="text-[#F59E0B] font-bold tabular-nums shrink-0">
                             {tm.totalRaceDistanceKm.toFixed(2)} km
                           </span>
                         </div>
@@ -865,7 +855,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 font-mono-num text-[10px] uppercase tracking-[0.16em] text-[#8A909E]">
-                    <span className="text-[#38F2FF] font-bold">
+                    <span className="text-[#F59E0B] font-bold">
                       {selectedRaceIsBossLeg
                         ? `Boss Showdown · ${selectedRaceEvent.type.replace('_', ' ')}`
                         : selectedRaceEvent.type.replace('_', ' ')}
@@ -901,7 +891,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   </div>
                   <div
                     data-testid="selected-race-distance"
-                    className="mt-0.5 font-mono-num text-base font-bold text-[#38F2FF] tabular-nums"
+                    className="mt-0.5 font-mono-num text-base font-bold text-[#F59E0B] tabular-nums"
                   >
                     {selectedRaceTelemetry.totalRaceDistanceKm.toFixed(2)} km
                   </div>
@@ -951,7 +941,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
               </div>
             </div>
 
-            {/* LIVE INTERACTIVE FAIRHAVEN FULL-ROUTE MAP CANVAS */}
+            {/* LIVE INTERACTIVE ROCKPORT FULL-ROUTE MAP CANVAS */}
             <div className="flex-1 min-h-0 p-3.5 flex flex-col">
               <RivalRouteMapCanvas
                 event={selectedRaceEvent}
@@ -963,7 +953,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
             <div className="px-5 py-3 border-t border-white/10 bg-[#0B0C0E] flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="min-w-0 font-mono-num text-[11px] text-[#8A909E]">
                 <span className="text-[#F4F5F7] font-bold">
-                  {selectedRaceTelemetry.orderedStreets[0]?.streetName || 'Fairhaven City'}
+                  {selectedRaceTelemetry.orderedStreets[0]?.streetName || 'Rockport City'}
                 </span>
                 <span className="mx-2 text-white/25">·</span>
                 <span className="tabular-nums">
@@ -1000,7 +990,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                         onChallengeRival(selectedRival, selectedRaceEvent);
                       }
                     }}
-                    className="px-6 py-2.5 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.12em] chamfer-4 inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-6 py-2.5 bg-[#F59E0B] hover:bg-[#d97706] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.12em] chamfer-4 inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Play className="w-4 h-4 fill-current" />
                     <span>
@@ -1049,12 +1039,12 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
         cash={career.cash}
         heatLevel={activeCar.heatLevel || 1}
         leftSlot={
-          <div className="flex items-center gap-2.5">
-            <Crosshair className="w-4 h-4 text-[#E62E2D]" />
-            <span className="font-display font-bold text-base uppercase tracking-[0.12em] text-[#F4F5F7]">
+          <div className="flex items-center gap-2 min-w-0 whitespace-nowrap">
+            <Crosshair className="w-4 h-4 text-[#F59E0B]" />
+            <span className="font-display font-bold text-sm sm:text-base uppercase tracking-[0.12em] text-[#F4F5F7] whitespace-nowrap">
               BLACKLIST 15
             </span>
-            <span className="font-mono-num text-[10px] text-[#8A909E] hidden sm:inline">
+            <span className="font-mono-num text-[10px] text-[#8A909E] hidden xl:inline">
               {career.defeatedRanks.length}/15 CLEARED
             </span>
           </div>
@@ -1064,7 +1054,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
             <button
               type="button"
               onClick={() => setDrawerOpen((v) => !v)}
-              className="h-full px-3.5 border-l border-white/10 font-mono-num text-[10px] uppercase tracking-[0.16em] text-[#8A909E] hover:text-[#F4F5F7] transition-colors cursor-pointer whitespace-nowrap"
+              className="h-full px-2 sm:px-3.5 border-l border-white/10 font-mono-num text-[9px] sm:text-[10px] uppercase tracking-[0.12em] text-[#8A909E] hover:text-[#F4F5F7] transition-colors cursor-pointer whitespace-nowrap"
             >
               {drawerOpen ? 'HIDE DOSSIER' : 'OPEN DOSSIER'}
             </button>
@@ -1084,10 +1074,10 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
       />
 
       {/* MIDDLE STAGE: Live 3D Rival Turntable Bay (Drag to Orbit) + Right-Hand Slide-Out Qualification Dossier */}
-      <div className="relative z-10 flex-1 min-h-0 flex items-stretch justify-between px-4 sm:px-6 py-4 gap-4 overflow-hidden">
+      <div className="relative z-10 flex-1 min-h-0 flex items-stretch justify-between px-3 sm:px-6 py-3 sm:py-4 gap-3 sm:gap-4 overflow-hidden">
         {/* Interactive transparent pointer-drag hit layer over the 3D car showcase */}
         <div
-          className="flex-1 min-w-0 relative flex flex-col justify-between pointer-events-auto cursor-grab active:cursor-grabbing select-none"
+          className="hidden lg:flex flex-1 min-w-0 relative flex-col justify-between pointer-events-auto cursor-grab active:cursor-grabbing select-none"
           onPointerDown={(e) => {
             if ((e.target as HTMLElement).closest('button')) return;
             dragStateRef.current = { active: true, x: e.clientX, y: e.clientY };
@@ -1143,7 +1133,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
             </div>
 
             <div className="mt-1 flex items-baseline gap-3">
-              <span className="font-display font-bold text-6xl sm:text-7xl leading-none text-[#E62E2D] tabular-nums">
+              <span className="font-display font-bold text-6xl sm:text-7xl leading-none text-[#F59E0B] tabular-nums">
                 {rankFormatted}
               </span>
               <div>
@@ -1168,7 +1158,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
             </div>
 
             {selectedRival.rank === 1 && (
-              <div className="mt-2.5 inline-flex items-center gap-2 bg-[#E62E2D]/18 border border-[#E62E2D]/70 px-3 py-1 chamfer-4">
+              <div className="mt-2.5 inline-flex items-center gap-2 bg-[#F59E0B]/18 border border-[#F59E0B]/70 px-3 py-1 chamfer-4">
                 <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.16em] text-[#F4F5F7]">
                   ULTIMATE TARGET · YOUR STOLEN BMW M3 GTR · 5-RACE GRAND FINALE
                 </span>
@@ -1185,7 +1175,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                 type="button"
                 data-testid="enter-rival-dossier-btn"
                 onClick={() => openRivalWithEvent()}
-                className="px-4 py-2 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-xs sm:text-sm uppercase tracking-[0.12em] chamfer-4 inline-flex items-center gap-2 transition-colors cursor-pointer shadow-[0_10px_28px_rgba(230,46,45,0.32)]"
+                className="px-4 py-2 bg-[#F59E0B] hover:bg-[#d97706] text-[#F4F5F7] font-display font-bold text-xs sm:text-sm uppercase tracking-[0.12em] chamfer-4 inline-flex items-center gap-2 transition-colors cursor-pointer shadow-[0_10px_28px_rgba(245,158,11,0.32)]"
               >
                 <MapIcon className="w-4 h-4 shrink-0" />
                 <span>
@@ -1199,7 +1189,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                     onUiConfirm?.();
                     onResetShowcaseOrbit();
                   }}
-                  className="px-3 py-2 bg-[#0B0C0E]/85 border border-white/15 hover:border-[#38F2FF]/60 text-[#CBD5E1] hover:text-[#38F2FF] font-mono-num text-[10px] uppercase tracking-[0.14em] chamfer-4 transition-colors cursor-pointer"
+                  className="px-3 py-2 bg-[#0B0C0E]/85 border border-white/15 hover:border-[#F59E0B]/60 text-[#CBD5E1] hover:text-[#F59E0B] font-mono-num text-[10px] uppercase tracking-[0.14em] chamfer-4 transition-colors cursor-pointer"
                 >
                   360° AUTO-SPIN
                 </button>
@@ -1215,14 +1205,14 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
             >
               <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-white/10">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-mono-num text-[9px] font-bold uppercase tracking-[0.16em] text-[#E62E2D] shrink-0">
+                  <span className="font-mono-num text-[9px] font-bold uppercase tracking-[0.16em] text-[#F59E0B] shrink-0">
                     3D SHOWCASE
                   </span>
                   <span className="font-display font-bold text-xs uppercase tracking-[0.06em] text-[#F4F5F7] truncate">
                     {rankFormatted} {selectedSpec.brand} {selectedSpec.name}
                   </span>
                 </div>
-                <span className="font-mono-num text-[9px] text-[#38F2FF] uppercase tracking-[0.12em] shrink-0">
+                <span className="font-mono-num text-[9px] text-[#F59E0B] uppercase tracking-[0.12em] shrink-0">
                   DRAG TO ORBIT
                 </span>
               </div>
@@ -1250,7 +1240,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                 type="button"
                 onClick={() => stepSelection(-1)}
                 disabled={selectedIndex <= 0}
-                className="p-2 bg-[#0B0C0E]/90 border border-white/15 chamfer-4 text-[#F4F5F7] hover:border-white/35 disabled:opacity-30 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#E62E2D]"
+                className="p-2 bg-[#0B0C0E]/90 border border-white/15 chamfer-4 text-[#F4F5F7] hover:border-white/35 disabled:opacity-30 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F59E0B]"
                 aria-label="Previous Rival"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -1259,7 +1249,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                 type="button"
                 onClick={() => stepSelection(1)}
                 disabled={selectedIndex >= orderedRivals.length - 1}
-                className="p-2 bg-[#0B0C0E]/90 border border-white/15 chamfer-4 text-[#F4F5F7] hover:border-white/35 disabled:opacity-30 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#E62E2D]"
+                className="p-2 bg-[#0B0C0E]/90 border border-white/15 chamfer-4 text-[#F4F5F7] hover:border-white/35 disabled:opacity-30 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F59E0B]"
                 aria-label="Next Rival"
               >
                 <ChevronRight className="w-4 h-4" />
@@ -1276,11 +1266,11 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
           <aside
             key={selectedRival.rank}
             aria-label={`Rival ${rankFormatted} ${selectedRival.name} Qualification Dossier`}
-            className={`pointer-events-auto w-full max-w-[436px] ml-auto glass-panel-dense corner-brackets chamfer-6 flex flex-col overflow-hidden animate-slide-left transition-colors ${
+            className={`pointer-events-auto w-full max-w-[436px] max-lg:max-w-none max-lg:ml-0 max-lg:bg-[#0B0C0E]/92 ml-auto glass-panel-dense corner-brackets chamfer-6 flex flex-col overflow-hidden animate-slide-left transition-colors ${
               unlockPulseRank === selectedRival.rank
-                ? 'animate-unlock-pulse border-[#E62E2D]'
+                ? 'animate-unlock-pulse border-[#F59E0B]'
                 : isBossUnlocked
-                  ? 'border-[#E62E2D]/65'
+                  ? 'border-[#F59E0B]/65'
                   : 'border-white/12'
             }`}
           >
@@ -1288,7 +1278,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
             {showBossUnlockStamp && isRevealTarget && isBossUnlocked && (
               <div
                 data-testid="boss-duel-unlocked-stamp"
-                className="px-5 py-3 bg-[#E62E2D] border-b border-white/25 flex items-center justify-between gap-3 shrink-0 animate-stamp-slam"
+                className="px-5 py-3 bg-[#F59E0B] border-b border-white/25 flex items-center justify-between gap-3 shrink-0 animate-stamp-slam"
               >
                 <div className="min-w-0">
                   <div className="font-mono-num text-[9px] font-bold uppercase tracking-[0.22em] text-[#FEF08A]">
@@ -1316,9 +1306,9 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
             {isLocked && (
               <div
                 data-testid="locked-dossier-banner"
-                className="px-5 py-2.5 bg-[#E62E2D]/14 border-b border-[#E62E2D]/40 flex items-center gap-2.5 shrink-0"
+                className="px-5 py-2.5 bg-[#F59E0B]/14 border-b border-[#F59E0B]/40 flex items-center gap-2.5 shrink-0"
               >
-                <Lock className="w-3.5 h-3.5 text-[#E62E2D] shrink-0" />
+                <Lock className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
                 <span className="font-mono-num text-[10px] font-bold uppercase tracking-[0.14em] text-[#F4F5F7]">
                   DEFEAT RIVAL {currentTargetFormatted} ({activeTargetRival.name.toUpperCase()}) TO UNLOCK THIS DOSSIER
                 </span>
@@ -1337,13 +1327,13 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                       className="w-11 h-11 object-cover object-top border border-white/15 shrink-0"
                     />
                   ) : (
-                    <div className="w-11 h-11 border border-white/15 bg-white/[0.04] flex items-center justify-center font-mono-num text-sm font-bold text-[#E62E2D] shrink-0">
+                    <div className="w-11 h-11 border border-white/15 bg-white/[0.04] flex items-center justify-center font-mono-num text-sm font-bold text-[#F59E0B] shrink-0">
                       {rankFormatted}
                     </div>
                   )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#8A909E]">
-                      <span className="text-[#E62E2D] font-bold">{rankFormatted}</span>
+                      <span className="text-[#F59E0B] font-bold">{rankFormatted}</span>
                       <span aria-hidden="true">·</span>
                       <span className="truncate">
                         {selectedRival.territoryLabel || selectedRival.district}
@@ -1402,18 +1392,18 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
 
             {/* SCROLLABLE 3-SECTION QUALIFICATION CHECKLIST */}
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-              {/* SECTION 1 — REQUIRED QUALIFYING RACES (2 to 3 Specific Events) */}
+              {/* SECTION 1 — RACE EVENT SELECTION */}
               <section aria-labelledby="section-qualifying-races" className="space-y-2.5">
                 <div className="flex items-center justify-between font-mono-num text-[10px] uppercase tracking-[0.16em]">
                   <h3 id="section-qualifying-races" className="text-[#F4F5F7] font-bold">
-                    01. Required Qualifying Races
+                    01. Race Events
                   </h3>
                   <span
                     className={`tabular-nums font-bold ${
                       rivalProgress.qualifyingMet ? 'text-[#10B981]' : 'text-[#F59E0B]'
                     }`}
                   >
-                    {animatedQualifyingDone} / {rivalProgress.qualifyingRequired} COMPLETED
+                    {animatedQualifyingDone} / {rivalProgress.qualifyingRequired} RACE WINS
                   </span>
                 </div>
 
@@ -1440,14 +1430,14 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                               : 'bg-[#10B981]/[0.07] border-[#10B981]/45'
                             : isLocked
                               ? 'bg-white/[0.02] border-white/10 opacity-75'
-                              : 'bg-white/[0.03] border-white/14 hover:border-[#38F2FF]/75 hover:bg-white/[0.06]'
+                              : 'bg-white/[0.03] border-white/14 hover:border-[#F59E0B]/75 hover:bg-white/[0.06]'
                         }`}
                       >
                         <div className="flex items-stretch">
                           <button
                             type="button"
                             onClick={() => openRivalWithEvent(ev)}
-                            className="flex-1 min-w-0 px-3.5 py-2.5 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-[#38F2FF]"
+                            className="flex-1 min-w-0 px-3.5 py-2.5 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F59E0B]"
                           >
                             {/* Clean unboxed metadata line: Category · Distance · Reward */}
                             <div className="flex items-center justify-between gap-2 font-mono-num text-[10px]">
@@ -1461,7 +1451,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                                 <span className="text-white/25" aria-hidden="true">
                                   ·
                                 </span>
-                                <span className="text-[#38F2FF] font-bold tabular-nums shrink-0">
+                                <span className="text-[#F59E0B] font-bold tabular-nums shrink-0">
                                   {tm.totalRaceDistanceKm.toFixed(2)} km
                                 </span>
                               </div>
@@ -1492,7 +1482,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                                   <span>VIEW ROUTE ON MAP</span>
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1.5 text-[#38F2FF] font-bold transition-colors">
+                                <span className="inline-flex items-center gap-1.5 text-[#F59E0B] font-bold transition-colors">
                                   <Route className="w-3 h-3 shrink-0" />
                                   <span>SELECT TO VIEW FULL ROUTE</span>
                                 </span>
@@ -1516,7 +1506,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                                 if (onLaunchQualifyingRace) onLaunchQualifyingRace(ev);
                                 else onChallengeRival(selectedRival, ev);
                               }}
-                              className="w-11 border-l border-white/10 flex flex-col items-center justify-center gap-0.5 text-[#E62E2D] hover:bg-[#E62E2D]/20 transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#E62E2D]"
+                              className="w-11 border-l border-white/10 flex flex-col items-center justify-center gap-0.5 text-[#F59E0B] hover:bg-[#F59E0B]/20 transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#F59E0B]"
                             >
                               <Play className="w-3.5 h-3.5 fill-current" />
                               <span className="font-mono-num text-[8px] uppercase tracking-[0.12em] font-bold">
@@ -1589,7 +1579,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                             {ms.done ? (
                               <Check className="w-3.5 h-3.5 text-[#10B981] shrink-0 mt-0.5" />
                             ) : (
-                              <span className="text-[#E62E2D] shrink-0 font-bold">[ ]</span>
+                              <span className="text-[#F59E0B] shrink-0 font-bold">[ ]</span>
                             )}
                             <span className="leading-snug">{ms.label}</span>
                           </span>
@@ -1619,11 +1609,9 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   })}
                 </div>
 
-                {/* Live Fairhaven City Stunt & Pursuit Activity Summary */}
+                {/* Live pursuit and speedtrap summary */}
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono-num text-[10px] text-[#8A909E] tabular-nums">
                   <span>Speed Traps: {career.speedTrapsCleared?.length ?? 0}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Drift Zones: {career.driftZonesCleared?.length ?? 0}</span>
                   <span aria-hidden="true">·</span>
                   <span>Pursuits Evaded: {career.rapSheet.pursuitsEvaded ?? 0}</span>
                 </div>
@@ -1668,7 +1656,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                             ? rivalProgress.bountyMet
                               ? 'bg-[#10B981]'
                               : idx >= BOUNTY_SEGMENTS * 0.7
-                                ? 'bg-[#E62E2D]'
+                                ? 'bg-[#F59E0B]'
                                 : 'bg-[#F59E0B]'
                             : 'bg-white/10'
                         }`}
@@ -1715,7 +1703,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                         className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white/[0.025] border border-white/8 text-[10px] font-mono-num"
                       >
                         <span className="text-[#F4F5F7] truncate">
-                          <span className="text-[#E62E2D] font-bold mr-1.5">R{legIdx + 1}</span>
+                          <span className="text-[#F59E0B] font-bold mr-1.5">R{legIdx + 1}</span>
                           {ev.name}
                         </span>
                         <span className="text-[#8A909E] uppercase shrink-0">{ev.type}</span>
@@ -1723,61 +1711,6 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                     );
                   })}
                 </div>
-
-                {/* Quick Precinct Pursuit Launches: Bounty Run & Police Takedown */}
-                {!isLocked && (districtPursuitEvents.bountyEv || districtPursuitEvents.takedownEv) && (
-                  <div className="pt-2 space-y-1.5">
-                    <div className="text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#60A5FA] font-bold">
-                      FAIRHAVEN PD PRECINCT PURSUIT EVENTS
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      {districtPursuitEvents.bountyEv && (
-                        <button
-                          type="button"
-                          data-testid="quick-bounty-run-btn"
-                          onClick={() => {
-                            onUiConfirm?.();
-                            if (onLaunchQualifyingRace) {
-                              onLaunchQualifyingRace(districtPursuitEvents.bountyEv!);
-                            } else {
-                              onChallengeRival(selectedRival, districtPursuitEvents.bountyEv!);
-                            }
-                          }}
-                          className="px-2.5 py-2 border border-[#F59E0B]/45 bg-[#F59E0B]/10 hover:bg-[#F59E0B]/20 text-left chamfer-4 transition-colors cursor-pointer"
-                        >
-                          <div className="font-mono-num text-[9px] font-bold uppercase tracking-[0.14em] text-[#F59E0B]">
-                            BOUNTY RUN
-                          </div>
-                          <div className="mt-0.5 font-display font-bold text-xs uppercase text-[#F4F5F7] truncate">
-                            {districtPursuitEvents.bountyEv.name}
-                          </div>
-                        </button>
-                      )}
-                      {districtPursuitEvents.takedownEv && (
-                        <button
-                          type="button"
-                          data-testid="quick-takedown-btn"
-                          onClick={() => {
-                            onUiConfirm?.();
-                            if (onLaunchQualifyingRace) {
-                              onLaunchQualifyingRace(districtPursuitEvents.takedownEv!);
-                            } else {
-                              onChallengeRival(selectedRival, districtPursuitEvents.takedownEv!);
-                            }
-                          }}
-                          className="px-2.5 py-2 border border-[#E62E2D]/50 bg-[#E62E2D]/10 hover:bg-[#E62E2D]/20 text-left chamfer-4 transition-colors cursor-pointer"
-                        >
-                          <div className="font-mono-num text-[9px] font-bold uppercase tracking-[0.14em] text-[#E62E2D]">
-                            PD TAKEDOWN
-                          </div>
-                          <div className="mt-0.5 font-display font-bold text-xs uppercase text-[#F4F5F7] truncate">
-                            {districtPursuitEvents.takedownEv.name}
-                          </div>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
 
                 <div className="pt-2">
                   <div className="text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#8A909E] mb-2">
@@ -1804,7 +1737,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                     onUiConfirm?.();
                     onChallengeRival(selectedRival, bossEvent);
                   }}
-                  className={`w-full py-3 px-4 bg-[#E62E2D] hover:bg-[#f03c3b] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.12em] chamfer-4 flex items-center justify-center gap-2 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-white ${
+                  className={`w-full py-3 px-4 bg-[#F59E0B] hover:bg-[#d97706] text-[#F4F5F7] font-display font-bold text-sm uppercase tracking-[0.12em] chamfer-4 flex items-center justify-center gap-2 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-white ${
                     unlockPulseRank === selectedRival.rank ? 'animate-unlock-pulse' : ''
                   }`}
                 >
@@ -1823,7 +1756,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   <div className="flex items-center gap-2 font-display font-bold text-xs uppercase tracking-[0.1em] text-[#CBD5E1]">
                     <Lock className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
                     <span className="leading-tight">
-                      COMPLETE ALL QUALIFYING RACES &amp; MILESTONES TO UNLOCK BOSS RACE
+                      WIN THE REQUIRED RACES &amp; COMPLETE MILESTONES TO UNLOCK BOSS RACE
                     </span>
                   </div>
                   {rivalProgress.remainingSummary && (
@@ -1837,7 +1770,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   data-testid="future-rival-locked-btn"
                   className="w-full py-2.5 px-3 bg-white/[0.04] border border-white/10 chamfer-4 text-center font-mono-num text-[10px] uppercase tracking-[0.14em] text-[#8A909E] flex items-center justify-center gap-2"
                 >
-                  <Lock className="w-3.5 h-3.5 text-[#E62E2D] shrink-0" />
+                  <Lock className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
                   <span>
                     DEFEAT RIVAL {currentTargetFormatted} TO UNLOCK THIS DOSSIER
                   </span>
@@ -1854,9 +1787,9 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                       if (onLaunchQualifyingRace) onLaunchQualifyingRace(nextPendingQualifyingRace);
                       else onChallengeRival(selectedRival, nextPendingQualifyingRace);
                     }}
-                    className="py-2 px-2.5 border border-[#E62E2D]/55 hover:bg-[#E62E2D]/20 text-[#F4F5F7] font-mono-num text-[10px] uppercase tracking-[0.12em] flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    className="py-2 px-2.5 border border-[#F59E0B]/55 hover:bg-[#F59E0B]/20 text-[#F4F5F7] font-mono-num text-[10px] uppercase tracking-[0.12em] flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <Flame className="w-3 h-3 text-[#E62E2D] shrink-0" />
+                    <Flame className="w-3 h-3 text-[#F59E0B] shrink-0" />
                     <span className="truncate">NEXT QUALIFIER</span>
                   </button>
                 ) : isCurrentTarget && (!rivalProgress.bountyMet || !rivalProgress.milestonesMet) && onStartPursuit ? (
@@ -1945,15 +1878,15 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   transform: `rotateY(${tiltDeg}deg) translateZ(${selected ? '8px' : '0px'})`,
                   transition: 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1), border-color 200ms',
                 }}
-                className={`relative shrink-0 w-[206px] sm:w-[220px] p-3 text-left border chamfer-4 cursor-pointer flex flex-col justify-between focus-visible:outline-2 focus-visible:outline-[#E62E2D] ${
+                className={`relative shrink-0 w-[206px] sm:w-[220px] p-3 text-left border chamfer-4 cursor-pointer flex flex-col justify-between focus-visible:outline-2 focus-visible:outline-[#F59E0B] ${
                   isPulsing
-                    ? 'animate-unlock-pulse bg-[#14171F]/95 border-[#E62E2D]'
+                    ? 'animate-unlock-pulse bg-[#14171F]/95 border-[#F59E0B]'
                     : selected
-                      ? 'bg-[#14171F]/95 border-[#E62E2D] shadow-[0_12px_32px_rgba(0,0,0,0.6)]'
+                      ? 'bg-[#14171F]/95 border-[#F59E0B] shadow-[0_12px_32px_rgba(0,0,0,0.6)]'
                       : cardBossReady
-                        ? 'bg-[#E62E2D]/10 border-[#E62E2D]/70 hover:border-[#E62E2D]'
+                        ? 'bg-[#F59E0B]/10 border-[#F59E0B]/70 hover:border-[#F59E0B]'
                         : isTarget
-                          ? 'bg-white/[0.05] border-white/25 hover:border-[#E62E2D]/70'
+                          ? 'bg-white/[0.05] border-white/25 hover:border-[#F59E0B]/70'
                           : 'bg-white/[0.02] border-white/10 hover:border-white/25 opacity-80 hover:opacity-100'
                 }`}
               >
@@ -1961,7 +1894,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   <span
                     className={`font-display font-bold text-3xl leading-none tabular-nums ${
                       selected || isTarget
-                        ? 'text-[#E62E2D]'
+                        ? 'text-[#F59E0B]'
                         : defeated
                           ? 'text-[#10B981]'
                           : 'text-[#8A909E]'
@@ -1991,7 +1924,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                     specId={rSpec.id}
                     accentColor={
                       selected || isTarget
-                        ? '#E62E2D'
+                        ? '#F59E0B'
                         : defeated
                           ? '#10B981'
                           : '#8A909E'
@@ -2008,7 +1941,7 @@ export const BlacklistDashboardModal: React.FC<BlacklistDashboardModalProps> = (
                   </div>
                   <div className="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between text-[9px] font-mono-num uppercase tracking-[0.12em]">
                     {selected ? (
-                      <span className="text-[#38F2FF] inline-flex items-center gap-1 font-bold">
+                      <span className="text-[#F59E0B] inline-flex items-center gap-1 font-bold">
                         <MapIcon className="w-2.5 h-2.5" />
                         CLICK TO OPEN MAP
                       </span>

@@ -267,9 +267,9 @@ export function getCurrentRival(career: CareerState): BlacklistRival | null {
 }
 
 const DISTRICT_DISPLAY_NAMES: Record<string, string> = {
-  rosewood: 'Hillside & Rosewood',
-  camden: 'Freight Docks & Coastal',
-  downtown: 'Downtown Fairhaven',
+  rosewood: 'Rosewood',
+  camden: 'Camden Beach & Point Camden',
+  downtown: 'Downtown Rockport',
 };
 
 function getLiveMilestoneValue(
@@ -342,7 +342,9 @@ export function getRivalProgress(career: CareerState, rival: BlacklistRival) {
   const winsCurrent = Math.min(rival.requiredWins, totalWins);
   const winsMet = totalWins >= rival.requiredWins;
 
-  // Section 1: Exact 2–3 Required Qualifying Races for this Blacklist rival
+  // Blacklist qualification is based on total race wins, not specific event IDs.
+  // Keep the listed events as suggested races in the dossier, while the requirement
+  // counter follows the original game's cumulative Race Wins target.
   const qualifyingEventIds = rival.requiredEventIds ?? [];
   const qualifyingRaces = qualifyingEventIds
     .map((id) => RACE_EVENTS.find((e) => e.id === id))
@@ -359,9 +361,9 @@ export function getRivalProgress(career: CareerState, rival: BlacklistRival) {
       };
     });
 
-  const qualifyingDone = qualifyingRaces.filter((r) => r.completed).length;
-  const qualifyingRequired = qualifyingRaces.length;
-  const qualifyingMet = qualifyingRequired > 0 ? qualifyingDone >= qualifyingRequired : winsMet;
+  const qualifyingDone = winsCurrent;
+  const qualifyingRequired = rival.requiredWins;
+  const qualifyingMet = winsMet;
 
   // Evaluate curated race categories checklist (kept in sync with completed events)
   const completedTypes = new Set<string>();
@@ -497,7 +499,7 @@ export function generateRewardMarkers(rival: BlacklistRival): RewardMarkerOption
       id: 'cash_bonus',
       type: 'cash',
       title: `Bonus Cash: $${cashBonus.toLocaleString()}`,
-      detail: 'Underground syndicate payout deposited straight into your Fairhaven bankroll.',
+      detail: 'Underground syndicate payout deposited straight into your Rockport bankroll.',
       cashAmount: cashBonus,
     },
     {
