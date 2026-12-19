@@ -334,7 +334,15 @@ export interface EngineCallbacks {
     cashReward: number;
     bountyReward: number;
   }) => void;
-  onStuntJumpLanded?: (jumpDistM: number, points: number) => void;
+  onStuntJumpLanded?: (jumpDistM: number, points: number, airTimeSec?: number, cleanLanding?: boolean) => void;
+  onStuntChainBanked?: (chain: {
+    points: number;
+    multiplier: number;
+    tags: string[];
+    cashReward: number;
+    bountyReward: number;
+    repReward: number;
+  }) => void;
   onBillboardSmashed?: (bb: {
     id: string;
     label: string;
@@ -446,15 +454,21 @@ export class MostWantedEngine {
   private pSteerInput = 0;
   private pSteerVisual = 0;
   private pDriftSlip = 0;
+  private pDriftSide = 0;
+  private pPrevSteerSign = 0;
+  private pSteerSnapTimer = 0;
+  private pAirPitch = 0;
+  private pAirRoll = 0;
   private pChassisPitch = 0;
   private pChassisRoll = 0;
   private pChassisHeave = 0;
   private pChassisHeaveVel = 0;
   private pSmokeTimer = 0;
   private pNitrous = 1.0;
+  private pNitrousCapMult = 1.0;
+  private pBillboardsSmashedCount = 0;
   private pSpeedbreaker = 1.0;
   private pGear = 1;
-  private pPrevGear = 1;
   private pRpm = 1150;
   private pShiftTimer = 0;
   private pShiftCooldown = 0;
@@ -470,6 +484,10 @@ export class MostWantedEngine {
   private pDriftScore = 0;
   private pDriftMultiplier = 1.0;
   private pDriftComboTimer = 0;
+  private readonly pStuntChainMaxTimer = 4.0;
+  private pStuntChainTags: string[] = [];
+  private pCurrentDriftRegistered = false;
+  private pWallCancelFlash = 0;
   private pTotalStuntScore = 0;
   private pStuntCallout: string | null = null;
   private pStuntCalloutPoints = 0;
@@ -695,7 +713,6 @@ export class MostWantedEngine {
   // Dynamic Biome Atmosphere, Tunnels & Traffic Signals
   private currentBiome: BiomeId = 'rosewood';
   private biomeColorCurrent = new THREE.Color(0x3b1b47);
-  private biomeColorTarget = new THREE.Color(0x3b1b47);
   private inTunnel = false;
   private nearbySignal: 'red' | 'yellow' | 'green' | null = null;
   private signalByNodeId: Map<string, RockportWorld['trafficSignals'][number]> = new Map();
@@ -724,6 +741,15 @@ export class MostWantedEngine {
     endScale: number;
     baseOpacity: number;
   }> = [];
+
+  // Pooled twin glowing rubber skidmark ribbons laid onto Fairhaven asphalt during drifts
+  private skidMesh!: THREE.InstancedMesh;
+  private skidMat!: THREE.MeshBasicMaterial;
+  private readonly maxSkidMarks = 320;
+  private skidHead = 0;
+  private skidDistAcc = 0;
+  private readonly skidDummy = new THREE.Object3D();
+  private readonly skidColor = new THREE.Color();
 
   // Pooled 3D High-Speed Aerodynamic Airflow / Wind Streaks ("Speed Air Force")
   private airflowMesh: THREE.InstancedMesh;
@@ -1022,6 +1048,32 @@ export class MostWantedEngine {
         baseOpacity: 0.55,
       });
     }
+
+    // Build Pooled Twin Rubber Skidmark Ribbons (zero-GC ring buffer on asphalt during drifts)
+    const skidGeo = new THREE.PlaneGeometry(0.42, 1.38);
+    skidGeo.rotateX(-Math.PI / 2);
+    this.skidMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.skidMesh = new THREE.InstancedMesh(skidGeo, this.skidMat, this.maxSkidMarks);
+    this.skidMesh.frustumCulled = false;
+    this.skidDummy.position.set(0, -100, 0);
+    this.skidDummy.scale.set(0.001, 0.001, 0.001);
+    this.skidDummy.updateMatrix();
+    this.skidColor.setHex(0x14161b);
+    for (let i = 0; i < this.maxSkidMarks; i++) {
+      this.skidMesh.setMatrixAt(i, this.skidDummy.matrix);
+      this.skidMesh.setColorAt(i, this.skidColor);
+    }
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+    if (this.skidMesh.instanceColor) this.skidMesh.instanceColor.needsUpdate = true;
+    this.scene.add(this.skidMesh);
 
     // Build Pooled 3D Aerodynamic Speed Airflow Streaks (Slipstream & Wingtip Vortex Ribbons)
     const airGeo = new THREE.BoxGeometry(0.032, 0.024, 1.0);
@@ -1996,7 +2048,6 @@ export class MostWantedEngine {
     this.pAccelMs2 = 9.8 + (stats.accel / 100) * 11.4;
     this.pHandlingFactor = 0.78 + (stats.handling / 100) * 0.55;
     this.pGear = 1;
-    this.pPrevGear = 1;
     this.pShiftTimer = 0;
     this.pShiftCooldown = 0;
 
@@ -2977,7 +3028,6 @@ export class MostWantedEngine {
     this.pSteerInput = 0;
     this.pDriftSlip = 0;
     this.pGear = 1;
-    this.pPrevGear = 1;
     this.pRpm = 1150;
     this.playerRig.group.position.set(this.px, this.py, this.pz);
     this.playerRig.group.rotation.set(0, this.pHeading, 0);
@@ -2997,7 +3047,6 @@ export class MostWantedEngine {
       this.pSteerInput = 0;
       this.pDriftSlip = 0;
       this.pGear = 1;
-      this.pPrevGear = 1;
       this.pRpm = 1150;
       this.playerRig.group.position.set(this.px, this.py, this.pz);
       this.playerRig.group.rotation.set(0, this.pHeading, 0);
@@ -3017,7 +3066,6 @@ export class MostWantedEngine {
     this.pSteerInput = 0;
     this.pDriftSlip = 0;
     this.pGear = 1;
-    this.pPrevGear = 1;
     this.pRpm = 1150;
     this.pShiftTimer = 0;
     this.pShiftCooldown = 0;
@@ -4689,6 +4737,76 @@ export class MostWantedEngine {
     return tex;
   }
 
+  public syncBillboardProgress(smashedIds: string[]) {
+    const smashedSet = new Set(smashedIds);
+    this.pBillboardsSmashedCount = smashedSet.size;
+    const bonusTiers = Math.floor(this.pBillboardsSmashedCount / 5);
+    this.pNitrousCapMult = 1.0 + Math.min(0.5, bonusTiers * 0.1);
+    for (const bb of this.world.billboardJumps) {
+      const isSmashed = smashedSet.has(bb.id);
+      bb.smashed = isSmashed;
+      bb.boardMesh.visible = !isSmashed;
+      bb.smashTimer = isSmashed ? 4.0 : 0;
+      for (const sh of bb.shards) {
+        sh.mesh.visible = false;
+        if (!isSmashed) {
+          sh.mesh.position.copy(sh.homePos);
+          sh.mesh.rotation.set(0, 0, 0);
+        }
+      }
+    }
+  }
+
+  public resetStuntProgress() {
+    this.pDriftScore = 0;
+    this.pDriftMultiplier = 1.0;
+    this.pDriftComboTimer = 0;
+    this.pStuntChainTags = [];
+    this.pCurrentDriftRegistered = false;
+    this.pWallCancelFlash = 0;
+    this.pTotalStuntScore = 0;
+    this.pStuntCallout = null;
+    this.pStuntCalloutPoints = 0;
+    this.pStuntCalloutTimer = 0;
+    this.airTimeSec = 0;
+    this.pVy = 0;
+    this.pNitrous = 1.0;
+    this.pSpeedbreaker = 1.0;
+  }
+
+  private stampSkidMark(x: number, y: number, z: number, heading: number, hotSlide: boolean) {
+    this.skidDummy.position.set(x, y + 0.055, z);
+    this.skidDummy.rotation.set(0, heading, 0);
+    this.skidDummy.scale.set(1, 1, 1);
+    this.skidDummy.updateMatrix();
+    this.skidMesh.setMatrixAt(this.skidHead, this.skidDummy.matrix);
+    // Deep burnt rubber with subtle glowing amber friction sheen on extreme >34° drifts
+    this.skidColor.setHex(hotSlide ? 0x6b2f10 : 0x12141a);
+    this.skidMesh.setColorAt(this.skidHead, this.skidColor);
+    this.skidHead = (this.skidHead + 1) % this.maxSkidMarks;
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+    if (this.skidMesh.instanceColor) this.skidMesh.instanceColor.needsUpdate = true;
+  }
+
+  private registerStuntChainEvent(tag: string, points: number, heatEscalation = 0) {
+    if (this.pStuntChainTags[this.pStuntChainTags.length - 1] !== tag) {
+      this.pStuntChainTags.push(tag);
+      if (this.pStuntChainTags.length > 6) {
+        this.pStuntChainTags.shift();
+      }
+    }
+    this.pDriftScore += points;
+    this.pDriftComboTimer = this.pStuntChainMaxTimer;
+    const uniqueLinks = new Set(this.pStuntChainTags).size;
+    const scoreSteps = Math.floor(this.pDriftScore / 750) * 0.5;
+    const linkBonus = Math.max(0, uniqueLinks - 1) * 0.5 + Math.max(0, this.pStuntChainTags.length - 1) * 0.25;
+    this.pDriftMultiplier = Math.min(5.0, Math.round((1.0 + scoreSteps + linkBonus) * 2) / 2);
+
+    if (heatEscalation > 0 && this.pursuitStage !== 'none') {
+      this.pursuitBounty += Math.round(heatEscalation * this.pDriftMultiplier);
+    }
+  }
+
   private emitTireSmoke(
     x: number,
     y: number,
@@ -5056,7 +5174,7 @@ export class MostWantedEngine {
 
     const nitrousOn = this.keys.nitrous && this.pNitrous > 0.02 && this.keys.forward && !this.sabotageTriggered;
     if (nitrousOn) {
-      this.pNitrous = Math.max(0, this.pNitrous - simDt * 0.25);
+      this.pNitrous = Math.max(0, this.pNitrous - (simDt * 0.25) / this.pNitrousCapMult);
     } else {
       const recharge = 0.035 + this.activeCar.upgrades.nitrous * 0.012;
       this.pNitrous = Math.min(1, this.pNitrous + simDt * recharge);
@@ -5313,9 +5431,39 @@ export class MostWantedEngine {
 
     const speedRatio = Math.min(1, absSpeed / 14);
     const highSpeedDamp = 1 - Math.min(0.42, absSpeed / 130);
-    const driftActive = this.keys.handbrake && absSpeed > 12;
+    // Progressive Rear-Slip Drift & Counter-Steer Handling ([Space] Handbrake + Throttle Feathering)
+    // Smoothly breaks rear traction into a controllable 15°-55° (0.26..0.96 rad) drift without spinning out
+    const steerSignNow = Math.abs(rawSteer) > 0.1 ? Math.sign(rawSteer) : 0;
+    if (this.pSteerSnapTimer > 0) this.pSteerSnapTimer = Math.max(0, this.pSteerSnapTimer - simDt);
+    if (
+      steerSignNow !== 0 &&
+      this.pPrevSteerSign !== 0 &&
+      steerSignNow !== this.pPrevSteerSign &&
+      absSpeed > 22
+    ) {
+      // Quick steering flick at speed initiates controllable pendulum drift!
+      this.pSteerSnapTimer = 0.42;
+      this.pDriftSide = steerSignNow;
+    }
+    if (steerSignNow !== 0) this.pPrevSteerSign = steerSignNow;
+
+    const handbrakeDrift = this.keys.handbrake && absSpeed > 11;
+    const snapInitiate =
+      this.pSteerSnapTimer > 0 && absSpeed > 22 && this.keys.forward && Math.abs(steerInput) > 0.55;
+    const sustainingDrift =
+      Math.abs(this.pDriftSlip) > 0.22 &&
+      absSpeed > 14 &&
+      (this.keys.forward || this.keys.handbrake);
+    const driftActive = handbrakeDrift || snapInitiate || sustainingDrift;
+
+    if (handbrakeDrift && steerSignNow !== 0 && Math.abs(this.pDriftSlip) < 0.22) {
+      this.pDriftSide = steerSignNow;
+    } else if (!driftActive && Math.abs(this.pDriftSlip) < 0.14) {
+      this.pDriftSide = 0;
+    }
+
     const turnRate =
-      (driftActive ? 2.85 : 2.15) *
+      (driftActive ? 2.95 : 2.15) *
       this.pHandlingFactor *
       highSpeedDamp *
       (speedbreakerOn ? 1.58 : 1.0) *
@@ -5327,7 +5475,7 @@ export class MostWantedEngine {
       17.0 *
       this.pHandlingFactor *
       wetGrip *
-      (driftActive ? 1.24 : 1.0) *
+      (driftActive ? 1.32 : 1.0) *
       (speedbreakerOn ? 1.48 : 1.0);
 
     let understeerExcessRatio = 0;
@@ -5344,10 +5492,8 @@ export class MostWantedEngine {
           0,
           1,
         );
-        // Allow only a small ~12% leak above grip limit so high-speed turns stay ~2.0-2.7 g
         actualYawMag = maxYawRate + Math.min(maxYawRate * 0.16, excessYaw * 0.12);
 
-        // Scrub speed when pushing past front tyre grip (up to ~6.5 m/s^2)
         if (!driftActive && Math.abs(steerInput) > 0.1) {
           const scrubDecel = 6.5 * understeerExcessRatio * (1 + this.rainIntensity * 0.15);
           if (this.pSpeed > 0) {
@@ -5358,20 +5504,60 @@ export class MostWantedEngine {
         }
       }
 
-      this.pHeading += Math.sign(steerInput) * actualYawMag * dirSign * simDt;
+      // During counter-steer, car continues carving smoothly along the drift arc while widening radius
+      const effectiveYawDir =
+        driftActive && this.pDriftSide !== 0 && steerSignNow === -this.pDriftSide
+          ? this.pDriftSide * 0.42
+          : Math.sign(steerInput);
+      const effectiveYawMag =
+        driftActive && this.pDriftSide !== 0 && steerSignNow === -this.pDriftSide
+          ? Math.min(maxYawRate * 0.72, turnRate * speedRatio * 0.52)
+          : actualYawMag;
+      this.pHeading += effectiveYawDir * effectiveYawMag * dirSign * simDt;
     }
 
     if (driftActive) {
-      const wetSlipBoost = 1 + this.rainIntensity * 0.22;
-      // Reduced handbrake speed decay (0.40/s vs 0.52/s) so drifts carry momentum through corners
-      this.pSpeed *= Math.max(0.95, 1 - (0.40 - this.rainIntensity * 0.06) * simDt);
-      this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, steerInput * 0.32 * wetSlipBoost, 8, simDt);
+      const wetSlipBoost = 1 + this.rainIntensity * 0.18;
+      // Preserve corner speed during throttle-feathered slides; handbrake alone scrubs more speed
+      const driftDrag = handbrakeDrift
+        ? this.keys.forward
+          ? 0.26
+          : 0.42
+        : 0.16;
+      this.pSpeed *= Math.max(0.95, 1 - (driftDrag - this.rainIntensity * 0.04) * simDt);
+
+      const activeSide = this.pDriftSide !== 0 ? this.pDriftSide : steerSignNow !== 0 ? steerSignNow : Math.sign(this.pDriftSlip);
+      const isCounterSteering = activeSide !== 0 && steerSignNow === -activeSide;
+      const isDeepening = activeSide !== 0 && steerSignNow === activeSide;
+
+      let targetSlip = 0;
+      if (activeSide !== 0) {
+        if (handbrakeDrift) {
+          // Handbrake kicks rear out progressively into 28°–52° (0.49..0.91 rad)
+          targetSlip = activeSide * (isDeepening ? 0.88 : isCounterSteering ? 0.56 : 0.68) * wetSlipBoost;
+        } else if (isDeepening && this.keys.forward) {
+          // Throttle + steering into slide holds crisp 34°–50° drift
+          targetSlip = activeSide * 0.82 * wetSlipBoost;
+        } else if (isCounterSteering && this.keys.forward) {
+          // Counter-steering + throttle stabilizes an iconic wide 22°–36° power-slide
+          targetSlip = activeSide * 0.52 * wetSlipBoost;
+        } else if (this.keys.forward) {
+          // Neutral steering with throttle gradually unwinds out of the apex
+          targetSlip = activeSide * 0.18;
+        } else {
+          // Lifting throttle smoothly recovers traction for a clean exit!
+          targetSlip = 0;
+        }
+      }
+      // Hard anti-spin clamp at ±55° (±0.96 rad) so the car never spins out uncontrollably
+      targetSlip = THREE.MathUtils.clamp(targetSlip, -0.96, 0.96);
+      const slipRate = Math.abs(targetSlip) > Math.abs(this.pDriftSlip) ? 6.8 : 4.6;
+      this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, targetSlip, slipRate, simDt);
     } else {
       const wetCornerSlip =
         this.rainIntensity > 0.25 && absSpeed > 22
           ? steerInput * 0.045 * this.rainIntensity
           : 0;
-      // Understeer slip pushes the velocity vector slightly wide, strictly below the 0.13 drift-score threshold
       const understeerSlip =
         understeerExcessRatio > 0.02
           ? Math.sign(steerInput) * Math.min(0.095, understeerExcessRatio * 0.095)
@@ -5381,27 +5567,50 @@ export class MostWantedEngine {
         -0.115,
         0.115,
       );
-      this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, targetNonDriftSlip, 10, simDt);
+      this.pDriftSlip = THREE.MathUtils.damp(this.pDriftSlip, targetNonDriftSlip, 9.5, simDt);
     }
 
-    // Volumetric rear-tire smoke & high-speed wet-asphalt wheel wake mist billowing behind both rear tires
+    // Volumetric rear-tire smoke, twin glowing rubber skidmarks & high-speed wet-asphalt wheel wake mist
     const burnoutLaunch = (nitrousOn || (this.keys.forward && this.keys.handbrake)) && absSpeed > 2.5 && absSpeed < 24;
-    const smokeDemand = driftActive || Math.abs(this.pDriftSlip) > 0.13 || burnoutLaunch;
+    const smokeDemand = driftActive || Math.abs(this.pDriftSlip) > 0.22 || burnoutLaunch;
     const highSpeedSpray = !smokeDemand && (absSpeed > 34 || (nitrousOn && absSpeed > 18));
+    const onGroundNow = this.py < getRockportGroundHeight(this.px, this.pz) + 0.45;
     this.pSmokeTimer = Math.max(0, this.pSmokeTimer - simDt);
-    if ((smokeDemand || highSpeedSpray) && this.py < getRockportGroundHeight(this.px, this.pz) + 0.45 && this.pSmokeTimer <= 0) {
-      this.pSmokeTimer = driftActive ? 0.028 : smokeDemand ? 0.044 : 0.036;
-      const carFwdX = Math.sin(this.pHeading + this.pDriftSlip * 0.18);
-      const carFwdZ = Math.cos(this.pHeading + this.pDriftSlip * 0.18);
-      const carRightX = Math.cos(this.pHeading + this.pDriftSlip * 0.18);
-      const carRightZ = -Math.sin(this.pHeading + this.pDriftSlip * 0.18);
+
+    if (smokeDemand && onGroundNow && absSpeed > 4) {
+      this.skidDistAcc += absSpeed * simDt;
+      if (this.skidDistAcc >= 1.05) {
+        this.skidDistAcc = 0;
+        const bodyYaw = this.pHeading + this.pDriftSlip * 0.58;
+        const carFwdX = Math.sin(bodyYaw);
+        const carFwdZ = Math.cos(bodyYaw);
+        const carRightX = Math.cos(bodyYaw);
+        const carRightZ = -Math.sin(bodyYaw);
+        const velYaw = this.pHeading - this.pDriftSlip * 0.36;
+        const hotSlide = Math.abs(this.pDriftSlip) > 0.58;
+        const groundYHere = getRockportGroundHeight(this.px, this.pz);
+        for (const side of [-1, 1]) {
+          const sx = this.px - carFwdX * 1.44 + carRightX * (side * 0.88);
+          const sz = this.pz - carFwdZ * 1.44 + carRightZ * (side * 0.88);
+          this.stampSkidMark(sx, groundYHere, sz, velYaw, hotSlide);
+        }
+      }
+    }
+
+    if ((smokeDemand || highSpeedSpray) && onGroundNow && this.pSmokeTimer <= 0) {
+      this.pSmokeTimer = driftActive ? 0.026 : smokeDemand ? 0.042 : 0.036;
+      const bodyYaw = this.pHeading + this.pDriftSlip * 0.58;
+      const carFwdX = Math.sin(bodyYaw);
+      const carFwdZ = Math.cos(bodyYaw);
+      const carRightX = Math.cos(bodyYaw);
+      const carRightZ = -Math.sin(bodyYaw);
       const smokeHex = highSpeedSpray
         ? nitrousOn
           ? 0xc8ebff
           : 0xd8e4f0
         : this.rainIntensity > 0.35
           ? 0xa3c8e2
-          : 0xe4e8ef;
+          : 0xe6ecf4;
       const rearDist = highSpeedSpray ? 1.65 : 1.44;
       const halfTrack = 0.88;
       for (const side of [-1, 1]) {
@@ -5411,14 +5620,14 @@ export class MostWantedEngine {
           tx,
           this.py + (highSpeedSpray ? 0.24 : 0.22),
           tz,
-          -carFwdX * Math.min(highSpeedSpray ? 6.5 : 4.2, absSpeed * 0.14) + carRightX * (side * (highSpeedSpray ? 1.1 : 0.65)),
-          highSpeedSpray ? 0.55 : 0.45,
-          -carFwdZ * Math.min(highSpeedSpray ? 6.5 : 4.2, absSpeed * 0.14) + carRightZ * (side * (highSpeedSpray ? 1.1 : 0.65)),
+          -carFwdX * Math.min(highSpeedSpray ? 6.5 : 4.2, absSpeed * 0.14) + carRightX * (side * (highSpeedSpray ? 1.1 : 0.68)),
+          highSpeedSpray ? 0.55 : 0.48,
+          -carFwdZ * Math.min(highSpeedSpray ? 6.5 : 4.2, absSpeed * 0.14) + carRightZ * (side * (highSpeedSpray ? 1.1 : 0.68)),
           smokeHex,
-          highSpeedSpray ? 0.48 : driftActive ? 0.72 : 0.56,
-          highSpeedSpray ? 2.65 : driftActive ? 3.05 : 2.3,
-          highSpeedSpray ? (nitrousOn ? 0.3 : 0.22) : this.rainIntensity > 0.35 ? 0.42 : 0.58,
-          highSpeedSpray ? 0.52 : driftActive ? 0.92 : 0.68,
+          highSpeedSpray ? 0.48 : driftActive ? 0.78 : 0.56,
+          highSpeedSpray ? 2.65 : driftActive ? 3.25 : 2.3,
+          highSpeedSpray ? (nitrousOn ? 0.3 : 0.22) : this.rainIntensity > 0.35 ? 0.44 : 0.62,
+          highSpeedSpray ? 0.52 : driftActive ? 0.98 : 0.68,
         );
       }
     }
@@ -5427,7 +5636,6 @@ export class MostWantedEngine {
     const moveHeading = this.pHeading - this.pDriftSlip * 0.45;
     const vx = Math.sin(moveHeading) * this.pSpeed;
     const vz = Math.cos(moveHeading) * this.pSpeed;
-    this.pPrevGear = this.pGear;
 
     const nextX = this.px + vx * simDt;
     const nextZ = this.pz + vz * simDt;
@@ -5537,20 +5745,24 @@ export class MostWantedEngine {
       this.pSpeed *= Math.max(0.55, 0.94 - impactStr * 0.24 * diffCfg.damageSensitivityMult);
 
       if (impactStr > 0.26) {
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.42 * impactStr);
-        this.postFx?.triggerImpactFlash(impactStr * 0.55);
-        this.sound.playImpact(impactStr * 0.8);
-        this.emitParticles(this.px, this.py + 0.65, this.pz, 5, 0xfbbf24, 8.5, 0.28);
-        if (this.currentRace?.type === 'drift' && impactStr > 0.32 && this.pDriftScore > 25) {
-          // Drift event rule: wall impact wipes unbanked combo!
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.44 * impactStr);
+        this.postFx?.triggerImpactFlash(impactStr * 0.58);
+        this.sound.playImpact(impactStr * 0.85);
+        this.emitParticles(this.px, this.py + 0.65, this.pz, 10, 0xfbbf24, 10.5, 0.32);
+        this.emitParticles(this.px, this.py + 0.55, this.pz, 6, 0xff6b00, 9.2, 0.26);
+        if (impactStr > 0.30 && this.pDriftScore > 40) {
+          // Hard concrete wall impact cancels unbanked drift & stunt chain with spark burst!
           this.pDriftScore = 0;
           this.pDriftMultiplier = 1.0;
           this.pDriftComboTimer = 0;
+          this.pStuntChainTags = [];
+          this.pCurrentDriftRegistered = false;
+          this.pWallCancelFlash = 1.0;
           this.raceDriftWallResetFlash = 1.0;
-          this.showBanner('WALL IMPACT — UNBANKED DRIFT LOST!', 'red', 1.6);
-        } else if (impactStr > 0.52 && this.pDriftScore > 0) {
-          this.pDriftScore = Math.round(this.pDriftScore * 0.5);
-          this.pDriftComboTimer = Math.min(this.pDriftComboTimer, 0.35);
+          this.pStuntCallout = 'WALL IMPACT · COMBO LOST';
+          this.pStuntCalloutPoints = 0;
+          this.pStuntCalloutTimer = 1.6;
+          this.showBanner('WALL IMPACT — UNBANKED DRIFT & STUNT CHAIN LOST!', 'red', 1.8);
         }
         if (this.pursuitStage !== 'none') {
           this.pursuitCost += Math.round(250 + impactStr * 650);
@@ -5559,39 +5771,95 @@ export class MostWantedEngine {
       }
     }
 
-    // Live Drift & High-Speed Score Multiplier Engine
-    const activelyDrifting = driftActive || (Math.abs(this.pDriftSlip) > 0.13 && speedKmhNow > 52);
-    const highSpeedStreak = speedKmhNow >= 165 && !col.hit && this.currentRace?.type !== 'drift';
+    if (this.pWallCancelFlash > 0) {
+      this.pWallCancelFlash = Math.max(0, this.pWallCancelFlash - dt * 1.9);
+    }
+
+    // Live Drift Telemetry, Nitrous Recharge & 5x Adventure Stunt Combo Chain (4.0s Grace Timer)
+    const activelyDrifting = (driftActive || Math.abs(this.pDriftSlip) > 0.24) && speedKmhNow > 42 && onGroundNow;
+    const highSpeedStreak = speedKmhNow >= 185 && !col.hit && this.currentRace?.type !== 'drift' && this.pDriftScore > 0;
     if (activelyDrifting) {
-      const slipBoost = 1 + Math.min(1.85, Math.abs(this.pDriftSlip) * 4.2);
+      const slipDeg = Math.abs(this.pDriftSlip) * (180 / Math.PI);
+      const slipBoost = 1 + Math.min(2.4, (slipDeg / 22));
       const driftModeMult = this.currentRace?.type === 'drift' ? 1.55 : 1.0;
-      this.pDriftScore += (120 + speedKmhNow * 1.45) * slipBoost * driftModeMult * simDt;
-      this.pDriftComboTimer = 2.25;
-      this.pDriftMultiplier = Math.min(5.0, 1.0 + Math.floor(this.pDriftScore / 650) * 0.5);
-    } else if (highSpeedStreak) {
-      this.pDriftScore += (speedKmhNow - 135) * 0.95 * simDt;
-      this.pDriftComboTimer = Math.max(this.pDriftComboTimer, 1.9);
-      this.pDriftMultiplier = Math.min(5.0, 1.0 + Math.floor(this.pDriftScore / 650) * 0.5);
-    } else if (this.pDriftComboTimer > 0) {
-      this.pDriftComboTimer = Math.max(0, this.pDriftComboTimer - simDt);
-      if (this.pDriftComboTimer === 0 && this.pDriftScore >= 25) {
-        const banked = Math.round(this.pDriftScore * this.pDriftMultiplier);
-        this.pTotalStuntScore += banked;
-        if (this.currentRace?.type === 'drift') {
-          this.raceDriftBanked += banked;
-          this.sound.playChime('shift');
-          if (banked >= 500) {
-            this.showBanner(`+${banked.toLocaleString()} PTS DRIFT BANKED!`, 'emerald', 1.4);
+      const driftDelta = (165 + speedKmhNow * 2.15) * slipBoost * driftModeMult * simDt;
+      if (!this.pCurrentDriftRegistered) {
+        this.pCurrentDriftRegistered = true;
+        this.registerStuntChainEvent('DRIFT', driftDelta, 25);
+      } else {
+        this.pDriftScore += driftDelta;
+        this.pDriftComboTimer = this.pStuntChainMaxTimer;
+        const uniqueLinks = new Set(this.pStuntChainTags).size;
+        const scoreSteps = Math.floor(this.pDriftScore / 750) * 0.5;
+        const linkBonus = Math.max(0, uniqueLinks - 1) * 0.5 + Math.max(0, this.pStuntChainTags.length - 1) * 0.25;
+        this.pDriftMultiplier = Math.min(5.0, Math.round((1.0 + scoreSteps + linkBonus) * 2) / 2);
+      }
+      // Recharge Nitrous (N2O) smoothly as you hold a clean drift slide!
+      if (!nitrousOn) {
+        const driftN2oGain = (0.068 + Math.min(0.09, Math.abs(this.pDriftSlip) * 0.11)) * simDt;
+        this.pNitrous = Math.min(1, this.pNitrous + driftN2oGain);
+      }
+    } else {
+      this.pCurrentDriftRegistered = false;
+      if (highSpeedStreak) {
+        this.pDriftScore += (speedKmhNow - 155) * 0.72 * simDt;
+        this.pDriftComboTimer = Math.max(this.pDriftComboTimer, 2.2);
+      } else if (this.pDriftComboTimer > 0) {
+        this.pDriftComboTimer = Math.max(0, this.pDriftComboTimer - simDt);
+        if (this.pDriftComboTimer === 0 && this.pDriftScore >= 25) {
+          const banked = Math.round(this.pDriftScore * this.pDriftMultiplier);
+          const finalMult = this.pDriftMultiplier;
+          const chainSnapshot = [...this.pStuntChainTags];
+          this.pTotalStuntScore += banked;
+          this.sound.playChime(finalMult >= 3.0 ? 'checkpoint' : 'shift');
+          if (this.currentRace?.type === 'drift') {
+            this.raceDriftBanked += banked;
           }
+          const cashReward = Math.min(12000, Math.round(banked * 0.18));
+          const bountyReward = Math.min(15000, Math.round(banked * 0.28));
+          const repReward = Math.min(2400, Math.round(banked * 0.35));
+          if (this.pursuitStage !== 'none') {
+            this.pursuitBounty += bountyReward;
+          }
+          this.pStuntCallout =
+            finalMult >= 5.0
+              ? `5× APEX STUNT BANKED · +${banked.toLocaleString()} PTS`
+              : chainSnapshot.length >= 2
+                ? `STUNT CHAIN ×${finalMult.toFixed(1)} BANKED`
+                : `DRIFT BANKED · ×${finalMult.toFixed(1)}`;
+          this.pStuntCalloutPoints = banked;
+          this.pStuntCalloutTimer = 2.4;
+          if (banked >= 600) {
+            this.showBanner(
+              `+${banked.toLocaleString()} PTS BANKED (×${finalMult.toFixed(1)}) · +$${cashReward.toLocaleString()}`,
+              finalMult >= 3.5 ? 'amber' : 'emerald',
+              1.9,
+            );
+          }
+          if (banked >= 150) {
+            this.callbacks.onRepEarned?.(repReward, chainSnapshot.length >= 2 ? 'APEX STUNT CHAIN' : 'DRIFT COMBO');
+            this.callbacks.onStuntChainBanked?.({
+              points: banked,
+              multiplier: finalMult,
+              tags: chainSnapshot,
+              cashReward,
+              bountyReward,
+              repReward,
+            });
+          }
+          // Huge 3.5x+ stunt chains escalate Fairhaven PD heat!
+          if (finalMult >= 3.5 && banked >= 4500 && this.pursuitStage === 'none' && !this.currentRace) {
+            this.heatLevel = Math.min(5, Math.max(this.heatLevel, 2));
+            this.triggerPursuit(Math.max(1, this.heatLevel));
+          }
+          this.pDriftScore = 0;
+          this.pDriftMultiplier = 1.0;
+          this.pStuntChainTags = [];
+        } else if (this.pDriftComboTimer === 0) {
+          this.pDriftScore = 0;
+          this.pDriftMultiplier = 1.0;
+          this.pStuntChainTags = [];
         }
-        if (banked >= 150) {
-          this.callbacks.onRepEarned?.(Math.min(1800, Math.round(banked * 0.35)), 'DRIFT & SPEED COMBO');
-        }
-        this.pDriftScore = 0;
-        this.pDriftMultiplier = 1.0;
-      } else if (this.pDriftComboTimer === 0) {
-        this.pDriftScore = 0;
-        this.pDriftMultiplier = 1.0;
       }
     }
     if (this.pStuntCalloutTimer > 0) {
@@ -5649,11 +5917,14 @@ export class MostWantedEngine {
       if (this.airTimeSec <= 0.01) {
         this.airStartX = this.px;
         this.airStartZ = this.pz;
+        this.pAirPitch = -0.18;
+        this.pAirRoll = THREE.MathUtils.clamp(-steerInput * 0.08, -0.14, 0.14);
       }
       this.sound.playChime('checkpoint');
-      this.emitParticles(this.px, this.py + 0.2, this.pz, 6, 0xf59e0b, 6.5, 0.35);
-      // Automatic Stunt & Jump Slow-Motion Airborne Orbit Camera (0.35x) framing the car against Fairhaven skyline!
-      if (rampLaunchSpeed >= 8.2) {
+      this.emitParticles(this.px, this.py + 0.2, this.pz, 8, 0xf59e0b, 7.2, 0.35);
+      // Predicted air distance (m): trigger cinematic 0.35x slow-motion orbit camera on big 35m+ jumps!
+      const predictedAirDist = absSpeed * ((2 * rampLaunchSpeed) / 22);
+      if (predictedAirDist >= 35 || rampLaunchSpeed >= 9.0) {
         this.triggerDirectorCut({
           kind: 'jump',
           duration: 2.6,
@@ -5663,7 +5934,7 @@ export class MostWantedEngine {
           focusZ: this.pz,
           focusHeading: this.pHeading,
           label: 'AIRBORNE STUNT CAM',
-          subtitle: 'FAIRHAVEN SKYLINE LAUNCH',
+          subtitle: predictedAirDist >= 55 ? 'MEGA SKYLINE LAUNCH' : 'FAIRHAVEN BIG AIR JUMP',
           letterbox: true,
           priority: 'normal',
         });
@@ -5674,15 +5945,28 @@ export class MostWantedEngine {
         this.airStartZ = this.pz;
       }
       this.airTimeSec += simDt;
+      // Mid-air pitch/roll control with automatic aerodynamic stabilization for clean 4-wheel landings
+      const pitchCmd = (this.keys.backward ? 0.22 : 0) - (this.keys.forward ? 0.16 : 0);
+      const rollCmd = -steerInput * 0.2;
+      this.pAirPitch = THREE.MathUtils.damp(
+        this.pAirPitch,
+        THREE.MathUtils.clamp(-this.pVy * 0.022 + pitchCmd, -0.34, 0.26),
+        4.2,
+        simDt,
+      );
+      this.pAirRoll = THREE.MathUtils.damp(this.pAirRoll, rollCmd, 4.5, simDt);
+
       this.pVy -= 22 * simDt;
       this.py += this.pVy * simDt;
       if (this.py <= surfaceY && surfaceY > -5) {
         this.py = surfaceY;
         const impactVy = Math.abs(this.pVy);
         this.pVy = 0;
-        // Real spring compression impulse on suspension landing
+        // Heavy 3D suspension spring compression + 4-corner undercarriage touchdown sparks
         if (impactVy > 2.0) {
-          this.pChassisHeaveVel -= Math.min(2.6, impactVy * 0.22);
+          this.pChassisHeaveVel -= Math.min(3.5, impactVy * 0.28);
+          this.emitParticles(this.px, this.py + 0.22, this.pz, 12, 0xfbbf24, 9.2, 0.36);
+          this.emitParticles(this.px, this.py + 0.18, this.pz, 6, 0xff7b00, 7.5, 0.28);
         }
         // Ramp smoothly back to 1.0x chase cam right as suspension compresses on landing
         if (this.directorCut?.kind === 'jump') {
@@ -5690,25 +5974,33 @@ export class MostWantedEngine {
         }
         if (this.airTimeSec > 0.42 && !bridgeState.onBridge) {
           const jumpDist = Math.round(Math.hypot(this.px - this.airStartX, this.pz - this.airStartZ));
+          const landedAirSec = Math.round(this.airTimeSec * 10) / 10;
+          const clean4Wheel = Math.abs(this.pAirRoll) < 0.19 && Math.abs(this.pAirPitch) < 0.25;
           if (jumpDist >= 14) {
-            this.pNitrous = Math.min(1, this.pNitrous + 0.28);
-            this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.45, impactVy * 0.032));
-            this.sound.playImpact(Math.min(0.6, impactVy * 0.04));
-            this.emitParticles(this.px, this.py + 0.25, this.pz, 9, 0xfbbf24, 8.0, 0.36);
-            if (this.pursuitStage !== 'none') {
-              this.pursuitBounty += jumpDist * 35;
-            }
-            const jumpPts = jumpDist * 25;
-            this.pDriftScore += jumpPts;
-            this.pDriftComboTimer = 2.8;
-            this.pDriftMultiplier = Math.min(5.0, 1.0 + Math.floor(this.pDriftScore / 650) * 0.5);
-            this.pStuntCallout = `AIR JUMP · ${jumpDist}M`;
+            this.pNitrous = Math.min(1, this.pNitrous + (clean4Wheel ? 0.38 : 0.24));
+            this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.48, impactVy * 0.035));
+            this.sound.playImpact(Math.min(0.65, impactVy * 0.045));
+            if (clean4Wheel) this.sound.playChime('checkpoint');
+            const basePts = jumpDist * 30 + Math.round(landedAirSec * 250);
+            const jumpPts = clean4Wheel ? Math.round(basePts * 1.5) : basePts;
+            this.registerStuntChainEvent(jumpDist >= 35 ? 'MEGA JUMP' : 'STUNT JUMP', jumpPts, jumpDist * 35);
+            this.pStuntCallout = clean4Wheel
+              ? `CLEAN 4-WHEEL LANDING · ${jumpDist}M · ${landedAirSec.toFixed(1)}S`
+              : `AIR JUMP · ${jumpDist}M · ${landedAirSec.toFixed(1)}S`;
             this.pStuntCalloutPoints = jumpPts;
-            this.pStuntCalloutTimer = 2.3;
-            this.callbacks.onStuntJumpLanded?.(jumpDist, jumpPts);
-            this.showBanner(`FAIRHAVEN STUNT JUMP · ${jumpDist}M AIR · +NITRO`, 'amber', 2.2);
+            this.pStuntCalloutTimer = 2.6;
+            this.callbacks.onStuntJumpLanded?.(jumpDist, jumpPts, landedAirSec, clean4Wheel);
+            this.showBanner(
+              clean4Wheel
+                ? `CLEAN 4-WHEEL LANDING · ${jumpDist}M (${landedAirSec.toFixed(1)}S) · +50% BONUS!`
+                : `FAIRHAVEN STUNT JUMP · ${jumpDist}M (${landedAirSec.toFixed(1)}S) · +NITRO`,
+              clean4Wheel ? 'emerald' : 'amber',
+              2.4,
+            );
           }
         }
+        this.pAirPitch = 0;
+        this.pAirRoll = 0;
         this.airTimeSec = 0;
       }
     } else {
@@ -5732,6 +6024,8 @@ export class MostWantedEngine {
       } else {
         this.py = Math.max(0, surfaceY);
         this.pVy = 0;
+        this.pAirPitch = 0;
+        this.pAirRoll = 0;
         this.airTimeSec = 0;
       }
     }
@@ -5783,13 +6077,15 @@ export class MostWantedEngine {
     // - Sprung chassisGroup independently pitches (brake nose-dive / N2O squat), rolls (corner Gs), and compresses on springs!
     this.playerRig.group.position.set(this.px, this.py, this.pz);
     this.playerRig.group.rotation.order = 'YXZ';
-    this.playerRig.group.rotation.y = this.pHeading + this.pDriftSlip * 0.18;
+    // Visually swing car tail into the full progressive 15°–55° drift slip angle!
+    this.playerRig.group.rotation.y = this.pHeading + this.pDriftSlip * 0.58;
     const roadSlopePitch = this.getRoadSlopePitch(this.px, this.pz, this.pHeading);
+    const isAirborneNow = this.py > baseGroundY + 0.45 && this.onRampPitch >= -0.02;
     const targetGroundPitch =
       this.onRampPitch < -0.02
         ? this.onRampPitch
-        : this.py > baseGroundY + 0.45
-          ? THREE.MathUtils.clamp(-this.pVy * 0.025, -0.34, 0.22)
+        : isAirborneNow
+          ? this.pAirPitch
           : bridgeState.onBridge && bridgeState.progress > 0.42 && bridgeState.progress < 0.96
             ? -0.22
             : roadSlopePitch;
@@ -5799,7 +6095,12 @@ export class MostWantedEngine {
       12,
       simDt,
     );
-    this.playerRig.group.rotation.z = THREE.MathUtils.damp(this.playerRig.group.rotation.z, 0, 12, simDt);
+    this.playerRig.group.rotation.z = THREE.MathUtils.damp(
+      this.playerRig.group.rotation.z,
+      isAirborneNow ? this.pAirRoll : 0,
+      10,
+      simDt,
+    );
 
     const brakingHard = (this.keys.backward && this.pSpeed > 2) || (this.keys.handbrake && absSpeed > 8);
     const targetChassisPitch =
@@ -6341,16 +6642,20 @@ export class MostWantedEngine {
         this.emitParticles(bb.x, bb.boardY, bb.z, 22, 0xf59e0b, 18, 0.6);
         this.emitParticles(bb.x, bb.boardY, bb.z, 16, 0xe62e2d, 15, 0.55);
         this.pNitrous = 1.0;
+        this.registerStuntChainEvent('BILLBOARD SMASH', 1800, 1500);
+        this.pStuntCallout = `BILLBOARD SMASH · ${bb.label.toUpperCase()}`;
+        this.pStuntCalloutPoints = 1800;
+        this.pStuntCalloutTimer = 2.6;
         this.triggerDirectorCut({
           kind: 'billboard',
           duration: 0.92,
-          targetTimeScale: 0.45,
+          targetTimeScale: 0.42,
           focusX: bb.x,
           focusY: bb.boardY,
           focusZ: bb.z,
           focusHeading: this.pHeading,
-          label: 'BILLBOARD SMASH',
-          subtitle: `${bb.label.toUpperCase()} · +$3,500`,
+          label: 'BLACKLIST BILLBOARD SMASH',
+          subtitle: `${bb.label.toUpperCase()} · +$3,500 · N2O FULL`,
           tiltRad: (Math.random() < 0.5 ? -1 : 1) * THREE.MathUtils.degToRad(5.5),
           letterbox: true,
           priority: 'high',
@@ -6735,6 +7040,18 @@ export class MostWantedEngine {
           this.pursuitBounty += 350 * this.nearMissStreak;
         }
         const speedKmhNow = Math.round(Math.abs(this.pSpeed) * 3.6);
+        const nearMissPts = speedKmhNow >= 220 ? 950 * this.nearMissStreak : 450 * this.nearMissStreak;
+        this.registerStuntChainEvent(
+          speedKmhNow >= 220 ? 'NEAR MISS 220+' : 'NEAR MISS',
+          nearMissPts,
+          speedKmhNow >= 220 ? 600 : 250,
+        );
+        this.pStuntCallout =
+          speedKmhNow >= 220
+            ? `220+ NEAR MISS · ${speedKmhNow} KM/H`
+            : `NEAR MISS · ${speedKmhNow} KM/H`;
+        this.pStuntCalloutPoints = nearMissPts;
+        this.pStuntCalloutTimer = 1.9;
         if (speedKmhNow >= 215 || (speedKmhNow >= 175 && d < 4.5)) {
           const rightX = Math.cos(this.pHeading);
           const rightZ = -Math.sin(this.pHeading);
@@ -8351,6 +8668,10 @@ export class MostWantedEngine {
           }
           this.pursuitCost += 3200;
           this.pursuitBounty += 2200 * this.heatLevel;
+          this.registerStuntChainEvent(rb.hasSpikes ? 'SPIKE DODGE' : 'ROADBLOCK DODGE', 1600, 1200);
+          this.pStuntCallout = rb.hasSpikes ? 'SPIKE STRIP EVADED' : 'COP ROADBLOCK DODGE';
+          this.pStuntCalloutPoints = 1600;
+          this.pStuntCalloutTimer = 2.4;
           this.triggerDirectorCut({
             kind: 'roadblock',
             duration: 1.1,
@@ -9765,8 +10086,9 @@ export class MostWantedEngine {
         const ang = cut.orbitAngle + p * 0.95;
         const radius = 8.4;
         targetCamX = this.px + Math.sin(this.pHeading + Math.PI * 0.5 + ang) * radius;
-        targetCamY = Math.max(this.py - 0.65, getRockportGroundHeight(targetCamX, this.pz) + 1.4);
         targetCamZ = this.pz + Math.cos(this.pHeading + Math.PI * 0.5 + ang) * radius;
+        const groundUnderCam = this.customTrack ? 0 : getRockportGroundHeight(targetCamX, targetCamZ);
+        targetCamY = Math.max(this.py - 0.65, groundUnderCam + 1.4);
         lookX = this.px + fwdX * 2.2;
         lookY = this.py + 0.85;
         lookZ = this.pz + fwdZ * 2.2;
@@ -10642,10 +10964,22 @@ export class MostWantedEngine {
         this.keys.nitrous && this.pNitrous > 0.03 && this.keys.forward && !this.sabotageTriggered,
       speedbreaker: this.pSpeedbreaker,
       speedbreakerActive: this.keys.speedbreaker && this.pSpeedbreaker > 0.04 && Math.abs(this.pSpeed) > 6,
-      drifting: (this.keys.handbrake && Math.abs(this.pSpeed) > 12) || (Math.abs(this.pDriftSlip) > 0.14 && Math.abs(this.pSpeed) > 14),
+      drifting: (this.keys.handbrake && Math.abs(this.pSpeed) > 11) || (Math.abs(this.pDriftSlip) > 0.22 && Math.abs(this.pSpeed) > 12),
       driftScore: Math.round(this.pDriftScore),
       driftMultiplier: Math.round(this.pDriftMultiplier * 10) / 10,
+      driftAngleDeg: Math.round(Math.abs(this.pDriftSlip) * (180 / Math.PI)),
+      stuntChainTags: [...this.pStuntChainTags],
+      stuntChainTimer: Math.round(this.pDriftComboTimer * 10) / 10,
+      stuntChainMaxTimer: this.pStuntChainMaxTimer,
+      wallCancelFlash: this.pWallCancelFlash,
       airTimeSec: Math.round(this.airTimeSec * 10) / 10,
+      airDistanceM:
+        this.airTimeSec > 0.08
+          ? Math.round(Math.hypot(this.px - this.airStartX, this.pz - this.airStartZ))
+          : 0,
+      billboardsSmashedCount: this.pBillboardsSmashedCount,
+      billboardsTotalCount: this.world.billboardJumps.length,
+      nitrousCapacityBonusPct: Math.round((this.pNitrousCapMult - 1) * 100),
       stuntCallout: this.pStuntCallout,
       stuntCalloutPoints: this.pStuntCalloutPoints,
       totalStuntScore: this.pTotalStuntScore,
@@ -11337,6 +11671,8 @@ export class MostWantedEngine {
     this.clearRoamingRivals();
     this.airflowMesh.geometry.dispose();
     this.airflowMat.dispose();
+    this.skidMesh.geometry.dispose();
+    this.skidMat.dispose();
     for (const puff of this.tireSmokePuffs) {
       puff.mat.dispose();
     }

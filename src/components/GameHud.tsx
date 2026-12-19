@@ -23,7 +23,6 @@ import {
   VolumeX,
   Wrench,
   X,
-  Zap,
 } from 'lucide-react';
 import { CAST_PORTRAITS } from '../game/castPortraits';
 import type { CustomMapTrack } from '../game/customMapParser';
@@ -46,8 +45,7 @@ import {
   projectDistAlongRoute,
   sliceRouteAroundDist,
 } from '../game/routeAnalysis';
-import { getActiveCar, getCurrentRival, getRivalProgress } from '../game/career';
-import { getCarSpec } from '../game/data';
+import { getCurrentRival, getRivalProgress } from '../game/career';
 import type {
   CameraMode,
   CareerState,
@@ -55,7 +53,6 @@ import type {
   OpeningMissionProgress,
   WeatherMode,
 } from '../game/types';
-import { BrandLogo } from './BrandLogo';
 import { TurnDirectionIcon } from './TurnDirectionIcon';
 
 interface GameHudProps {
@@ -189,9 +186,6 @@ export function GameHud({
     () => (activeBlacklistTarget ? getRivalProgress(career, activeBlacklistTarget) : null),
     [career, activeBlacklistTarget],
   );
-
-  // --- HYBRID DIGITAL / ANALOG SPEEDOMETER & RPM ARC MATH ---
-  const rpmRatio = Math.min(1, Math.max(0, hud.rpm / 8200));
 
   // --- LIVE RECTANGULAR TACTICAL GPS MINIMAP DIMENSIONS ---
   const mapWidth = 226;
@@ -2378,6 +2372,14 @@ export function GameHud({
                     TOTAL {hud.totalStuntScore.toLocaleString()}
                   </div>
                 )}
+                {(hud.billboardsTotalCount ?? 0) > 0 && (
+                  <div className="text-[9px] font-mono-num text-slate-400 mt-0.5 tabular-nums">
+                    BILLBOARDS {hud.billboardsSmashedCount ?? 0}/{hud.billboardsTotalCount}
+                    {(hud.nitrousCapacityBonusPct ?? 0) > 0 && (
+                      <span className="text-[#22F2FF]"> · +{hud.nitrousCapacityBonusPct}% N₂O</span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -2509,8 +2511,161 @@ export function GameHud({
           </div>
         </div>
 
-        {/* BOTTOM-CENTER: Contextual Interact Prompt + Clean Mia Radio Subtitle during Sabotage */}
-        <div className="flex flex-col items-center gap-2 mb-1 max-w-md">
+        {/* BOTTOM-CENTER: Active Drift Counter + Live 5x Apex Stunt Chain Banner + Contextual Prompt */}
+        <div className="flex flex-col items-center gap-2 mb-1 max-w-xl">
+          {/* LIVE DRIFT COUNTER, AIRBORNE TELEMETRY & 5x APEX STUNT CHAIN BANNER */}
+          {(hud.driftScore > 0 ||
+            hud.airTimeSec > 0.15 ||
+            (hud.wallCancelFlash ?? 0) > 0.05 ||
+            Boolean(hud.stuntCallout)) && (() => {
+            const chainTags = hud.stuntChainTags ?? [];
+            const isMaxApex = hud.driftMultiplier >= 5.0;
+            const isWallCancel = (hud.wallCancelFlash ?? 0) > 0.05 && hud.driftScore === 0;
+            const graceMax = hud.stuntChainMaxTimer ?? 4.0;
+            const graceRem = hud.stuntChainTimer ?? 0;
+            const gracePct = Math.max(0, Math.min(100, (graceRem / Math.max(0.1, graceMax)) * 100));
+            const driftDeg = hud.driftAngleDeg ?? 0;
+            const activeLeadLabel = hud.drifting
+              ? 'DRIFT'
+              : chainTags.length >= 2
+                ? 'STUNT CHAIN'
+                : hud.airTimeSec > 0.15
+                  ? 'AIRBORNE'
+                  : 'COMBO';
+
+            return (
+              <div
+                className={`pointer-events-none px-4 py-2 bg-[#0B0C0E]/92 border transition-colors shadow-[0_10px_30px_rgba(0,0,0,0.65)] min-w-[290px] max-w-[540px] ${
+                  isWallCancel
+                    ? 'border-[#E62E2D]'
+                    : isMaxApex
+                      ? 'border-[#E62E2D]/90'
+                      : hud.drifting || hud.driftScore > 0
+                        ? 'border-[#F59E0B]/70'
+                        : 'border-[#22F2FF]/60'
+                }`}
+              >
+                {/* Primary Drift / Stunt Score + Multiplier Readout */}
+                {hud.driftScore > 0 ? (
+                  <div className="flex items-baseline justify-between gap-4">
+                    <div className="flex items-baseline gap-2 font-display italic font-black uppercase tracking-[0.06em] whitespace-nowrap">
+                      <span
+                        className={`text-xs ${
+                          hud.drifting
+                            ? 'text-[#F59E0B]'
+                            : isMaxApex
+                              ? 'text-[#E62E2D]'
+                              : 'text-[#CBD5E1]'
+                        }`}
+                      >
+                        {activeLeadLabel}:
+                      </span>
+                      <span className="font-mono-num tabular-nums text-2xl leading-none text-[#F4F5F7]">
+                        {hud.driftScore.toLocaleString()}
+                      </span>
+                      <span className="text-[11px] font-mono-num text-[#94A3B8]">PTS</span>
+                      <span
+                        className={`font-mono-num tabular-nums text-lg leading-none ${
+                          isMaxApex
+                            ? 'text-[#E62E2D]'
+                            : hud.driftMultiplier >= 3.0
+                              ? 'text-[#F59E0B]'
+                              : 'text-[#22F2FF]'
+                        }`}
+                      >
+                        × {hud.driftMultiplier.toFixed(1)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[10px] font-mono-num tabular-nums uppercase whitespace-nowrap">
+                      {hud.drifting && driftDeg >= 10 && (
+                        <span className="text-[#F59E0B] font-bold">{driftDeg}° SLIP</span>
+                      )}
+                      {hud.drifting && (
+                        <span className="text-[#22F2FF] font-bold">+N₂O</span>
+                      )}
+                      {isMaxApex && (
+                        <span className="text-[#E62E2D] font-black tracking-[0.12em]">
+                          APEX 5×
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className={`font-display italic font-bold text-sm uppercase tracking-[0.1em] text-center whitespace-nowrap ${
+                      isWallCancel ? 'text-[#E62E2D]' : 'text-[#F59E0B]'
+                    }`}
+                  >
+                    {hud.stuntCallout ?? (hud.airTimeSec > 0.15 ? 'AIRBORNE STUNT' : 'COMBO BANKED')}
+                    {hud.stuntCalloutPoints > 0 && !isWallCancel && (
+                      <span className="ml-2 font-mono-num tabular-nums text-[#F4F5F7]">
+                        +{hud.stuntCalloutPoints.toLocaleString()} PTS
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Live Airborne Distance & Time Readout while flying */}
+                {hud.airTimeSec > 0.15 && (
+                  <div className="mt-1 flex items-center justify-center gap-3 text-[11px] font-mono-num tabular-nums uppercase text-[#22F2FF] tracking-[0.12em]">
+                    <span>AIR TIME {hud.airTimeSec.toFixed(1)}S</span>
+                    <span aria-hidden="true" className="text-white/30">·</span>
+                    <span>DIST {hud.airDistanceM ?? 0}M</span>
+                    <span aria-hidden="true" className="text-white/30">·</span>
+                    <span className="text-[#94A3B8]">[W/S] PITCH · [A/D] ROLL</span>
+                  </div>
+                )}
+
+                {/* Live Stunt Chain Sequence (DRIFT → NEAR MISS → BILLBOARD → JUMP → ROADBLOCK) */}
+                {chainTags.length > 0 && hud.driftScore > 0 && (
+                  <div className="mt-1 flex items-center justify-center flex-wrap gap-x-1.5 gap-y-0.5 text-[10px] font-mono-num uppercase tracking-[0.12em] text-[#CBD5E1]">
+                    {chainTags.map((tag, idx) => (
+                      <span key={`${tag}-${idx}`} className="inline-flex items-center gap-1.5">
+                        {idx > 0 && (
+                          <span aria-hidden="true" className="text-[#F59E0B] font-bold">
+                            →
+                          </span>
+                        )}
+                        <span
+                          className={
+                            idx === chainTags.length - 1
+                              ? 'text-[#F4F5F7] font-bold'
+                              : 'text-[#94A3B8]'
+                          }
+                        >
+                          {tag}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* 4.0-Second Grace Timer Bank Bar */}
+                {hud.driftScore > 0 && (
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <div className="flex-1 h-[3px] bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full transition-[width] duration-75"
+                        style={{
+                          width: `${hud.drifting ? 100 : gracePct}%`,
+                          backgroundColor: isMaxApex
+                            ? '#E62E2D'
+                            : graceRem < 1.2 && !hud.drifting
+                              ? '#E62E2D'
+                              : '#F59E0B',
+                        }}
+                      />
+                    </div>
+                    <span className="text-[9px] font-mono-num tabular-nums text-[#8A909E] w-8 text-right">
+                      {hud.drifting ? 'LIVE' : `${graceRem.toFixed(1)}S`}
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {hud.race?.sabotageTriggered && (hud.race.sabotageStage ?? 0) > 0 && (
             <div className="glass-panel-dense corner-brackets chamfer-4 px-4 py-2.5 flex items-center gap-3 animate-slide-up">
               <img

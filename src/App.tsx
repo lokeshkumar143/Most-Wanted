@@ -448,13 +448,14 @@ export default function App() {
           };
         });
       },
-      onStuntJumpLanded: (jumpDistM, points) => {
+      onStuntJumpLanded: (jumpDistM, points, _airTimeSec, cleanLanding) => {
         commitCareer((prev) => {
           const mult = getDifficultyConfig(prev.difficulty).rewardMult;
           const ev = evaluateMilestones(prev, { stuntJump: jumpDistM });
-          const cashGain = Math.round(Math.max(400, jumpDistM * 35) * mult);
+          const cleanMult = cleanLanding ? 1.5 : 1.0;
+          const cashGain = Math.round(Math.max(400, jumpDistM * 35) * mult * cleanMult);
           const bountyGain = Math.round((Math.max(500, points) + ev.bonusBounty) * mult);
-          const repGain = Math.round(Math.max(350, Math.round(jumpDistM * 18)) * mult);
+          const repGain = Math.round(Math.max(350, Math.round(jumpDistM * 18)) * mult * cleanMult);
           if (ev.newlyCompletedLabels.length > 0) {
             engineRef.current?.showBanner(
               `MILESTONE CLEARED · ${ev.newlyCompletedLabels[0].toUpperCase()}`,
@@ -476,13 +477,43 @@ export default function App() {
           };
         });
       },
+      onStuntChainBanked: (chain) => {
+        commitCareer((prev) => {
+          const mult = getDifficultyConfig(prev.difficulty).rewardMult;
+          const cashGain = Math.round(chain.cashReward * mult);
+          const bountyGain = Math.round(chain.bountyReward * mult);
+          const repGain = Math.round(chain.repReward * mult);
+          return {
+            ...prev,
+            cash: prev.cash + cashGain,
+            bounty: prev.bounty + bountyGain,
+            rep: prev.rep + repGain,
+            rapSheet: {
+              ...prev.rapSheet,
+              totalBounty: prev.rapSheet.totalBounty + bountyGain,
+            },
+          };
+        });
+      },
       onBillboardSmashed: (bb) => {
         commitCareer((prev) => {
           const mult = getDifficultyConfig(prev.difficulty).rewardMult;
           const prevList = prev.billboardsSmashed ?? [];
-          const nextList = prevList.includes(bb.id) ? prevList : [...prevList, bb.id];
+          const isNew = !prevList.includes(bb.id);
+          const nextList = isNew ? [...prevList, bb.id] : prevList;
+          engineRef.current?.syncBillboardProgress(nextList);
+          const prevTier = Math.floor(prevList.length / 5);
+          const nextTier = Math.floor(nextList.length / 5);
+          if (isNew && nextTier > prevTier) {
+            engineRef.current?.showBanner(
+              `BLACKLIST BILLBOARDS ${nextList.length}/25 · +10% N2O TANK CAPACITY UNLOCKED!`,
+              'cyan',
+              3.4,
+            );
+          }
+          const ev = evaluateMilestones(prev, { stuntJump: 28 });
           const cashGain = Math.round(bb.cashReward * mult);
-          const bountyGain = Math.round(bb.bountyReward * mult);
+          const bountyGain = Math.round((bb.bountyReward + ev.bonusBounty) * mult);
           const repGain = Math.round(bb.repReward * mult);
           return {
             ...prev,
@@ -491,6 +522,7 @@ export default function App() {
             rep: prev.rep + repGain,
             billboardsSmashed: nextList,
             stuntJumpsCompleted: (prev.stuntJumpsCompleted ?? 0) + 1,
+            completedMilestoneIds: ev.updatedIds,
             rapSheet: {
               ...prev.rapSheet,
               totalBounty: prev.rapSheet.totalBounty + bountyGain,
@@ -881,6 +913,7 @@ export default function App() {
     });
 
     engineRef.current = engine;
+    engine.syncBillboardProgress(careerRef.current.billboardsSmashed ?? []);
     setNowPlaying(engine.getNowPlaying());
     setPlaylist(engine.getPlaylist());
     const unsubTrack = engine.sound.onTrackChange((track) => {
@@ -1707,7 +1740,14 @@ export default function App() {
   const handleResetCareer = useCallback(() => {
     const fresh = resetCareer();
     setCareer(fresh);
+    setActiveBossSeries(null);
+    activeBossSeriesRef.current = null;
+    lastEventRef.current = null;
+    lastChallengeRef.current = null;
+    setOpeningMission(null);
     engineRef.current?.cancelCurrentActivity();
+    engineRef.current?.syncBillboardProgress([]);
+    engineRef.current?.resetStuntProgress();
     engineRef.current?.rebuildPlayerCar(getActiveCar(fresh));
     engineRef.current?.teleportTo(
       SAFEHOUSE_POS.x,

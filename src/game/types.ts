@@ -566,7 +566,16 @@ export interface HudSnapshot {
   drifting: boolean;
   driftScore: number;
   driftMultiplier: number;
+  driftAngleDeg?: number;
+  stuntChainTags?: string[];
+  stuntChainTimer?: number;
+  stuntChainMaxTimer?: number;
+  wallCancelFlash?: number;
   airTimeSec: number;
+  airDistanceM?: number;
+  billboardsSmashedCount?: number;
+  billboardsTotalCount?: number;
+  nitrousCapacityBonusPct?: number;
   stuntCallout: string | null;
   stuntCalloutPoints: number;
   totalStuntScore: number;

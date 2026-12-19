@@ -38,6 +38,7 @@ import {
   BODY_SHOP_POS,
   BROKEN_BRIDGE_POS,
   DEALERSHIP_POS,
+  FAIRHAVEN_BILLBOARD_CONFIGS,
   FAIRHAVEN_HIDING_SHEDS,
   FAIRHAVEN_SAFEHOUSES,
   getCarSpec,
@@ -688,23 +689,13 @@ export function WorldMapModal({
   );
 
   const billboardPlaces: SelectedPlace[] = useMemo(() => {
-    const specs: Array<{ id: string; nodeId: string; name: string; district: string }> = [
-      { id: 'bb_grand_ave', nodeId: 'dt_skyline_w', name: 'Grand Ave Construction Jump', district: 'Downtown High-Rises' },
-      { id: 'bb_beltway_east', nodeId: 'dt_se_corner', name: 'I-95 Beltway Overpass Jump', district: 'Interstate 95 Beltway' },
-      { id: 'bb_harbor_crane', nodeId: 'pc_harbor_w', name: 'Harborfront Freight Jump', district: 'Industrial Docks' },
-      { id: 'bb_coastal_bay', nodeId: 'pc_coast_e', name: 'Bayfront Promenade Jump', district: 'Coastal Highway' },
-      { id: 'bb_observatory', nodeId: 'rw_north_ring', name: 'Observatory Overlook Jump', district: 'Observatory Hills' },
-      { id: 'bb_canyon_ridge', nodeId: 'gp_cliff_loop', name: 'Canyon Switchback Jump', district: 'Canyon Switchbacks' },
-      { id: 'bb_midtown_deck', nodeId: 'rw_east_hwy', name: 'Midtown Parking Deck Jump', district: 'Observatory Hills' },
-      { id: 'bb_stadium_plaza', nodeId: 'dt_south_stadium', name: 'Financial Plaza Jump', district: 'Downtown High-Rises' },
-    ];
-    return specs
+    return FAIRHAVEN_BILLBOARD_CONFIGS
       .filter((s) => !!NODE_BY_ID[s.nodeId])
       .map((s) => {
         const n = NODE_BY_ID[s.nodeId];
         return {
           id: s.id,
-          name: s.name,
+          name: s.label,
           subtitle: 'Smashable Fairhaven Billboard Jump · +$3,500 · +2,500 BTY',
           category: 'billboard' as const,
           district: s.district,

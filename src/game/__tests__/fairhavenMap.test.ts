@@ -368,7 +368,7 @@ test('Print Fairhaven map summary vs Section 3 targets', () => {
   console.log(`Node Degrees:    avg ${avgDeg} (target ~4), max ${maxDeg} (target <=6)`);
   console.log(`Traffic Signals: ${signals} (target ~34, 0 on highway-only junctions)`);
   console.log(
-    `Edges:           ${ROCKPORT_EDGES.length} (target ~99) — Highways ${highways} (51), Bridges ${bridges} (10), Tunnels ${tunnels} (7), Shortcuts ${shortcuts} (8), Escape Bridge ${escapeBridges} (1)`,
+    `Edges:           ${ROCKPORT_EDGES.length} (target ~102) — Highways ${highways} (51), Bridges ${bridges} (10), Tunnels ${tunnels} (7), Shortcuts ${shortcuts} (11), Escape Bridge ${escapeBridges} (1)`,
   );
   console.log(
     `POIs:            Landmarks ${ROCKPORT_LANDMARKS.length} (8), Speed Traps ${FAIRHAVEN_SPEED_TRAPS.length} (8), Drift Zones ${FAIRHAVEN_DRIFT_ZONES.length} (6), Metro Lines ${METRO_RAIL_LINES.length} (3)`,
@@ -376,5 +376,5 @@ test('Print Fairhaven map summary vs Section 3 targets', () => {
   console.log('=======================================================\n');
 
   assert.equal(ROCKPORT_NODES.length, 48);
-  assert.equal(ROCKPORT_EDGES.length, 99);
+  assert.equal(ROCKPORT_EDGES.length, 102);
 });

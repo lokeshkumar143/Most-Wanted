@@ -3858,13 +3858,6 @@ export function buildRockportWorld(maxAniso = 8): RockportWorld {
   // 6. DISTINCT CITY, VILLAGE & COUNTRYSIDE ARCHITECTURE + FARMS + WOODS (Zero Floating / Zero Track Overlap!)
   const roofMat = new THREE.MeshStandardMaterial({ color: 0x1d1a33, roughness: 0.85, metalness: 0.18 });
   const plinthMat = new THREE.MeshStandardMaterial({ color: 0x2a2f3a, roughness: 0.9, metalness: 0.08 });
-  const stoneWallMat = new THREE.MeshStandardMaterial({ color: 0x6b6862, roughness: 0.92, metalness: 0.04 });
-  const chimneyRedMat = new THREE.MeshStandardMaterial({ color: 0x7c2d3a, roughness: 0.78 });
-  const cottageRoofMats = [
-    new THREE.MeshStandardMaterial({ color: 0x8f3a29, roughness: 0.84 }), // Terracotta tile
-    new THREE.MeshStandardMaterial({ color: 0x364454, roughness: 0.82 }), // Slate shingle
-    new THREE.MeshStandardMaterial({ color: 0x6e4730, roughness: 0.86 }), // Cedar shake
-  ];
   const cottageFacadeMats = [0, 1, 2].map((v) => {
     const tex = getCottageFacadeTexture(v, maxAniso);
     return new THREE.MeshStandardMaterial({

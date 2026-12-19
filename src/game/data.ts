@@ -3368,3 +3368,45 @@ export const FAIRHAVEN_HIDING_SHEDS: FairhavenHidingShedSpec[] = [
   },
 ];
 
+export interface FairhavenBillboardConfig {
+  id: string;
+  nodeId: string;
+  label: string;
+  headline: string;
+  subline: string;
+  accent: string;
+  district: string;
+  rampDistFrac?: number;
+  sideFlip?: 1 | -1;
+  rampHeight?: number;
+}
+
+export const FAIRHAVEN_BILLBOARD_CONFIGS: FairhavenBillboardConfig[] = [
+  { id: 'bb_grand_ave', nodeId: 'dt_skyline_w', label: 'Grand Ave Steel Construction Jump', headline: 'BLACKLIST #01 · RAZOR', subline: 'SMASH BILLBOARD · +$3,500', accent: '#e62e2d', district: 'Downtown High-Rises' },
+  { id: 'bb_beltway_east', nodeId: 'dt_se_corner', label: 'I-95 Beltway Overpass Gap', headline: 'BLACKLIST #02 · TORU', subline: 'VIADUCT GAP · +$3,500', accent: '#f59e0b', district: 'Interstate 95 Beltway' },
+  { id: 'bb_harbor_crane', nodeId: 'pc_harbor_w', label: 'Harborfront Dock Crane Jump', headline: 'BLACKLIST #03 · RONNIE', subline: 'DOCK CRANE LAUNCH · +$3,500', accent: '#e62e2d', district: 'Industrial Docks' },
+  { id: 'bb_coastal_bay', nodeId: 'pc_coast_e', label: 'Bayfront Drawbridge Jump', headline: 'BLACKLIST #04 · JV', subline: 'RAISED DRAWBRIDGE · +$3,500', accent: '#38bdf8', district: 'Coastal Highway' },
+  { id: 'bb_observatory', nodeId: 'rw_north_ring', label: 'Observatory Overlook Launcher', headline: 'BLACKLIST #05 · WEBSTER', subline: 'HILLTOP AIR · +$3,500', accent: '#f59e0b', district: 'Observatory Hills' },
+  { id: 'bb_canyon_ridge', nodeId: 'gp_cliff_loop', label: 'Canyon Cliff Launcher', headline: 'BLACKLIST #06 · MING', subline: 'CANYON LEAP · +$3,500', accent: '#e62e2d', district: 'Canyon Switchbacks' },
+  { id: 'bb_midtown_deck', nodeId: 'rw_east_hwy', label: 'Midtown 4-Story Garage Rooftop', headline: 'BLACKLIST #07 · KAMI', subline: 'ROOFTOP RAMP · +$3,500', accent: '#f59e0b', district: 'Observatory Hills' },
+  { id: 'bb_stadium_plaza', nodeId: 'dt_south_stadium', label: 'Arena Plaza Overpass Ramp', headline: 'BLACKLIST #08 · JEWELS', subline: 'SMASH TO SCORE · +$3,500', accent: '#e62e2d', district: 'Downtown High-Rises' },
+  { id: 'bb_metro_viaduct', nodeId: 'rw_central', label: 'Metro Viaduct Overpass Gap', headline: 'BLACKLIST #09 · EARL', subline: 'VIADUCT FLIGHT · +$3,500', accent: '#38bdf8', district: 'Metro Rail Viaduct' },
+  { id: 'bb_financial_tower', nodeId: 'dt_center', label: 'Financial District Rooftop Jump', headline: 'BLACKLIST #10 · BARON', subline: 'DOWNTOWN SKYLINE · +$3,500', accent: '#f59e0b', district: 'Downtown Core' },
+  { id: 'bb_freight_drawbridge', nodeId: 'pc_docks_mid', label: 'Freight Dock Raised Drawbridge', headline: 'BLACKLIST #11 · BIG LOU', subline: 'FREIGHT AIR · +$3,500', accent: '#e62e2d', district: 'Industrial Freight Yard' },
+  { id: 'bb_waterfall_cliff', nodeId: 'gp_cove_e', label: 'Waterfall Canyon Cliff Ramp', headline: 'BLACKLIST #12 · IZZY', subline: 'WATERFALL LEAP · +$3,500', accent: '#38bdf8', district: 'Coastal Highway' },
+  { id: 'bb_westbay_foundry', nodeId: 'dt_outer_sw', label: 'Westbay Steel Foundry Ramp', headline: 'BLACKLIST #13 · VIC', subline: 'FOUNDRY JUMP · +$3,500', accent: '#f59e0b', district: 'Downtown Waterfront' },
+  { id: 'bb_hillside_terrace', nodeId: 'rw_nw_curve', label: 'Skyline Hairpin Terrace Jump', headline: 'BLACKLIST #14 · TAZ', subline: 'SWITCHBACK AIR · +$3,500', accent: '#e62e2d', district: 'Hillside Switchbacks' },
+  { id: 'bb_safehouse_alley', nodeId: 'rw_safehouse', label: 'Hillside Safehouse Alley Ramp', headline: 'BLACKLIST #15 · SONNY', subline: 'ALLEYWAY LAUNCH · +$3,500', accent: '#38bdf8', district: 'Hillside Switchbacks' },
+  { id: 'bb_marina_pier', nodeId: 'dt_marina_s', label: 'South Marina Pier Ledge Jump', headline: 'FAIRHAVEN APEX #16', subline: 'MARINA BOOST · +$3,500', accent: '#38bdf8', district: 'Downtown Waterfront' },
+  { id: 'bb_north_viaduct', nodeId: 'rw_ne_loop', label: 'North Viaduct Steel Girder Gap', headline: 'FAIRHAVEN APEX #17', subline: 'EXPRESSWAY AIR · +$3,500', accent: '#f59e0b', district: 'Metro Rail Viaduct' },
+  { id: 'bb_bay_beacon', nodeId: 'gp_lighthouse_ne', label: 'Fairhaven Point Cliff Beacon', headline: 'FAIRHAVEN APEX #18', subline: 'LIGHTHOUSE JUMP · +$3,500', accent: '#e62e2d', district: 'Fairhaven Point' },
+  { id: 'bb_container_crane', nodeId: 'pc_port_se', label: 'Container Terminal Gantry Jump', headline: 'FAIRHAVEN APEX #19', subline: 'PORT CRANE AIR · +$3,500', accent: '#f59e0b', district: 'Industrial Docks' },
+  { id: 'bb_warehouse_bay', nodeId: 'pc_south_e', label: 'Pier Warehouse Loading Ramp', headline: 'FAIRHAVEN APEX #20', subline: 'WAREHOUSE SMASH · +$3,500', accent: '#e62e2d', district: 'Industrial Docks' },
+  { id: 'bb_river_viaduct', nodeId: 'rw_south_gate', label: 'River Viaduct Approach Jump', headline: 'FAIRHAVEN APEX #21', subline: 'RIVER OVERPASS · +$3,500', accent: '#38bdf8', district: 'Hillside Tunnels' },
+  { id: 'bb_heights_plaza', nodeId: 'rw_college_n', label: 'Heights Plaza Rooftop Ramp', headline: 'FAIRHAVEN APEX #22', subline: 'CAMPUS FLIGHT · +$3,500', accent: '#f59e0b', district: 'Observatory Hills' },
+  { id: 'bb_waterfront_ave', nodeId: 'dt_east_hwy', label: 'Waterfront Avenue Construction Ramp', headline: 'FAIRHAVEN APEX #23', subline: 'HARBOR AIR · +$3,500', accent: '#e62e2d', district: 'Downtown Core' },
+  { id: 'bb_suspension_tower', nodeId: 'gp_central', label: 'Suspension Tower Bridge Ledge', headline: 'FAIRHAVEN APEX #24', subline: 'BRIDGE LEDGE · +$3,500', accent: '#38bdf8', district: 'Suspension Bridge' },
+  { id: 'bb_south_harbor', nodeId: 'dt_outer_s', label: 'South Harbor Expressway Launcher', headline: 'MOST WANTED #25', subline: 'FINAL BILLBOARD · +$3,500', accent: '#e62e2d', district: 'Downtown Waterfront' },
+];
+
+

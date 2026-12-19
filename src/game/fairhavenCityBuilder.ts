@@ -13,10 +13,12 @@ import {
   getCrosswalkTexture,
   getHighwaySignTexture,
 } from './textures';
+import { FAIRHAVEN_BILLBOARD_CONFIGS } from './data';
 import type { DistrictId } from './types';
 
 export interface BillboardShard {
   mesh: THREE.Mesh;
+  homePos: THREE.Vector3;
   vx: number;
   vy: number;
   vz: number;
@@ -59,7 +61,7 @@ function seeded(n: number): number {
  * - Fairhaven Observatory landmark dome + Financial District Art Deco hero skyscrapers
  * - Drive-through Harborfront freight warehouses & 40ft shipping container stacks
  * - GTA-style instanced street furniture (zebra crosswalks, parked cars, bus shelters, fire hydrants, I-95 mile markers)
- * - 8 smashable NFS-style Fairhaven Billboard Jumps with launch ramps & flying panel debris
+ * - 25 smashable NFS-style Fairhaven Billboard Jumps with launch ramps & flying panel debris
  */
 export function buildFairhavenCityUpgrades(
   root: THREE.Group,
@@ -976,28 +978,36 @@ export function buildFairhavenCityUpgrades(
   }
 
   // =========================================================================
-  // 6. 8 SMASHABLE NFS-STYLE FAIRHAVEN BILLBOARD JUMPS
+  // 6. 25 SMASHABLE BLACKLIST VINYL BILLBOARDS & STUNT LAUNCH RAMPS
   // =========================================================================
-  const jumpConfigs: Array<{ id: string; nodeId: string; label: string; headline: string; subline: string; accent: string }> = [
-    { id: 'bb_grand_ave', nodeId: 'dt_skyline_w', label: 'Grand Ave Construction Jump', headline: 'FAIRHAVEN GRAND', subline: 'SMASH BILLBOARD · +$3,500', accent: '#e62e2d' },
-    { id: 'bb_beltway_east', nodeId: 'dt_se_corner', label: 'I-95 Beltway Overpass Jump', headline: 'INTERSTATE 95', subline: 'AIRBORNE BOOST · +$3,500', accent: '#f59e0b' },
-    { id: 'bb_harbor_crane', nodeId: 'pc_harbor_w', label: 'Harborfront Freight Jump', headline: 'FAIRHAVEN PORT', subline: 'DOCKYARD STUNT · +$3,500', accent: '#e62e2d' },
-    { id: 'bb_coastal_bay', nodeId: 'pc_coast_e', label: 'Bayfront Promenade Jump', headline: 'BAY SUSPENSION', subline: 'COASTAL FLIGHT · +$3,500', accent: '#38bdf8' },
-    { id: 'bb_observatory', nodeId: 'rw_north_ring', label: 'Observatory Overlook Jump', headline: 'OBSERVATORY RUN', subline: 'HILLTOP AIR · +$3,500', accent: '#f59e0b' },
-    { id: 'bb_canyon_ridge', nodeId: 'gp_cliff_loop', label: 'Canyon Switchback Jump', headline: 'APEX MOTORSPORT', subline: 'CANYON LEAP · +$3,500', accent: '#e62e2d' },
-    { id: 'bb_midtown_deck', nodeId: 'rw_east_hwy', label: 'Midtown Parking Deck Jump', headline: 'FAIRHAVEN GT', subline: 'ROOFTOP SMASH · +$3,500', accent: '#f59e0b' },
-    { id: 'bb_stadium_plaza', nodeId: 'dt_south_stadium', label: 'Financial Plaza Jump', headline: 'BLACKLIST 15', subline: 'SMASH TO SCORE · +$3,500', accent: '#e62e2d' },
-  ];
+  const jumpConfigs = FAIRHAVEN_BILLBOARD_CONFIGS;
+
+  const amberFlareBeaconMat = new THREE.MeshStandardMaterial({
+    color: 0xffb703,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 2.35,
+    roughness: 0.2,
+    metalness: 0.25,
+  });
+  const amberFlareBeamMat = new THREE.MeshBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.3,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
 
   for (let ji = 0; ji < jumpConfigs.length; ji++) {
     const cfg = jumpConfigs[ji];
     const node = NODE_BY_ID[cfg.nodeId];
     if (!node) continue;
 
-    // Anchor cleanly along an outgoing road shoulder 38m from the node
-    const edge = EDGE_POLYLINES.find(
+    // Anchor cleanly along an outgoing road shoulder 32-44m from the node
+    const candidateEdges = EDGE_POLYLINES.filter(
       (e) => !e.isBridge && !e.isTunnel && !e.isEscapeBridge && (e.from === node.id || e.to === node.id) && e.points.length >= 3,
     );
+    const edge = candidateEdges[ji % Math.max(1, candidateEdges.length)] ?? candidateEdges[0];
     if (!edge) continue;
 
     const isStart = edge.from === node.id;
@@ -1013,40 +1023,51 @@ export function buildFairhavenCityUpgrades(
     const yaw = Math.atan2(tx, tz);
     const halfW = getRoadEdgeHalfWidth(edge.id);
 
-    // Place ramp right on the outer edge of the road so players can line it up cleanly!
-    const rampDist = Math.min(dLen * 0.42, 42);
-    const sideOffset = (ji % 2 === 0 ? 1 : -1) * Math.max(4.5, halfW - 3.6);
+    // Place ramp cleanly on the outer road lane so players can line it up at 260+ KM/H
+    const rampDist = Math.min(dLen * (cfg.rampDistFrac ?? 0.42), 44);
+    const sideOffset = (cfg.sideFlip ?? (ji % 2 === 0 ? 1 : -1)) * Math.max(4.4, halfW - 3.6);
     const rampX = p0.x + tx * rampDist + rx * sideOffset;
     const rampZ = p0.z + tz * rampDist + rz * sideOffset;
-    const boardX = rampX + tx * 15.5;
-    const boardZ = rampZ + tz * 15.5;
+    const boardX = rampX + tx * 16.0;
+    const boardZ = rampZ + tz * 16.0;
     const baseY = getGroundHeight(rampX, rampZ);
 
     const jumpG = new THREE.Group();
     jumpG.position.set(rampX, baseY, rampZ);
     jumpG.rotation.y = yaw;
 
-    // Steel construction jump ramp wedge with glowing amber chevron lip
-    const rampGeo = new THREE.BoxGeometry(5.2, 0.55, 11.5);
+    // Steel construction launch ramp wedge with glowing amber chevron lip & twin amber flare beacons
+    const rampGeo = new THREE.BoxGeometry(5.4, 0.58, 12.2);
     const rampMesh = new THREE.Mesh(rampGeo, steelDarkMat);
-    rampMesh.position.set(0, 1.35, 0);
-    rampMesh.rotation.x = -0.24;
-    const rampStripe = new THREE.Mesh(new THREE.BoxGeometry(5.3, 0.3, 1.2), hazardStripeMat);
-    rampStripe.position.set(0, 2.75, 5.2);
+    rampMesh.position.set(0, 1.42, 0);
+    rampMesh.rotation.x = -0.245;
+    const rampStripe = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.34, 1.3), hazardStripeMat);
+    rampStripe.position.set(0, 2.86, 5.4);
     jumpG.add(rampMesh, rampStripe);
 
-    // Elevated smashable Fairhaven billboard positioned 15.5m downrange at airborne height (y = 5.4m)
-    const boardLocalZ = 15.5;
-    const boardY = 5.2;
-    for (const px of [-4.6, 4.6]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 7.6, 6), steelGalvMat);
-      post.position.set(px, 3.8, boardLocalZ);
+    // Subtle glowing amber flare beacons & vertical launch light spires flanking the ramp crest
+    for (const side of [-1, 1]) {
+      const flarePost = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8), steelGalvMat);
+      flarePost.position.set(side * 2.95, 1.8, 5.3);
+      const flareCap = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), amberFlareBeaconMat);
+      flareCap.position.set(side * 2.95, 3.85, 5.3);
+      const flareSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.24, 6.2, 8, 1, true), amberFlareBeamMat);
+      flareSpire.position.set(side * 2.95, 6.9, 5.3);
+      jumpG.add(flarePost, flareCap, flareSpire);
+    }
+
+    // Elevated smashable Blacklist Vinyl Billboard positioned 16.0m downrange at airborne height
+    const boardLocalZ = 16.0;
+    const boardY = 5.3;
+    for (const px of [-4.7, 4.7]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 7.8, 6), steelGalvMat);
+      post.position.set(px, 3.9, boardLocalZ);
       jumpG.add(post);
     }
 
     const bbTex = getBillboardTexture(cfg.headline, cfg.subline, cfg.accent, maxAniso);
     const bbFaceMat = new THREE.MeshBasicMaterial({ map: bbTex });
-    const boardMesh = new THREE.Mesh(new THREE.BoxGeometry(9.6, 4.2, 0.38), [
+    const boardMesh = new THREE.Mesh(new THREE.BoxGeometry(9.8, 4.3, 0.38), [
       steelDarkMat,
       steelDarkMat,
       steelDarkMat,
@@ -1057,7 +1078,7 @@ export function buildFairhavenCityUpgrades(
     boardMesh.position.set(0, boardY, boardLocalZ);
     jumpG.add(boardMesh);
 
-    // Pre-built shatter debris shards (hidden until smashed mid-air!)
+    // Pre-built shatter vinyl debris shards (hidden until smashed mid-air!)
     const shards: BillboardShard[] = [];
     for (let si = 0; si < 8; si++) {
       const shardMesh = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.8, 0.25), bbFaceMat);
@@ -1068,6 +1089,7 @@ export function buildFairhavenCityUpgrades(
       jumpG.add(shardMesh);
       shards.push({
         mesh: shardMesh,
+        homePos: shardMesh.position.clone(),
         vx: (seeded(ji * 13 + si) - 0.5) * 14,
         vy: 5 + seeded(ji * 29 + si) * 11,
         vz: 14 + seeded(ji * 41 + si) * 18,

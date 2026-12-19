@@ -1206,6 +1206,33 @@ export const ROCKPORT_EDGES: RockportEdgeDef[] = [
     viaUv: [[0.738, 0.532]],
     isShortcut: true,
   },
+  {
+    id: 'e_sc_subway_tunnel',
+    from: 'dt_west_hwy',
+    to: 'dt_north_entry',
+    streetName: 'Subway Construction Tunnel',
+    viaUv: [[0.345, 0.678]],
+    isShortcut: true,
+    zoneType: 'basement',
+  },
+  {
+    id: 'e_sc_pier_warehouse',
+    from: 'pc_harbor_w',
+    to: 'pc_south_e',
+    streetName: 'Pier Warehouse Interior',
+    viaUv: [[0.768, 0.742]],
+    isShortcut: true,
+    zoneType: 'industrial',
+  },
+  {
+    id: 'e_sc_waterfall_canyon',
+    from: 'gp_cove_e',
+    to: 'gp_cliff_loop',
+    streetName: 'Waterfall Canyon Trail',
+    viaUv: [[0.818, 0.332]],
+    isShortcut: true,
+    zoneType: 'canyon_arch',
+  },
 ];
 
 // Build smooth sampled 3D Catmull-Rom polylines for every Rockport edge
